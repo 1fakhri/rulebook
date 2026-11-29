@@ -36,6 +36,82 @@ modules:
       name: Rulebook policy check
       description: Checks this transition against the approved Rulebook policies for the project.
       function: validate
+  rovo:agent:
+    - key: rulebook-agent
+      name: Rulebook
+      description: Turns a Confluence policy page into draft Jira approval rules that cite their sentences, and says whether an issue is allowed under policy and why.
+      prompt: resource:rovo-prompt;prompt.md
+      conversationStarters:
+        - Turn this policy page into rules
+        - Is REF-12 allowed under policy?
+        - Which policy sentence governs this issue?
+      actions:
+        - read-policy-page
+        - save-draft-rules
+        - check-policy
+  action:
+    - key: read-policy-page
+      name: Read policy page
+      function: rovo-read-policy-page
+      actionVerb: GET
+      description: >-
+        Reads a Confluence policy page for Rulebook. Call this first, before drafting any rule. Returns the page title,
+        its sentences (each with a stable id to cite), and the only fields, workflow transitions and Jira groups that
+        rules for this project may use.
+      inputs:
+        pageId:
+          title: Page id
+          type: string
+          required: true
+          description: The Confluence page id (the number in the page URL).
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The key of the one Jira project this policy governs, for example RFS. Ask the user if unknown.
+    - key: save-draft-rules
+      name: Save draft rules
+      function: rovo-save-draft-rules
+      actionVerb: CREATE
+      description: >-
+        Saves rules drafted from a policy page as drafts (never active: a person approves them in Rulebook). Call
+        after read-policy-page and a summary to the user. Returns how many were saved and what needs a human.
+      inputs:
+        pageId:
+          title: Page id
+          type: string
+          required: true
+          description: The Confluence page id the rules were drafted from.
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key passed to read-policy-page.
+        rules:
+          title: Rules
+          type: string
+          required: true
+          description: >-
+            JSON array (as a string) of rules in the shape the instructions give: sentenceIds, scope.transitionId,
+            conditions, exceptions, requirement. Use only ids and names returned by read-policy-page.
+        needsHuman:
+          title: Needs a human
+          type: string
+          required: false
+          description: JSON array (as a string) of sentences that need a person, each the quoted sentence and a short reason.
+    - key: check-policy
+      name: Check policy
+      function: rovo-check-policy
+      actionVerb: GET
+      description: >-
+        Answers "is this issue allowed under policy, and why?" for a Jira issue. Read-only. Returns the governing
+        rules with their policy sentences, the last decision, whether it would pass now, and a plain reason.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example REF-12.
   sql:
     - key: main
       engine: mysql
@@ -44,15 +120,25 @@ modules:
       handler: index.handler
     - key: validate
       handler: index.validate
+    - key: rovo-read-policy-page
+      handler: index.rovoReadPolicyPage
+    - key: rovo-save-draft-rules
+      handler: index.rovoSaveDraftRules
+    - key: rovo-check-policy
+      handler: index.rovoCheckPolicy
 resources:
   - key: main
     path: static/ui/build
+  - key: rovo-prompt
+    path: src/rovo/prompt
 permissions:
   scopes:
     - read:jira-work
     - read:jira-user
     - read:page:confluence
     - read:servicedesk-request
+    - read:workflow:jira
+    - read:space:confluence
 app:
   runtime:
     name: nodejs24.x

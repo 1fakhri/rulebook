@@ -3,7 +3,7 @@ import { buildEvidence, type BuiltEvidence } from '../domain/evidence';
 import type { Evidence, Rule } from '../domain/rules';
 import type { HistoryEntry, JiraIssue } from '../platform/jira';
 import type { JsmApprovals } from '../platform/jsm';
-import type { Decision, DecisionEvidence, InvalidRuleRow, Repo, StoredRule } from '../store/repo';
+import type { ActiveRules, Decision, DecisionEvidence, InvalidRuleRow, Repo, StoredRule } from '../store/repo';
 
 /**
  * Forge `jira:workflowValidator` (function) handler: the first enforcement point.
@@ -128,9 +128,9 @@ function usedFieldValues(rule: Rule, fields: Record<string, unknown>): Record<st
   return out;
 }
 
-type RuleRef = { id: string; policyId: string; version: number };
-type MessageKind = 'block' | 'empty' | 'nan' | 'unreadable' | 'cause';
-type Outcome = {
+export type RuleRef = { id: string; policyId: string; version: number };
+export type MessageKind = 'block' | 'empty' | 'nan' | 'unreadable' | 'cause';
+export type Outcome = {
   ref: RuleRef;
   rule?: StoredRule;
   result: EvalResult['result'] | 'not_checked';
@@ -140,6 +140,8 @@ type Outcome = {
   cause?: string;
   fieldValues?: Record<string, unknown>;
 };
+
+const refOf = (r: Rule | InvalidRuleRow): RuleRef => ({ id: r.id, policyId: r.policyId, version: r.version });
 
 function race<T>(p: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -185,6 +187,164 @@ async function messageFor(o: Outcome, deps: ValidatorDeps, more: number): Promis
   }
 }
 
+/** What checkIssueAgainstRules needs: the read side of ValidatorDeps (no store, no clock). */
+export type CheckDeps = Pick<
+  ValidatorDeps,
+  'getIssue' | 'getTransitionsHistory' | 'getApprovals' | 'getUserGroups' | 'getRequestTypeFieldId' | 'evaluate'
+>;
+
+/** The transition being checked: its destination status, its id when known, screen values, and when it happens. */
+export type CheckTarget = {
+  toStatusId: string;
+  transitionId?: string;
+  modifiedFields?: Record<string, unknown>;
+  at: string;
+};
+
+export type CheckResult = {
+  /** Invalid rows of this project first, then each in-scope rule's outcome (listing order). */
+  outcomes: Outcome[];
+  /** False when nothing was evaluated (no candidate or no in-scope rule): outcomes are only the invalid rows. */
+  evaluated: boolean;
+  /** Approvers whose approval counted (approved, not late), for the decision evidence. */
+  approverAccountIds: string[];
+};
+
+/**
+ * The validator's matching and evaluation, without logging or messages: shared by the workflow validator (which
+ * logs and refuses) and the Rovo `check-policy` action (a dry run). `listed` is the project's active rules from the
+ * store; `projectKey` is the issue key prefix (confirmed against the stored issue). Throws on platform errors; the
+ * caller decides whether that fails open (validator) or is reported (dry run).
+ */
+export async function checkIssueAgainstRules(
+  key: string,
+  projectKey: string,
+  listed: ActiveRules,
+  target: CheckTarget,
+  deps: CheckDeps,
+  hooks: { onScoped?: (refs: RuleRef[]) => void } = {},
+): Promise<CheckResult> {
+  const evaluate = deps.evaluate ?? evaluateRule;
+  const transitionAt = target.at;
+  const { toStatusId, transitionId } = target;
+  const invalidHere = listed.invalid.filter((i) => i.projectKey === projectKey);
+  const candidates = listed.rules.filter(
+    (r) => r.scope.toStatusId === toStatusId && (transitionId === undefined || r.scope.transitionId === transitionId),
+  );
+  const outcomes: Outcome[] = invalidHere.map((i) => ({
+    ref: refOf(i), result: 'not_checked', reason: "Couldn't check: rule data is invalid.",
+  }));
+  let scoped = outcomes.map((o) => o.ref);
+  hooks.onScoped?.(scoped);
+  if (candidates.length === 0) return { outcomes, evaluated: false, approverAccountIds: [] };
+
+  // 2. The stored issue, with explicit fields so existing-but-empty fields come back null.
+  const ruleFieldIds = [...new Set(candidates.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)))];
+  const requestTypeField = candidates.some((r) => r.scope.issueTypeOrRequestType) ? await deps.getRequestTypeFieldId() : undefined;
+  const wanted = [...new Set([...IDENTITY_FIELDS, ...ruleFieldIds, ...(requestTypeField ? [requestTypeField] : [])])];
+  const issue = await deps.getIssue(key, wanted);
+  const stored = issue.fields ?? {};
+  const storedProject = str((stored.project as { key?: unknown } | undefined)?.key);
+  const inScope = candidates.filter((r) => r.scope.projectKey === storedProject && inTypeScope(r, stored, requestTypeField));
+  scoped = [...scoped, ...inScope.map(refOf)];
+  hooks.onScoped?.(scoped);
+  if (inScope.length === 0) return { outcomes, evaluated: false, approverAccountIds: [] };
+
+  // 3. Fields: stored values, with transition-screen values overlaid ONLY for rule condition/exception fields.
+  //    Identity (project, type, reporter, creator) always stays the stored value.
+  const fields: Record<string, unknown> = { ...stored };
+  const unreadable = new Set<string>();
+  const modified = target.modifiedFields;
+  const overlayIds = new Set(inScope.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)));
+  for (const id of overlayIds) {
+    if (IDENTITY_FIELDS.includes(id) || id === requestTypeField || !has(modified, id)) continue;
+    const v = resolveModified(modified![id], stored[id]);
+    if (v === UNREADABLE) {
+      unreadable.add(id);
+      fields[id] = null;
+    } else fields[id] = v;
+  }
+  for (const id of IDENTITY_FIELDS) fields[id] = stored[id];
+
+  const safeEval = (rule: StoredRule, ev: Evidence): EvalResult | Error => {
+    try {
+      return evaluate(rule, ev);
+    } catch (e) {
+      return e instanceof Error ? e : new Error(String(e));
+    }
+  };
+  const results = new Map<StoredRule, Outcome>();
+  const set = (rule: StoredRule, o: Omit<Outcome, 'ref' | 'rule' | 'fieldValues'>) =>
+    results.set(rule, { ref: refOf(rule), rule, fieldValues: usedFieldValues(rule, fields), ...o });
+  const fromEval = (rule: StoredRule, r: EvalResult | Error) => {
+    if (r instanceof Error) return set(rule, { result: 'not_checked', reason: `Couldn't check: ${errorClass(r)}.` });
+    if (r.result === 'indeterminate') {
+      const cond = rule.conditions.find((c) => c.fieldName === r.missing && unreadable.has(c.fieldId));
+      const kind: MessageKind = cond ? 'unreadable' : /is not a number$/.test(r.reason) ? 'nan' : 'empty';
+      const reason = cond ? `${cond.fieldName} has a value Rulebook can't read` : r.reason;
+      return set(rule, { result: 'indeterminate', reason, kind, missing: r.missing });
+    }
+    // A blocking rule whose exception can't be read: the exception can't be ruled out, so can't check.
+    // Only a block can be turned around by an exception; a pass or not_applicable stands.
+    const exc = r.result === 'block' ? rule.exceptions.find((c) => unreadable.has(c.fieldId)) : undefined;
+    if (exc) {
+      return set(rule, { result: 'indeterminate', reason: `${exc.fieldName} has a value Rulebook can't read`, kind: 'unreadable', missing: exc.fieldName });
+    }
+    return set(rule, { result: r.result, reason: r.reason, missing: r.missing, kind: r.result === 'block' ? 'block' : undefined });
+  };
+
+  // 4. Field-only pass (no approvals): not_applicable and indeterminate don't depend on approvals, so those
+  //    rules never need the history and can't be refused for history-related causes.
+  const needEvidence: StoredRule[] = [];
+  for (const rule of inScope) {
+    const absent = rule.conditions.find((c) => !has(stored, c.fieldId));
+    if (absent) {
+      set(rule, { result: 'not_checked', reason: `Field ${absent.fieldName} was not found on this issue.` });
+      continue;
+    }
+    const pre = safeEval(rule, { fields, approvals: [], requesterAccountId: '', transitionAt });
+    if (pre instanceof Error || pre.result === 'not_applicable' || pre.result === 'indeterminate') fromEval(rule, pre);
+    else needEvidence.push(rule);
+  }
+
+  // 5. Evidence for the rest.
+  let evidence: BuiltEvidence | undefined;
+  if (needEvidence.length) {
+    let cause: string | undefined;
+    const [h, j] = await Promise.allSettled([deps.getTransitionsHistory(key), deps.getApprovals(key)]);
+    if ((h.status === 'rejected' && isTruncated(h.reason)) || (j.status === 'rejected' && isTruncated(j.reason))) {
+      cause = h.status === 'rejected' && isTruncated(h.reason) ? 'the issue history is too long' : 'too many approvers';
+    } else if (h.status === 'rejected') throw h.reason;
+    else if (j.status === 'rejected') throw j.reason;
+    if (!cause && h.status === 'fulfilled' && j.status === 'fulfilled') {
+      const history = h.value;
+      const jsm = j.value;
+      const approvers = new Set<string>();
+      if (jsm.present) {
+        for (const a of jsm.entries) if (a.decision !== 'pending' && a.accountId) approvers.add(a.accountId);
+      } else {
+        for (const e of history) if (lc(e.toName) === 'approved' && e.accountId) approvers.add(e.accountId);
+      }
+      if (approvers.size > MAX_APPROVERS) cause = 'too many approvers';
+      else {
+        const ids = [...approvers];
+        const groups = await Promise.all(ids.map((id) => deps.getUserGroups(id)));
+        const groupsByUser = Object.fromEntries(ids.map((id, i) => [id, groups[i]]));
+        evidence = buildEvidence({ ...issue, fields }, history, jsm, groupsByUser, { toStatusId, at: transitionAt });
+        for (const rule of needEvidence) fromEval(rule, safeEval(rule, evidence));
+      }
+    }
+    if (cause) {
+      for (const rule of needEvidence) set(rule, { result: 'indeterminate', reason: `Can't be checked: ${cause}.`, kind: 'cause', cause });
+    }
+  }
+
+  const approverAccountIds = evidence
+    ? [...new Set(evidence.approvals.filter((a) => a.decision === 'approved' && !a.late).map((a) => a.accountId))]
+    : [];
+  return { outcomes: [...outcomes, ...inScope.map((r) => results.get(r)!)], evaluated: true, approverAccountIds };
+}
+
 export async function validateTransition(payload: ValidatorPayload, deps: ValidatorDeps): Promise<ValidatorResult> {
   const key = str(payload?.issue?.key);
   const dash = key.lastIndexOf('-');
@@ -192,7 +352,6 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
   const started = Date.now();
   const transitionAt = deps.now().toISOString();
   const actorAccountId = payload.user?.accountId || undefined;
-  const evaluate = deps.evaluate ?? evaluateRule;
   const state = { abandoned: false, scoped: [] as RuleRef[] };
 
   const decision = (o: { ref?: RuleRef; result: Outcome['result']; reason: string; ev?: DecisionEvidence }): Decision => ({
@@ -214,13 +373,12 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
       await deps.repo.logDecision(d);
     }
   };
-  const refOf = (r: Rule | InvalidRuleRow): RuleRef => ({ id: r.id, policyId: r.policyId, version: r.version });
 
   const run = async (): Promise<ValidatorResult> => {
     await deps.prepare?.();
 
     // 1. Scope from the store and the payload, before any Jira call. The key prefix is the project key;
-    //    it is confirmed against the stored issue below.
+    //    it is confirmed against the stored issue in checkIssueAgainstRules.
     const projectKey = key.slice(0, dash);
     const listed = await deps.repo.listActiveRulesForProject(projectKey);
     const invalidHere = listed.invalid.filter((i) => i.projectKey === projectKey);
@@ -232,127 +390,22 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     }
     const tid = payload.transition?.id;
     const transitionId = tid === undefined || tid === null || tid === '' ? undefined : String(tid);
-    const candidates = listed.rules.filter(
-      (r) => r.scope.toStatusId === toStatusId && (transitionId === undefined || r.scope.transitionId === transitionId),
+
+    // 2-5. Match and evaluate (shared with the Rovo check-policy dry run).
+    const checked = await checkIssueAgainstRules(
+      key, projectKey, listed, { toStatusId, transitionId, modifiedFields: payload.modifiedFields, at: transitionAt }, deps,
+      { onScoped: (refs) => { state.scoped = refs; } },
     );
-    const outcomes: Outcome[] = invalidHere.map((i) => ({
-      ref: refOf(i), result: 'not_checked', reason: "Couldn't check: rule data is invalid.",
-    }));
-    state.scoped = outcomes.map((o) => o.ref);
-    if (candidates.length === 0) {
-      await write(outcomes.map((o) => decision({ ref: o.ref, result: o.result, reason: o.reason })));
+    if (!checked.evaluated) {
+      await write(checked.outcomes.map((o) => decision({ ref: o.ref, result: o.result, reason: o.reason })));
       return { result: true };
-    }
-
-    // 2. The stored issue, with explicit fields so existing-but-empty fields come back null.
-    const ruleFieldIds = [...new Set(candidates.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)))];
-    const requestTypeField = candidates.some((r) => r.scope.issueTypeOrRequestType) ? await deps.getRequestTypeFieldId() : undefined;
-    const wanted = [...new Set([...IDENTITY_FIELDS, ...ruleFieldIds, ...(requestTypeField ? [requestTypeField] : [])])];
-    const issue = await deps.getIssue(key, wanted);
-    const stored = issue.fields ?? {};
-    const storedProject = str((stored.project as { key?: unknown } | undefined)?.key);
-    const inScope = candidates.filter((r) => r.scope.projectKey === storedProject && inTypeScope(r, stored, requestTypeField));
-    state.scoped = [...state.scoped, ...inScope.map(refOf)];
-    if (inScope.length === 0) {
-      await write(outcomes.map((o) => decision({ ref: o.ref, result: o.result, reason: o.reason })));
-      return { result: true };
-    }
-
-    // 3. Fields: stored values, with transition-screen values overlaid ONLY for rule condition/exception fields.
-    //    Identity (project, type, reporter, creator) always stays the stored value.
-    const fields: Record<string, unknown> = { ...stored };
-    const unreadable = new Set<string>();
-    const overlayIds = new Set(inScope.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)));
-    for (const id of overlayIds) {
-      if (IDENTITY_FIELDS.includes(id) || id === requestTypeField || !has(payload.modifiedFields, id)) continue;
-      const v = resolveModified(payload.modifiedFields![id], stored[id]);
-      if (v === UNREADABLE) {
-        unreadable.add(id);
-        fields[id] = null;
-      } else fields[id] = v;
-    }
-    for (const id of IDENTITY_FIELDS) fields[id] = stored[id];
-
-    const safeEval = (rule: StoredRule, ev: Evidence): EvalResult | Error => {
-      try {
-        return evaluate(rule, ev);
-      } catch (e) {
-        return e instanceof Error ? e : new Error(String(e));
-      }
-    };
-    const results = new Map<StoredRule, Outcome>();
-    const set = (rule: StoredRule, o: Omit<Outcome, 'ref' | 'rule' | 'fieldValues'>) =>
-      results.set(rule, { ref: refOf(rule), rule, fieldValues: usedFieldValues(rule, fields), ...o });
-    const fromEval = (rule: StoredRule, r: EvalResult | Error) => {
-      if (r instanceof Error) return set(rule, { result: 'not_checked', reason: `Couldn't check: ${errorClass(r)}.` });
-      if (r.result === 'indeterminate') {
-        const cond = rule.conditions.find((c) => c.fieldName === r.missing && unreadable.has(c.fieldId));
-        const kind: MessageKind = cond ? 'unreadable' : /is not a number$/.test(r.reason) ? 'nan' : 'empty';
-        const reason = cond ? `${cond.fieldName} has a value Rulebook can't read` : r.reason;
-        return set(rule, { result: 'indeterminate', reason, kind, missing: r.missing });
-      }
-      // A blocking rule whose exception can't be read: the exception can't be ruled out, so can't check.
-      // Only a block can be turned around by an exception; a pass or not_applicable stands.
-      const exc = r.result === 'block' ? rule.exceptions.find((c) => unreadable.has(c.fieldId)) : undefined;
-      if (exc) {
-        return set(rule, { result: 'indeterminate', reason: `${exc.fieldName} has a value Rulebook can't read`, kind: 'unreadable', missing: exc.fieldName });
-      }
-      return set(rule, { result: r.result, reason: r.reason, missing: r.missing, kind: r.result === 'block' ? 'block' : undefined });
-    };
-
-    // 4. Field-only pass (no approvals): not_applicable and indeterminate don't depend on approvals, so those
-    //    rules never need the history and can't be refused for history-related causes.
-    const needEvidence: StoredRule[] = [];
-    for (const rule of inScope) {
-      const absent = rule.conditions.find((c) => !has(stored, c.fieldId));
-      if (absent) {
-        set(rule, { result: 'not_checked', reason: `Field ${absent.fieldName} was not found on this issue.` });
-        continue;
-      }
-      const pre = safeEval(rule, { fields, approvals: [], requesterAccountId: '', transitionAt });
-      if (pre instanceof Error || pre.result === 'not_applicable' || pre.result === 'indeterminate') fromEval(rule, pre);
-      else needEvidence.push(rule);
-    }
-
-    // 5. Evidence for the rest.
-    let evidence: BuiltEvidence | undefined;
-    if (needEvidence.length) {
-      let cause: string | undefined;
-      const [h, j] = await Promise.allSettled([deps.getTransitionsHistory(key), deps.getApprovals(key)]);
-      if ((h.status === 'rejected' && isTruncated(h.reason)) || (j.status === 'rejected' && isTruncated(j.reason))) {
-        cause = h.status === 'rejected' && isTruncated(h.reason) ? 'the issue history is too long' : 'too many approvers';
-      } else if (h.status === 'rejected') throw h.reason;
-      else if (j.status === 'rejected') throw j.reason;
-      if (!cause && h.status === 'fulfilled' && j.status === 'fulfilled') {
-        const history = h.value;
-        const jsm = j.value;
-        const approvers = new Set<string>();
-        if (jsm.present) {
-          for (const a of jsm.entries) if (a.decision !== 'pending' && a.accountId) approvers.add(a.accountId);
-        } else {
-          for (const e of history) if (lc(e.toName) === 'approved' && e.accountId) approvers.add(e.accountId);
-        }
-        if (approvers.size > MAX_APPROVERS) cause = 'too many approvers';
-        else {
-          const ids = [...approvers];
-          const groups = await Promise.all(ids.map((id) => deps.getUserGroups(id)));
-          const groupsByUser = Object.fromEntries(ids.map((id, i) => [id, groups[i]]));
-          evidence = buildEvidence({ ...issue, fields }, history, jsm, groupsByUser, { toStatusId, at: transitionAt });
-          for (const rule of needEvidence) fromEval(rule, safeEval(rule, evidence));
-        }
-      }
-      if (cause) {
-        for (const rule of needEvidence) set(rule, { result: 'indeterminate', reason: `Can't be checked: ${cause}.`, kind: 'cause', cause });
-      }
     }
 
     // 6. Message (first refusing rule, in listing order), then the decision log.
-    const ordered = [...outcomes, ...inScope.map((r) => results.get(r)!)];
+    const ordered = checked.outcomes;
     const refusing = ordered.filter((o) => o.result === 'block' || o.result === 'indeterminate');
     const errorMessage = refusing.length ? await messageFor(refusing[0], deps, refusing.length - 1) : undefined;
-    const approverAccountIds = evidence
-      ? [...new Set(evidence.approvals.filter((a) => a.decision === 'approved' && !a.late).map((a) => a.accountId))]
-      : [];
+    const { approverAccountIds } = checked;
     await write(
       ordered
         .filter((o) => o.result !== 'not_applicable')

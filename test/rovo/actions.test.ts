@@ -1,0 +1,411 @@
+import { describe, expect, it, vi } from 'vitest';
+import { evaluateRule } from '../../src/domain/evaluate';
+import type { FieldCatalog, TransitionCatalog } from '../../src/domain/parseFallback';
+import { RuleSchema, type Rule } from '../../src/domain/rules';
+import { splitSentences } from '../../src/domain/sentences';
+import type { PageStorage } from '../../src/platform/confluence';
+import { PlatformError } from '../../src/platform/http';
+import type { JiraIssue } from '../../src/platform/jira';
+import type { JsmApprovals } from '../../src/platform/jsm';
+import {
+  PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
+  checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
+} from '../../src/rovo/actions';
+import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
+import { LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/limits';
+import { MemoryRepo } from '../../src/store/memoryRepo';
+import type { Policy } from '../../src/store/repo';
+import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
+
+const NOW = '2026-07-10T12:00:00.000Z';
+const LEAD = 'acc-lead';
+const DANA = 'acc-dana';
+const REQUESTER = 'acc-requester';
+const PAGE_ID = '98304';
+const SENTENCES = splitSentences(POLICY_XHTML);
+const REFUND = SENTENCES[1]; // "Refunds above $500 require Finance approval before the refund is paid."
+const CONTEXT = { principal: { accountId: LEAD }, installContext: 'ari:cloud:jira::site/1' };
+
+const FIELDS: FieldCatalog = [
+  { id: 'customfield_amount', name: 'Refund amount', type: 'number' },
+  { id: 'customfield_tier', name: 'Customer tier', type: 'option' },
+  { id: 'summary', name: 'Summary', type: 'text' },
+];
+const TRANSITIONS: TransitionCatalog = [
+  { id: '31', name: 'Pay refund', toStatusId: '10003' },
+  { id: '21', name: 'Approve', toStatusId: '10002' },
+];
+const GROUPS = ['Finance', 'Legal'];
+
+const page = (body = POLICY_XHTML, version = 7): PageStorage => ({
+  id: PAGE_ID, title: 'Refund policy', spaceId: '65537', version: { number: version }, body: { storage: { value: body } },
+});
+
+/** The agent's draft for the refund sentence (what the prompt's worked example produces). */
+const candidate = (over: Record<string, unknown> = {}) => ({
+  sentenceIds: [REFUND.id],
+  scope: { transitionId: '31' },
+  conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op: '>', value: 500 }],
+  exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: 'Enterprise' }],
+  requirement: { type: 'approval', group: 'Finance', minCount: 1, timing: 'before_transition' },
+  ...over,
+});
+
+const issue = (fields: Record<string, unknown> = {}): JiraIssue => ({
+  id: '1',
+  key: 'PAY-1',
+  fields: {
+    project: { key: 'PAY' },
+    issuetype: { name: 'Refund' },
+    customfield_amount: 750,
+    customfield_tier: { value: 'Standard', id: '10020' },
+    reporter: { accountId: REQUESTER },
+    creator: { accountId: REQUESTER },
+    ...fields,
+  },
+});
+const pick = (i: JiraIssue, fields?: string[]): JiraIssue =>
+  fields ? { ...i, fields: Object.fromEntries(fields.filter((f) => f in i.fields).map((f) => [f, i.fields[f]])) } : i;
+
+type Opts = {
+  page?: PageStorage | (() => Promise<PageStorage>);
+  canEdit?: boolean;
+  admin?: boolean;
+  canView?: boolean;
+  issue?: JiraIssue;
+  jsm?: JsmApprovals;
+};
+
+function setup(opts: Opts = {}) {
+  const repo = new MemoryRepo(() => new Date(NOW));
+  const limiter = createLimiter(repo, () => new Date(NOW));
+  const guardedCalls: { user: string; kind: string }[] = [];
+  const authzCalls: string[] = [];
+  const deny = (what: string, ok: boolean | undefined) => async () => {
+    authzCalls.push(what);
+    if (ok === false) throw new AuthzError();
+  };
+  const deps: RovoDeps = {
+    repo,
+    prepare: async () => {},
+    guarded: (key, kind, run) => {
+      guardedCalls.push({ user: key.user, kind });
+      return limiter.guarded(key, kind, run);
+    },
+    assertCanEditPage: deny('editPage', opts.canEdit),
+    assertProjectAdmin: deny('projectAdmin', opts.admin),
+    assertCanViewIssue: deny('viewIssue', opts.canView),
+    getPage: async () => (typeof opts.page === 'function' ? opts.page() : (opts.page ?? page())),
+    getSpaceKey: async () => 'OPS',
+    getFields: async () => FIELDS,
+    getTransitions: async () => TRANSITIONS,
+    getGroups: async () => GROUPS,
+    check: {
+      getIssue: async (_k, f) => pick(opts.issue ?? issue(), f),
+      getTransitionsHistory: async () => [],
+      getApprovals: async () => opts.jsm ?? { present: false, entries: [] },
+      getUserGroups: async (id) => (id === DANA ? ['Finance'] : []),
+      getRequestTypeFieldId: async () => undefined,
+    },
+    now: () => new Date(NOW),
+  };
+  return { repo, deps, guardedCalls, authzCalls };
+}
+
+const save = (deps: RovoDeps, rules: unknown[], over: Record<string, unknown> = {}, context: unknown = CONTEXT) =>
+  saveDraftRules({ pageId: PAGE_ID, projectKey: 'PAY', rules: JSON.stringify(rules), ...over }, context, deps);
+
+async function storedRules(repo: MemoryRepo) {
+  const policy = await repo.getPolicyByPage(PAGE_ID);
+  return policy ? repo.listRules(policy.id) : [];
+}
+
+describe('Rovo actions: brief tests', () => {
+  it('saveDraftRules rejects rule citing unknown sentence', async () => {
+    const { repo, deps } = setup();
+    const out = await save(deps, [candidate(), candidate({ sentenceIds: ['deadbeef00'] })]);
+    expect(out.saved).toBe(1);
+    expect(out.needsHuman).toContain(UNKNOWN_SENTENCE_MESSAGE);
+    const rules = await storedRules(repo);
+    expect(rules).toHaveLength(1);
+    expect(rules.every((r) => r.sentenceIds.every((id) => SENTENCES.some((s) => s.id === id)))).toBe(true);
+    // A rule citing one known and one unknown sentence is rejected too.
+    const mixed = await save(deps, [candidate({ sentenceIds: [REFUND.id, 'deadbeef00'] })]);
+    expect(mixed.saved).toBe(0);
+    expect(mixed.needsHuman).toContain(UNKNOWN_SENTENCE_MESSAGE);
+  });
+
+  it("rejects when caller can't edit page", async () => {
+    const { repo, deps, guardedCalls } = setup({ canEdit: false });
+    await expect(save(deps, [candidate()])).rejects.toThrow(AuthzError);
+    expect(await repo.getPolicyByPage(PAGE_ID)).toBeNull();
+    expect(guardedCalls).toEqual([]);
+  });
+
+  it("checkPolicy hides issues caller can't view", async () => {
+    const { repo, deps } = setup({ canView: false });
+    const listed = vi.spyOn(repo, 'listActiveRulesForProject');
+    const decisions = vi.spyOn(repo, 'listDecisions');
+    await expect(checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect(listed).not.toHaveBeenCalled();
+    expect(decisions).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveDraftRules', () => {
+  it('saves drafts with server-side scope, field names, ids, version and status', async () => {
+    const { repo, deps } = setup();
+    const out = await save(deps, [candidate({
+      id: 'agent-id', policyId: 'agent-policy', version: 99, status: 'active',
+      scope: { transitionId: '31', projectKey: 'EVIL', transitionName: 'Something else', toStatusId: '99999' },
+      conditions: [{ fieldId: 'customfield_amount', fieldName: 'Wrong name', op: '>', value: '500' }],
+    })]);
+    expect(out).toMatchObject({ saved: 1, needsHuman: [] });
+    const policy = (await repo.getPolicyByPage(PAGE_ID))!;
+    expect(policy).toMatchObject({ pageId: PAGE_ID, title: 'Refund policy', spaceKey: 'OPS', ownerAccountId: LEAD, projectKey: 'PAY' });
+    const [rule] = await repo.listRules(policy.id);
+    expect(rule.id).not.toBe('agent-id');
+    expect(rule.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(rule).toMatchObject({
+      policyId: policy.id, version: 1, status: 'draft', createdBy: LEAD,
+      scope: { projectKey: 'PAY', transitionId: '31', transitionName: 'Pay refund', toStatusId: '10003' },
+      conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op: '>', value: 500 }],
+    });
+    expect(RuleSchema.safeParse(rule).success).toBe(true);
+    const version = (await repo.getVersion(policy.id, 1))!;
+    expect(version).toMatchObject({ pageVersion: 7, sentences: SENTENCES, needsHuman: [] });
+  });
+
+  it('each save is a new policy version (previous max + 1)', async () => {
+    const { repo, deps } = setup();
+    await save(deps, [candidate()]);
+    const second = await save(deps, [candidate()]);
+    expect(second.policyVersion).toBe(2);
+    const policy = (await repo.getPolicyByPage(PAGE_ID))!;
+    expect((await repo.listRules(policy.id)).map((r) => r.version)).toEqual([1, 2]);
+  });
+
+  it('unknown field, group or transition go to needsHuman with the sentence text, and are not saved', async () => {
+    const { repo, deps } = setup();
+    const out = await save(deps, [
+      candidate({ conditions: [{ fieldId: 'customfield_nope', fieldName: 'Invented', op: '>', value: 500 }] }),
+      candidate({ requirement: { type: 'approval', group: 'Board of Directors', minCount: 1, timing: 'before_transition' } }),
+      candidate({ scope: { transitionId: '999' } }),
+      candidate({ exceptions: [{ fieldId: 'customfield_invented', fieldName: 'Plan', op: '=', value: 'Gold' }] }),
+    ]);
+    expect(out.saved).toBe(0);
+    expect(out.needsHuman).toHaveLength(4);
+    expect(out.needsHuman[0]).toContain(REFUND.text);
+    expect(out.needsHuman[0]).toContain('customfield_nope');
+    expect(out.needsHuman[1]).toContain('Board of Directors');
+    expect(out.needsHuman[2]).toContain('999');
+    expect(out.needsHuman[3]).toContain('customfield_invented');
+    expect(await storedRules(repo)).toEqual([]);
+  });
+
+  it("group names match the catalog case-insensitively and are stored in the catalog's spelling", async () => {
+    const { repo, deps } = setup();
+    await save(deps, [candidate({ requirement: { type: 'approval', group: 'finance', minCount: 2, timing: 'before_transition' } })]);
+    const [rule] = await storedRules(repo);
+    expect(rule.requirement).toEqual({ type: 'approval', group: 'Finance', minCount: 2, timing: 'before_transition' });
+  });
+
+  it('a number comparison on a non-number field goes to needsHuman', async () => {
+    const { deps } = setup();
+    const out = await save(deps, [candidate({ conditions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '>', value: 5 }] })]);
+    expect(out.saved).toBe(0);
+    expect(out.needsHuman[0]).toContain('Customer tier');
+  });
+
+  it("keeps the agent's own needsHuman items and stores them with the version", async () => {
+    const { repo, deps } = setup();
+    const agentItems = ['"Use judgment for VIP customers." relies on judgment.'];
+    const out = await save(deps, [candidate()], { needsHuman: JSON.stringify(agentItems) });
+    expect(out.needsHuman).toEqual(agentItems);
+    const policy = (await repo.getPolicyByPage(PAGE_ID))!;
+    expect((await repo.getVersion(policy.id, 1))!.needsHuman).toEqual(agentItems);
+  });
+
+  it('limiter is consumed only after authz passes and the input parses', async () => {
+    const notAdmin = setup({ admin: false });
+    await expect(save(notAdmin.deps, [candidate()])).rejects.toThrow(AuthzError);
+    expect(notAdmin.guardedCalls).toEqual([]);
+
+    const bad = setup();
+    await expect(saveDraftRules({ pageId: PAGE_ID, projectKey: 'PAY', rules: '{not json' }, CONTEXT, bad.deps)).rejects.toThrow(
+      /JSON array/,
+    );
+    expect(bad.authzCalls).toEqual([]); // parse refusal happens before any platform call
+    expect(bad.guardedCalls).toEqual([]);
+
+    const ok = setup();
+    await save(ok.deps, [candidate()]);
+    expect(ok.authzCalls).toEqual(['editPage', 'projectAdmin']);
+    expect(ok.guardedCalls).toEqual([{ user: LEAD, kind: 'draft' }]);
+  });
+
+  it('the draft limit (30/user/hour) refuses the 31st save with the generic copy', async () => {
+    const { deps } = setup();
+    for (let i = 0; i < 30; i++) await save(deps, [candidate()]);
+    const err = await save(deps, [candidate()]).catch((e) => e);
+    expect(err).toBeInstanceOf(LimitError);
+    expect(err.message).toBe(LIMIT_MESSAGE);
+  });
+
+  it('payload accountId is ignored: the identity comes from the Forge context', async () => {
+    const { repo, deps, guardedCalls } = setup();
+    await save(deps, [candidate()], { accountId: 'acc-evil', context: { accountId: 'acc-evil' } });
+    const policy = (await repo.getPolicyByPage(PAGE_ID))!;
+    expect(policy.ownerAccountId).toBe(LEAD);
+    expect((await repo.listRules(policy.id))[0].createdBy).toBe(LEAD);
+    expect(guardedCalls[0].user).toBe(LEAD);
+    // No accountId in the Forge context: refused, even when the payload carries one.
+    const anon = setup();
+    await expect(save(anon.deps, [candidate()], { accountId: LEAD, context: { accountId: LEAD } }, {})).rejects.toThrow(AuthzError);
+    expect(anon.guardedCalls).toEqual([]);
+  });
+
+  it('a policy linked to another project is refused (save and read)', async () => {
+    const { repo, deps } = setup();
+    await save(deps, [candidate()]);
+    const err = await save(deps, [candidate()], { projectKey: 'OPS' }).catch((e) => e);
+    expect(err).toBeInstanceOf(PolicyLinkError);
+    expect(err.message).toBe(POLICY_LINK_MESSAGE);
+    await expect(readPolicyPage({ pageId: PAGE_ID, projectKey: 'OPS' }, CONTEXT, deps)).rejects.toThrow(POLICY_LINK_MESSAGE);
+    expect((await repo.getPolicyByPage(PAGE_ID))!.projectKey).toBe('PAY');
+  });
+
+  it('rejects more than 50 rules and malformed keys before any platform call', async () => {
+    const { deps, authzCalls } = setup();
+    await expect(save(deps, Array.from({ length: 51 }, () => candidate()))).rejects.toThrow(/50/);
+    await expect(save(deps, [candidate()], { projectKey: 'not a key!' })).rejects.toThrow(/key of the Jira project/);
+    await expect(save(deps, [candidate()], { pageId: '12; DROP' })).rejects.toThrow(/page id/);
+    expect(authzCalls).toEqual([]);
+  });
+});
+
+describe('readPolicyPage', () => {
+  it('returns sentences and the catalogs, after the project-admin check', async () => {
+    const { deps, authzCalls } = setup();
+    const out = await readPolicyPage({ pageId: PAGE_ID, projectKey: 'pay' }, CONTEXT, deps);
+    expect(authzCalls).toEqual(['projectAdmin']);
+    expect(out).toMatchObject({ pageId: PAGE_ID, projectKey: 'PAY', title: 'Refund policy', pageVersion: 7 });
+    expect(out.sentences).toEqual(SENTENCES);
+    expect(out.fields).toEqual(FIELDS);
+    expect(out.transitions).toEqual(TRANSITIONS);
+    expect(out.groups).toEqual(GROUPS);
+  });
+
+  it('refuses non-admins before reading the page', async () => {
+    const pageRead = vi.fn(async () => page());
+    const { deps } = setup({ admin: false });
+    deps.getPage = pageRead;
+    await expect(readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect(pageRead).not.toHaveBeenCalled();
+  });
+
+  it('a page the caller cannot read is the generic refusal', async () => {
+    const { deps } = setup({ page: async () => { throw new PlatformError(404, 'getPageStorage'); } });
+    await expect(readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, CONTEXT, deps)).rejects.toThrow(AUTHZ_MESSAGE);
+  });
+
+  it('too-long page gives the plain limit error', async () => {
+    const long = Array.from({ length: 201 }, (_, i) => `<p>Sentence number ${i} is here.</p>`).join('');
+    const { deps } = setup({ page: page(long) });
+    const err = await readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, CONTEXT, deps).catch((e) => e);
+    expect(err).toBeInstanceOf(PageTooLongError);
+    expect(err.message).toBe(PAGE_TOO_LONG_MESSAGE);
+    expect(PAGE_TOO_LONG_MESSAGE).toBe('This page is too long for Rulebook (limit 200 sentences).');
+  });
+});
+
+describe('checkPolicy', () => {
+  const POLICY: Policy = {
+    id: AMOUNT_RULE.policyId, pageId: PAGE_ID, spaceKey: 'OPS', title: 'Refund policy', currentVersion: 3,
+    ownerAccountId: LEAD, createdAt: '2026-07-01T00:00:00.000Z', projectKey: 'PAY',
+  };
+  const RULE: Rule = { ...AMOUNT_RULE, version: 3, status: 'active', sentenceIds: [REFUND.id] };
+  const SECTION = SENTENCES.findIndex((s) => s.id === REFUND.id) + 1;
+  const approved: JsmApprovals = {
+    present: true,
+    entries: [{ accountId: DANA, displayName: 'Dana', decision: 'approved', at: '2026-07-10T09:30:00.000Z' }],
+  };
+  const none: JsmApprovals = { present: false, entries: [] };
+
+  async function seeded(opts: Opts) {
+    const s = setup(opts);
+    await s.repo.upsertPolicy(POLICY);
+    await s.repo.saveVersion({ id: 'pv3', policyId: POLICY.id, version: 3, pageVersion: 7, sentences: SENTENCES, publishedAt: NOW });
+    await s.repo.saveRules([RULE]);
+    return s;
+  }
+  /** What the evaluator says for the fixture evidence, so the expectation is derived, not a literal. */
+  const expected = (jsm: JsmApprovals) =>
+    evaluateRule(RULE, {
+      fields: { customfield_amount: 750, customfield_tier: 'Standard' },
+      approvals: jsm.entries.map((a) => ({ ...a, decision: a.decision as 'approved', groups: a.accountId === DANA ? ['Finance'] : [] })),
+      requesterAccountId: REQUESTER,
+      transitionAt: NOW,
+    }).result;
+
+  for (const [name, jsm] of [['with Finance approval', approved], ['without approval', none]] as const) {
+    it(`wouldPassNow follows the evaluator ${name}, without logging a decision`, async () => {
+      const { deps, repo } = await seeded({ jsm });
+      const log = vi.spyOn(repo, 'logDecision');
+      const out = await checkPolicy({ issueKey: 'pay-1' }, CONTEXT, deps);
+      const want = expected(jsm);
+      expect(['pass', 'block']).toContain(want);
+      expect(out.wouldPassNow).toBe(want === 'pass');
+      expect(out.governedBy).toEqual([expect.objectContaining({
+        ruleId: RULE.id, policy: 'Refund policy', citation: `v3 §${SECTION}`, sentence: REFUND.text, transition: 'Pay refund', result: want,
+      })]);
+      expect(out.reason).toContain(`Refund policy v3 §${SECTION}`);
+      expect(out.reason.startsWith(want === 'pass' ? 'Yes.' : 'No.')).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+    });
+  }
+
+  it('reports the latest decision for the issue', async () => {
+    const { deps, repo } = await seeded({ jsm: none });
+    await repo.logDecision({ issueKey: 'PAY-1', result: 'pass', reason: 'old', evidence: {}, at: '2026-07-01T00:00:00.000Z' });
+    await repo.logDecision({ issueKey: 'PAY-1', result: 'block', reason: 'newer', evidence: {}, at: '2026-07-09T00:00:00.000Z' });
+    await repo.logDecision({ issueKey: 'PAY-2', result: 'pass', reason: 'other issue', evidence: {}, at: '2026-07-09T10:00:00.000Z' });
+    const out = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.lastDecision).toEqual({ result: 'block', reason: 'newer', at: '2026-07-09T00:00:00.000Z' });
+  });
+
+  it('an issue whose rule does not apply passes, and a project without rules says so', async () => {
+    const small = await seeded({ issue: issue({ customfield_amount: 100 }) });
+    const out = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, small.deps);
+    expect(out.wouldPassNow).toBe(true);
+    expect(out.governedBy[0].result).toBe('not_applicable');
+    const empty = setup();
+    const none2 = await checkPolicy({ issueKey: 'OPS-4' }, CONTEXT, empty.deps);
+    expect(none2).toMatchObject({ governedBy: [], lastDecision: null, wouldPassNow: true });
+    expect(none2.reason).toContain('No active Rulebook rule');
+  });
+
+  it("a dry run that can't reach Jira says it couldn't check (wouldPassNow null)", async () => {
+    const { deps } = await seeded({});
+    deps.check.getApprovals = async () => { throw new PlatformError(500, 'getApprovals'); };
+    const out = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.wouldPassNow).toBeNull();
+    expect(out.reason).toMatch(/couldn't check/i);
+  });
+});
+
+describe('rovoAction (Forge handler wrapper)', () => {
+  it('returns typed refusals as plain error text and hides unexpected errors', async () => {
+    const { deps } = setup({ canEdit: false });
+    const handler = rovoAction(saveDraftRules, () => deps);
+    expect(await handler({ pageId: PAGE_ID, projectKey: 'PAY', rules: JSON.stringify([candidate()]) }, CONTEXT)).toEqual({
+      error: AUTHZ_MESSAGE,
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const boom = rovoAction(async () => { throw new Error('secret internals'); }, () => deps);
+    const out = await boom({}, CONTEXT);
+    expect(out).toEqual({ error: expect.stringContaining("couldn't") });
+    expect(JSON.stringify(out)).not.toContain('secret');
+    expect(err.mock.calls.flat().join(' ')).not.toContain('secret');
+  });
+});

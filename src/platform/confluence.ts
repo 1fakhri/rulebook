@@ -4,6 +4,7 @@ import { confluence, iso, okJson, truncated, type As } from './http';
 export type PageStorage = {
   id: string;
   title: string;
+  spaceId?: string;
   version: { number: number; createdAt?: string; authorId?: string };
   body: { storage: { value: string } };
 };

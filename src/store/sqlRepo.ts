@@ -57,6 +57,7 @@ function toPolicy(r: Row): Policy {
   return {
     id: r.id, pageId: r.page_id, spaceKey: r.space_key, title: r.title,
     currentVersion: Number(r.current_version), ownerAccountId: r.owner_account_id, createdAt: r.created_at,
+    ...(r.project_key != null ? { projectKey: String(r.project_key) } : {}),
   };
 }
 
@@ -85,17 +86,21 @@ export class SqlRepo implements Repo {
     const byPage = await q('SELECT * FROM policies WHERE page_id = ? LIMIT 1', p.pageId);
     if (byPage[0]) {
       await q(
-        'UPDATE policies SET title = ?, space_key = ?, current_version = ?, owner_account_id = ? WHERE id = ?',
-        p.title, p.spaceKey, p.currentVersion, p.ownerAccountId, byPage[0].id,
+        'UPDATE policies SET title = ?, space_key = ?, current_version = ?, owner_account_id = ?, project_key = COALESCE(?, project_key) WHERE id = ?',
+        p.title, p.spaceKey, p.currentVersion, p.ownerAccountId, nn(p.projectKey), byPage[0].id,
       );
-      return { ...toPolicy(byPage[0]), title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId };
+      const before = toPolicy(byPage[0]);
+      return {
+        ...before, title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId,
+        ...(p.projectKey !== undefined ? { projectKey: p.projectKey } : {}),
+      };
     }
     const byId = await q('SELECT id FROM policies WHERE id = ? LIMIT 1', p.id);
     if (byId[0]) throw new StoreError('POLICY_CONFLICT', `Policy id ${p.id} already belongs to a different page`);
     await q(
-      `INSERT INTO policies (id, page_id, space_key, title, current_version, owner_account_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      p.id, p.pageId, p.spaceKey, p.title, p.currentVersion, p.ownerAccountId, p.createdAt,
+      `INSERT INTO policies (id, page_id, space_key, title, current_version, owner_account_id, created_at, project_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      p.id, p.pageId, p.spaceKey, p.title, p.currentVersion, p.ownerAccountId, p.createdAt, nn(p.projectKey),
     );
     return { ...p };
   }
@@ -117,17 +122,25 @@ export class SqlRepo implements Repo {
     return {
       id: r.id, policyId: r.policy_id, version: Number(r.version), pageVersion: Number(r.page_version),
       sentences: parse(r.sentences_json) ?? [], publishedAt: r.published_at,
+      ...(r.needs_human_json != null ? { needsHuman: parse(r.needs_human_json) ?? [] } : {}),
     };
   }
 
   async saveVersion(v: PolicyVersion) {
     await q(
-      `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at, needs_human_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE page_version = VALUES(page_version), sentences_json = VALUES(sentences_json),
-         published_at = VALUES(published_at)`,
+         published_at = VALUES(published_at), needs_human_json = VALUES(needs_human_json)`,
       v.id, v.policyId, v.version, v.pageVersion, JSON.stringify(v.sentences), v.publishedAt,
+      v.needsHuman === undefined ? null : JSON.stringify(v.needsHuman),
     );
+  }
+
+  async latestVersion(policyId: string) {
+    const rows = await q('SELECT MAX(version) AS v FROM policy_versions WHERE policy_id = ?', policyId);
+    const n = Number(rows[0]?.v ?? 0);
+    return Number.isFinite(n) ? n : 0;
   }
 
   async saveRules(rules: Rule[], meta: RuleMeta = {}) {

@@ -1,8 +1,12 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
+import { getFieldCatalog, getGroupNames, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
+import { getPageStorage } from './platform/confluence';
 import { getIssue, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
 import { getApprovals } from './platform/jsm';
-import { callerFrom } from './security/authz';
+import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
+import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from './security/authz';
+import { guarded } from './security/limits';
 import { SqlRepo, ensureSchema } from './store/sqlRepo';
 import { validateTransition, type ValidatorPayload, type ValidatorResult } from './validator/governedTransition';
 
@@ -45,3 +49,31 @@ export const validate = async (payload: ValidatorPayload): Promise<ValidatorResu
     now: () => new Date(),
     homeUrl,
   });
+
+/** Production wiring of the Rovo actions: reads that decide access run as the caller; catalogs per catalogs.ts. */
+const rovoDeps = (): RovoDeps => ({
+  repo: new SqlRepo(),
+  prepare: ensureSchema,
+  guarded,
+  assertCanEditPage,
+  assertProjectAdmin,
+  assertCanViewIssue,
+  getPage: (pageId) => getPageStorage(pageId, { as: 'user' }),
+  getSpaceKey: (spaceId) => getSpaceKey(spaceId, 'user'),
+  getFields: () => getFieldCatalog('user'),
+  getTransitions: getTransitionCatalog,
+  getGroups: getGroupNames,
+  check: {
+    getIssue: (key, fields) => getIssue(key, 'app', fields),
+    getTransitionsHistory,
+    getApprovals,
+    getUserGroups,
+    getRequestTypeFieldId: getRequestTypeFieldIdCached,
+  },
+  now: () => new Date(),
+});
+
+/** Rovo `action` functions (manifest keys rovo-read-policy-page, rovo-save-draft-rules, rovo-check-policy). */
+export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);
+export const rovoSaveDraftRules = rovoAction(saveDraftRules, rovoDeps);
+export const rovoCheckPolicy = rovoAction(checkPolicy, rovoDeps);

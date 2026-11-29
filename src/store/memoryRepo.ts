@@ -24,6 +24,7 @@ export class MemoryRepo implements Repo {
     if (existing) {
       const updated: Policy = {
         ...existing, title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId,
+        ...(p.projectKey !== undefined ? { projectKey: p.projectKey } : {}),
       };
       this.policies.set(existing.id, updated);
       return { ...updated };
@@ -49,6 +50,9 @@ export class MemoryRepo implements Repo {
     const i = this.versions.findIndex((x) => x.policyId === v.policyId && x.version === v.version);
     if (i >= 0) this.versions[i] = clone({ ...v, id: this.versions[i].id });
     else this.versions.push(clone(v));
+  }
+  async latestVersion(policyId: string) {
+    return this.versions.filter((x) => x.policyId === policyId).reduce((m, x) => Math.max(m, x.version), 0);
   }
   async saveRules(rules: Rule[], meta: RuleMeta = {}) {
     const existing = [...this.rules.values()].map((e) => JSON.parse(e.json) as Rule).map((r) => ruleKey(r.policyId, r.version, r.id));

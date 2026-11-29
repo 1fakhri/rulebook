@@ -94,6 +94,36 @@ describe('SqlRepo validator lookups', () => {
     expect(await new SqlRepo().getPolicy('x')).toBeNull();
   });
 
+  it('policies carry project_key: insert binds it, update keeps it when not given (COALESCE), rows map it', async () => {
+    const p = { id: 'p1', pageId: '1', spaceKey: 'S', title: 'T', currentVersion: 0, ownerAccountId: 'a', createdAt: 'c' };
+    selectRows = [];
+    await new SqlRepo().upsertPolicy({ ...p, projectKey: 'PAY' });
+    const insert = executed.find((e) => e.query.includes('INSERT INTO policies'))!;
+    expect(insert.query).toContain('project_key');
+    expect(insert.params.at(-1)).toBe('PAY');
+    executed.length = 0;
+    selectRows = [{ id: 'p1', page_id: '1', space_key: 'S', title: 'T', current_version: 0, owner_account_id: 'a', created_at: 'c', project_key: 'PAY' }];
+    const out = await new SqlRepo().upsertPolicy({ ...p, title: 'T2' });
+    const update = executed.find((e) => e.query.startsWith('UPDATE policies'))!;
+    expect(update.query).toContain('project_key = COALESCE(?, project_key)');
+    expect(update.params).toEqual(['T2', 'S', 0, 'a', null, 'p1']);
+    expect(out.projectKey).toBe('PAY');
+    expect((await new SqlRepo().getPolicy('p1'))!.projectKey).toBe('PAY');
+  });
+
+  it('saveVersion writes needs_human_json; getVersion maps it; latestVersion reads MAX(version)', async () => {
+    await new SqlRepo().saveVersion({ id: 'v1', policyId: 'p1', version: 2, pageVersion: 7, sentences: [], publishedAt: 't', needsHuman: ['x'] });
+    expect(executed[0].query).toContain('needs_human_json = VALUES(needs_human_json)');
+    expect(executed[0].params.at(-1)).toBe('["x"]');
+    selectRows = [{ id: 'v1', policy_id: 'p1', version: 2, page_version: 7, sentences_json: '[]', published_at: 't', needs_human_json: '["x"]' }];
+    expect((await new SqlRepo().getVersion('p1', 2))!.needsHuman).toEqual(['x']);
+    selectRows = [{ v: '3' }];
+    expect(await new SqlRepo().latestVersion('p1')).toBe(3);
+    selectRows = [{ v: null }];
+    expect(await new SqlRepo().latestVersion('p1')).toBe(0);
+    expect(executed.at(-1)!.query).toBe('SELECT MAX(version) AS v FROM policy_versions WHERE policy_id = ?');
+  });
+
   it('getVersion maps the row (sentences parsed) or returns null', async () => {
     selectRows = [{ id: 'v1', policy_id: 'p1', version: '3', page_version: '7', sentences_json: '[{"id":"s1"}]', published_at: 't' }];
     expect(await new SqlRepo().getVersion('p1', 3)).toEqual({ id: 'v1', policyId: 'p1', version: 3, pageVersion: 7, sentences: [{ id: 's1' }], publishedAt: 't' });

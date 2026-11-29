@@ -104,4 +104,15 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   PRIMARY KEY (bucket, window_start)
 )`,
   },
+  // Schema changes after v007 are NEW migrations only (ensureSchema has run live): never edit the ones above.
+  {
+    // The one Jira project a policy governs (Rovo save-draft-rules links it; a second project is refused).
+    name: 'v008_policy_project',
+    statement: 'ALTER TABLE policies ADD COLUMN project_key VARCHAR(16) NULL',
+  },
+  {
+    // "Needs a human" items drafted with a policy version, for the rule editor.
+    name: 'v009_version_needs_human',
+    statement: 'ALTER TABLE policy_versions ADD COLUMN needs_human_json LONGTEXT NULL',
+  },
 ];

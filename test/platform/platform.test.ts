@@ -14,6 +14,7 @@ import {
 import { getApprovals } from '../../src/platform/jsm';
 import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
+import { MAX_FIELDS, getFieldCatalog, getGroupNames, getSpaceKey, getTransitionCatalog } from '../../src/platform/catalogs';
 import { buildEvidence } from '../../src/domain/evidence';
 import { evaluateRule } from '../../src/domain/evaluate';
 import { AMOUNT_RULE } from '../fixtures/policies';
@@ -289,5 +290,72 @@ describe('confluence wrappers', () => {
     const v = await getPageVersions('9', 'app');
     expect(v).toHaveLength(2);
     expect(urlOf(requestConfluence, 1)).toContain('cursor=abc');
+  });
+});
+
+describe('catalogs (Task 8)', () => {
+  it('getFieldCatalog maps number, option (single and multi) and string fields, custom first, capped', async () => {
+    requestJira.mockResolvedValueOnce(ok([
+      { id: 'summary', name: 'Summary', custom: false, schema: { type: 'string' } },
+      { id: 'customfield_1', name: 'Refund amount', custom: true, schema: { type: 'number' } },
+      { id: 'customfield_2', name: 'Customer plan', custom: true, schema: { type: 'option' } },
+      { id: 'customfield_3', name: 'Regions', custom: true, schema: { type: 'array', items: 'option' } },
+      { id: 'customfield_4', name: 'Labels-ish', custom: true, schema: { type: 'array', items: 'string' } },
+      { id: 'duedate', name: 'Due date', custom: false, schema: { type: 'date' } },
+    ]));
+    expect(await getFieldCatalog('user')).toEqual([
+      { id: 'customfield_1', name: 'Refund amount', type: 'number' },
+      { id: 'customfield_2', name: 'Customer plan', type: 'option' },
+      { id: 'customfield_3', name: 'Regions', type: 'option' },
+      { id: 'summary', name: 'Summary', type: 'text' },
+    ]);
+    expect(urlOf(requestJira)).toBe('/rest/api/3/field');
+    requestJira.mockResolvedValueOnce(ok(Array.from({ length: 300 }, (_, i) => ({ id: `f${i}`, name: `F${i}`, schema: { type: 'number' } }))));
+    expect(await getFieldCatalog('user')).toHaveLength(MAX_FIELDS);
+  });
+
+  it('getTransitionCatalog resolves destination status ids, skips initial transitions and paginates', async () => {
+    requestJira
+      .mockResolvedValueOnce(ok({ id: '10042', key: 'RFS' }))
+      .mockResolvedValueOnce(ok({
+        isLast: false,
+        statuses: [{ id: '10002', statusReference: 'ref-approved' }, { id: '10003', statusReference: 'ref-paid' }],
+        values: [{ transitions: [
+          { id: '1', name: 'Create', type: 'initial', toStatusReference: 'ref-approved' },
+          { id: '21', name: 'Approve', type: 'directed', toStatusReference: 'ref-approved' },
+          { id: '31', name: 'Pay refund', type: 'directed', toStatusReference: 'ref-paid' },
+        ] }],
+      }))
+      .mockResolvedValueOnce(ok({
+        isLast: true,
+        statuses: [{ id: '10003', statusReference: 'ref-paid-2' }],
+        values: [{ transitions: [
+          { id: '31', name: 'Pay refund', type: 'directed', toStatusReference: 'ref-paid-2' },
+          { id: '41', name: 'Broken', type: 'directed', toStatusReference: 'ref-unknown' },
+        ] }],
+      }));
+    expect(await getTransitionCatalog('RFS')).toEqual([
+      { id: '21', name: 'Approve', toStatusId: '10002' },
+      { id: '31', name: 'Pay refund', toStatusId: '10003' },
+    ]);
+    expect(urlOf(requestJira, 0)).toBe('/rest/api/3/project/RFS');
+    expect(urlOf(requestJira, 1)).toBe('/rest/api/3/workflows/search?projectId=10042&expand=values.transitions&startAt=0&maxResults=50');
+    expect(urlOf(requestJira, 2)).toContain('startAt=1&');
+  });
+
+  it('getTransitionCatalog fails with a typed error on a forbidden search', async () => {
+    requestJira.mockResolvedValueOnce(ok({ id: '10042' })).mockResolvedValueOnce(fail(403));
+    const err = await getTransitionCatalog('RFS').catch((e) => e);
+    expect(err).toBeInstanceOf(PlatformError);
+    expect(err.status).toBe(403);
+  });
+
+  it('getGroupNames and getSpaceKey', async () => {
+    requestJira.mockResolvedValueOnce(ok({ groups: [{ name: 'Finance' }, { name: '' }, { name: 'Legal' }] }));
+    expect(await getGroupNames()).toEqual(['Finance', 'Legal']);
+    expect(urlOf(requestJira)).toBe('/rest/api/3/groups/picker?maxResults=100');
+    requestConfluence.mockResolvedValueOnce(ok({ key: 'OPS' }));
+    expect(await getSpaceKey('65537')).toBe('OPS');
+    expect(urlOf(requestConfluence)).toBe('/wiki/api/v2/spaces/65537');
   });
 });

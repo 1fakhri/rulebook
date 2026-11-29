@@ -8,6 +8,8 @@ export type Policy = {
   currentVersion: number;
   ownerAccountId: string;
   createdAt: string;
+  /** The one Jira project this policy governs (set when rules are first drafted; v008). */
+  projectKey?: string;
 };
 
 export type PolicyVersion = {
@@ -17,6 +19,8 @@ export type PolicyVersion = {
   pageVersion: number;
   sentences: unknown[];
   publishedAt: string;
+  /** Sentences or drafted rules that need a person to read them (v009). */
+  needsHuman?: string[];
 };
 
 export type RuleStatus = 'draft' | 'staged' | 'active' | 'retired';
@@ -89,14 +93,17 @@ export type NewSample = Omit<SampleSetup, 'id' | 'createdAt'> & Partial<Pick<Sam
 export interface Repo {
   /**
    * page_id is the identity. If a policy exists for p.pageId its id and createdAt are kept and the mutable
-   * fields (title, spaceKey, currentVersion, ownerAccountId) are updated. Throws StoreError POLICY_CONFLICT
-   * if p.id already belongs to a different page. Returns the stored policy.
+   * fields (title, spaceKey, currentVersion, ownerAccountId) are updated; projectKey is updated only when given
+   * (an undefined projectKey keeps the stored one). Throws StoreError POLICY_CONFLICT if p.id already belongs to a
+   * different page. Returns the stored policy.
    */
   upsertPolicy(p: Policy): Promise<Policy>;
   getPolicyByPage(pageId: string): Promise<Policy | null>;
   getPolicy(id: string): Promise<Policy | null>;
   getVersion(policyId: string, version: number): Promise<PolicyVersion | null>;
   saveVersion(v: PolicyVersion): Promise<void>;
+  /** Highest stored policy version number of the policy, 0 when it has none. */
+  latestVersion(policyId: string): Promise<number>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
   /**

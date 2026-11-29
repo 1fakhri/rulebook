@@ -209,8 +209,9 @@ describe('fix round 1 semantics (MemoryRepo; SqlRepo shares the helpers and mirr
 });
 
 describe('migrations', () => {
-  it('are a list of CREATE TABLE statements covering all 7 tables', () => {
-    const tables = MIGRATIONS.map((m) => {
+  it('are a list of CREATE TABLE statements covering all 7 tables, then ADD COLUMN migrations', () => {
+    const creates = MIGRATIONS.filter((m) => !m.statement.startsWith('ALTER TABLE'));
+    const tables = creates.map((m) => {
       const match = /^CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*)\)$/.exec(m.statement.trim());
       expect(match, m.name).not.toBeNull();
       expect(m.statement.includes(';'), m.name).toBe(false);
@@ -218,6 +219,40 @@ describe('migrations', () => {
     });
     expect(tables.sort()).toEqual(['decisions', 'limits', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
+    // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
+    expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
+    const alters = MIGRATIONS.slice(7);
+    expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human']);
+    for (const m of alters) {
+      expect(m.statement).toMatch(/^ALTER TABLE \w+ ADD COLUMN \w+ [A-Z]+(\(\d+\))? NULL$/);
+    }
+  });
+});
+
+describe('policy project link and version bookkeeping (Task 8)', () => {
+  const policy = { id: 'p1', pageId: '1', spaceKey: 'S', title: 'T', currentVersion: 0, ownerAccountId: 'a', createdAt: 'c' };
+
+  it('upsertPolicy stores projectKey, keeps it when not given, updates it when given', async () => {
+    const repo = new MemoryRepo();
+    expect((await repo.upsertPolicy(policy)).projectKey).toBeUndefined();
+    expect((await repo.upsertPolicy({ ...policy, projectKey: 'PAY' })).projectKey).toBe('PAY');
+    expect((await repo.upsertPolicy({ ...policy, title: 'T2' })).projectKey).toBe('PAY');
+    expect((await repo.getPolicyByPage('1'))!.projectKey).toBe('PAY');
+  });
+
+  it('latestVersion is the highest stored version, 0 without versions', async () => {
+    const repo = new MemoryRepo();
+    expect(await repo.latestVersion('p1')).toBe(0);
+    await repo.saveVersion(pv(2, 5));
+    await repo.saveVersion(pv(1, 4));
+    await repo.saveVersion({ ...pv(9, 1), policyId: 'other' });
+    expect(await repo.latestVersion('p1')).toBe(2);
+  });
+
+  it('needsHuman round-trips with the version', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion({ ...pv(1, 1), needsHuman: ['"Use judgment." relies on judgment.'] });
+    expect((await repo.getVersion('p1', 1))!.needsHuman).toEqual(['"Use judgment." relies on judgment.']);
   });
 });
 
