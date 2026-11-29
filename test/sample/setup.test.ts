@@ -26,15 +26,20 @@ const N = PAST_COUNT + OPEN_COUNT;
 function harness(opts: { admin?: boolean } = {}) {
   const site = new FakeSite(JUDGE);
   const repo = new MemoryRepo();
-  const limiter = createLimiter(repo);
+  const state = { admin: opts.admin !== false, now: new Date('2026-12-05T10:00:00Z') };
+  const limiter = createLimiter(repo, () => state.now);
   const guarded = vi.fn(limiter.guarded) as unknown as SampleDeps['guarded'];
   const assertSiteAdmin = vi.fn(async () => {
-    if (opts.admin === false) throw new AuthzError();
+    if (!state.admin) throw new AuthzError();
   });
   const deps: SampleDeps = {
-    repo, guarded, assertSiteAdmin, call: site.call as unknown as SampleDeps['call'], appId: 'app-1', now: () => new Date('2026-12-05T10:00:00Z'), budgetMs: 60_000,
+    repo, guarded, assertSiteAdmin, call: site.call as unknown as SampleDeps['call'], appId: 'app-1', now: () => state.now, budgetMs: 60_000,
   };
-  return { site, repo, deps, guarded: guarded as unknown as ReturnType<typeof vi.fn>, assertSiteAdmin };
+  /** Moves the clock past the sample limiter's window. */
+  const later = (minutes = 11) => {
+    state.now = new Date(state.now.getTime() + minutes * 60_000);
+  };
+  return { site, repo, deps, state, later, guarded: guarded as unknown as ReturnType<typeof vi.fn>, assertSiteAdmin };
 }
 
 const creates = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && !/transitions|search|workflows$|bulk$/.test(c.path) || /\/issue\/bulk$/.test(c.path));
@@ -92,8 +97,10 @@ describe('sample setup', () => {
 
     // the policy is linked to the project; the record is done and carries the generator's counts
     expect(await h.repo.getPolicyByPage(out.pageId)).toMatchObject({ projectKey: 'RFS', title: POLICY_TITLE });
-    const view = await sampleStatus({}, ctx(), h.deps);
-    expect(view).toMatchObject({ status: 'done', projectKey: 'RFS', links: { project: '/browse/RFS', page: expect.stringContaining(out.pageId) } });
+    const status = await sampleStatus({}, ctx(), h.deps);
+    expect(status.state).toBe('ready');
+    const view = status.view;
+    expect(view).toMatchObject({ status: 'done', group: SAMPLE_GROUP, projectKey: 'RFS', links: { project: '/browse/RFS', page: expect.stringContaining(out.pageId) } });
     expect(view!.progress.done).toBe(view!.progress.total);
     expect(view!.counts).toMatchObject({ past: PAST_COUNT, open: OPEN_COUNT });
   });

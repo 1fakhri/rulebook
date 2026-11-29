@@ -138,7 +138,11 @@ const OPEN_TEMPLATE: { lo: number; hi: number; scenario: Scenario }[] = [
   { lo: 600, hi: 1500, scenario: 'approved' },
 ];
 
-export function generateSample(seed: number = SAMPLE_SEED, today: string = new Date().toISOString().slice(0, 10)): Sample {
+export function generateSample(
+  seed: number = SAMPLE_SEED,
+  today: string = new Date().toISOString().slice(0, 10),
+  group: string = SAMPLE_GROUP,
+): Sample {
   const rand = mulberry32(seed);
   const past: Omit<SampleRequest, 'seq' | 'ref' | 'summary'>[] = [];
   for (let i = 0; i < PAST_COUNT; i++) {
@@ -175,7 +179,7 @@ export function generateSample(seed: number = SAMPLE_SEED, today: string = new D
     const ref = `R-${1001 + i}`;
     return { ...r, seq: i + 1, ref, summary: `${r.reason}: ${r.customer} (${ref})` };
   });
-  return { seed, today, requests, counts: countSample(requests) };
+  return { seed, today, requests, counts: countSample(requests, group) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -190,9 +194,13 @@ export const JUDGE = 'judge';
 const APP_USER = 'rulebook-app';
 
 /** The sample policy's main rule at a threshold: Amount over N needs one Finance (sample) approval before Pay refund, unless Enterprise. */
-export function sampleRule(threshold: number, ids: { amount: string; plan: string; toStatusId: string; transitionId: string } = {
-  amount: FIELD.amount, plan: FIELD.plan, toStatusId: STATUS.paid, transitionId: 'pay',
-}): Rule {
+export function sampleRule(
+  threshold: number,
+  ids: { amount: string; plan: string; toStatusId: string; transitionId: string } = {
+    amount: FIELD.amount, plan: FIELD.plan, toStatusId: STATUS.paid, transitionId: 'pay',
+  },
+  group: string = SAMPLE_GROUP,
+): Rule {
   return {
     id: `sample-${threshold}`,
     policyId: 'sample',
@@ -202,7 +210,7 @@ export function sampleRule(threshold: number, ids: { amount: string; plan: strin
     scope: { projectKey: 'RFS', transitionId: ids.transitionId, transitionName: 'Pay refund', toStatusId: ids.toStatusId },
     conditions: [{ fieldId: ids.amount, fieldName: 'Amount', op: '>', value: threshold }],
     exceptions: [{ fieldId: ids.plan, fieldName: 'Customer plan', op: '=', value: 'Enterprise' }],
-    requirement: { type: 'approval', group: SAMPLE_GROUP, minCount: 1, timing: 'before_transition' },
+    requirement: { type: 'approval', group, minCount: 1, timing: 'before_transition' },
   };
 }
 
@@ -218,7 +226,7 @@ export function historyOf(r: SampleRequest, base = Date.parse('2026-01-01T00:00:
 }
 
 /** Outcome of the rule for a request: past ones at their first payment, open ones as if paid right after their history. */
-export function outcomeOf(r: SampleRequest, rule: Rule): ReturnType<typeof evaluateRule>['result'] {
+export function outcomeOf(r: SampleRequest, rule: Rule, group: string = rule.requirement.group): ReturnType<typeof evaluateRule>['result'] {
   const base = Date.parse('2026-01-01T00:00:00.000Z');
   const issue: JiraIssue = {
     id: String(r.seq),
@@ -233,13 +241,14 @@ export function outcomeOf(r: SampleRequest, rule: Rule): ReturnType<typeof evalu
   const governed = r.open
     ? { toStatusId: STATUS.paid, at: new Date(base + (r.steps.length + 1) * 60_000).toISOString() }
     : { toStatusId: STATUS.paid };
-  const ev = buildEvidence(issue, historyOf(r, base), { present: false, entries: [] }, { [JUDGE]: [SAMPLE_GROUP] }, governed);
+  const ev = buildEvidence(issue, historyOf(r, base), { present: false, entries: [] }, { [JUDGE]: [group] }, governed);
   return evaluateRule(rule, ev).result;
 }
 
-export function countSample(requests: SampleRequest[]): SampleCounts {
-  const at500 = sampleRule(500);
-  const at300 = sampleRule(300);
+/** `group`: the approvers' group the setup really uses (the judge is in it). */
+export function countSample(requests: SampleRequest[], group: string = SAMPLE_GROUP): SampleCounts {
+  const at500 = sampleRule(500, undefined, group);
+  const at300 = sampleRule(300, undefined, group);
   const past = requests.filter((r) => !r.open);
   const open = requests.filter((r) => r.open);
   const blocked = (r: SampleRequest, rule: Rule) => outcomeOf(r, rule) === 'block';

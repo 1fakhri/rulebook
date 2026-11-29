@@ -4,17 +4,20 @@ import Heading from '@atlaskit/heading';
 import SectionMessage from '@atlaskit/section-message';
 import { router } from '@forge/bridge';
 import { api } from '../api';
-import type { SampleView } from '../types';
+import { CONSENT_COPY, isConsentRejection } from '../consent';
+import type { SampleStatusResult, SampleView } from '../types';
 
 /**
  * Minimal "Set up the sample" trigger for the Jira global page (Task 11 replaces the home around it).
  * Calls sampleStart, then sampleStep until the setup is no longer running; each step is ~12 s of server work.
+ * Non-admins only learn whether a sample is ready.
  */
 
 const BUSY_WAIT_MS = 3000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
+  const [status, setStatus] = useState<SampleStatusResult | null>(null);
   const [view, setView] = useState<SampleView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -23,11 +26,20 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
 
   useEffect(() => {
     alive.current = true;
-    void api.sampleStatus().then((r) => {
-      if (!alive.current) return;
-      if (r.ok) setView(r.data);
-      setLoaded(true);
-    });
+    api
+      .sampleStatus()
+      .then((r) => {
+        if (!alive.current) return;
+        if (r.ok) {
+          setStatus(r.data);
+          setView(r.data.view ?? null);
+          if (r.data.view?.error) setError(r.data.view.error);
+        }
+      })
+      .catch((e) => {
+        if (alive.current && isConsentRejection(e)) setError(CONSENT_COPY);
+      })
+      .finally(() => alive.current && setLoaded(true));
     return () => {
       alive.current = false;
     };
@@ -36,32 +48,37 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
   const run = useCallback(async () => {
     setRunning(true);
     setError(null);
-    let v: SampleView | null = view;
-    if (!v || v.status !== 'running') {
-      const r = await api.sampleStart();
-      if (!r.ok) {
-        setError(r.error);
-        setRunning(false);
-        return;
+    try {
+      let v: SampleView | null = view;
+      if (!v || v.status !== 'running') {
+        const r = await api.sampleStart();
+        if (!r.ok) {
+          setError(r.error);
+          return;
+        }
+        v = r.data;
+        setView(v);
       }
-      v = r.data;
-      setView(v);
+      while (alive.current && v.status === 'running') {
+        const r = await api.sampleStep(v.setupId);
+        if (!r.ok) {
+          setError(r.error);
+          break;
+        }
+        v = r.data;
+        setView(v);
+        if (v.error) {
+          setError(v.error);
+          break;
+        }
+        if (v.busy) await wait(BUSY_WAIT_MS);
+      }
+    } catch (e) {
+      // Forge shows "Allow access"; once allowed, "Continue setup" resumes where it stopped.
+      setError(isConsentRejection(e) ? CONSENT_COPY : "Rulebook couldn't do that right now. Try again in a moment.");
+    } finally {
+      if (alive.current) setRunning(false);
     }
-    while (alive.current && v.status === 'running') {
-      const r = await api.sampleStep(v.setupId);
-      if (!r.ok) {
-        setError(r.error);
-        break;
-      }
-      v = r.data;
-      setView(v);
-      if (v.error) {
-        setError(v.error);
-        break;
-      }
-      if (v.busy) await wait(BUSY_WAIT_MS);
-    }
-    setRunning(false);
   }, [view]);
 
   const open = (path?: string) => {
@@ -69,10 +86,27 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
     void router.navigate(siteUrl ? `${siteUrl}${path}` : path);
   };
 
+  // Not an admin: no ids or links, just whether there is a sample.
+  if (loaded && status && !status.view) {
+    return (
+      <section className="rb-sample rb-stack-100" aria-labelledby="rb-sample-title">
+        <Heading size="small" as="h2" id="rb-sample-title">
+          {status.state === 'ready' ? 'A sample is set up on this site' : 'Try Rulebook on sample data'}
+        </Heading>
+        <p className="rb-p">
+          {status.state === 'ready'
+            ? 'Look for the Refunds (sample) project and the "Sample: Refund & Payments Policy" page.'
+            : 'A Jira admin can set up a sample project and policy page here.'}
+        </p>
+      </section>
+    );
+  }
+
   const p = view?.progress;
   const pct = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
   const done = view?.status === 'done';
   const resumable = view?.status === 'running';
+  const group = view?.group ?? 'Finance (sample)';
 
   return (
     <section className="rb-sample rb-stack-200" aria-labelledby="rb-sample-title">
@@ -82,12 +116,13 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
       {!done && (
         <p className="rb-p">
           Creates a Refunds (sample) project with 145 labelled refund requests and their approval history, a policy page in
-          Confluence, and the Finance (sample) group with you in it. Takes about three minutes.
+          Confluence, and the {group} group with you in it. Takes about four minutes.
         </p>
       )}
       {done && view?.counts && (
         <p className="rb-p">
-          {view.counts.past} past and {view.counts.open} open requests in {view.projectKey}. Open the policy page and turn it into rules.
+          {view.counts.past} past and {view.counts.open} open requests in {view.projectKey}, approved by {group}. Open the policy
+          page and turn it into rules.
         </p>
       )}
 
@@ -110,10 +145,15 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
       )}
 
       {error && (
-        <SectionMessage appearance="warning" title="Setup paused">
+        <SectionMessage appearance="warning" title={resumable ? 'Setup paused' : 'Setup stopped'}>
           <p className="rb-p">{error}</p>
         </SectionMessage>
       )}
+      {view?.warnings?.map((w) => (
+        <SectionMessage key={w} appearance="information" title="One more step">
+          <p className="rb-p">{w}</p>
+        </SectionMessage>
+      ))}
 
       <div className="rb-row">
         {!done && (

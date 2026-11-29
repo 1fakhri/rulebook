@@ -244,6 +244,13 @@ export class MemoryRepo implements Repo {
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
     return l[0] ? clone(l[0]) : null;
   }
+  async listSamples() {
+    return this.samples
+      .slice()
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1))
+      .slice(0, 50)
+      .map(clone);
+  }
   async purgeReplays(days = DEFAULT_REPLAY_RETENTION_DAYS) {
     const cut = cutoffIso(this.now(), days);
     let n = 0;

@@ -1,11 +1,11 @@
 import { route } from '@forge/api';
 import { PlatformError, type As, type Method, type Product, type RawRes, type Route } from '../platform/http';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
-import { LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
+import { LIMITS, LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type Repo, type SampleSetup } from '../store/repo';
 import { PLANS, SAMPLE_GROUP, SAMPLE_LABEL, SAMPLE_SEED, generateSample, type SampleCounts, type SampleRequest, type Step } from './data';
 import { POLICY_TITLE, policyStorage } from './policy';
-import type { SampleProgress, SampleStatus, SampleView } from './types';
+import type { SampleProgress, SampleStatus, SampleStatusResult, SampleView } from './types';
 
 /**
  * "Set up the sample": the judges' install path. Client-driven and resumable, because a Forge resolver has 25 s:
@@ -31,6 +31,8 @@ export const SPACE_NAME = 'Rulebook sample';
 export const KEY_BASE = 'RFS';
 export const SPACE_KEY_BASE = 'RBSAMPLE';
 export const ISSUE_BATCH = 25;
+/** Upper bound of the issue walk after an unanswered bulk create (one batch, plus issues added by hand meanwhile). */
+const RECONCILE_CAP = ISSUE_BATCH + 25;
 export const STEP_BUDGET_MS = 12_000;
 export const LEASE_MS = 40_000;
 const MAX_KEYS = 9;
@@ -73,13 +75,22 @@ export type Created = {
   screens?: string[];
   adminRole?: 'added' | 'already' | 'none';
   groupId?: string;
+  /** The approvers' group's name ("Finance (sample)", or "Finance (sample) 2"... when that name is someone else's). */
+  groupName?: string;
+  /** True when a sample setup of this installation created the group (the only way an existing group is reused). */
+  groupCreated?: boolean;
+  /** @deprecated v6.0 rows: false meant "created by us". Read only through groupCreatedOf. */
   groupAdopted?: boolean;
+  /** The project the plan context is scoped to (a context carried from an earlier setup gets the new project added). */
+  planContextProjectId?: string;
   spaceId?: string;
   spaceKey?: string;
   spaceCreated?: boolean;
   spaceHomepageId?: string;
   pageId?: string;
   pageTitle?: string;
+  /** The page carries this setup's id in its `rulebook-sample` content property. */
+  pageMarked?: boolean;
   policyId?: string;
   /** Transitions into Paid that carry the validator. */
   validatorOn?: number;
@@ -102,6 +113,10 @@ export type SampleDetails = {
   historyDone: number;
   counts: SampleCounts;
   error?: string;
+  /** Things the admin should know that didn't stop the setup (shown in the panel). */
+  warnings?: string[];
+  /** Ids of earlier setups of this installation whose site-wide config this one reuses. */
+  carriedFrom?: string[];
   leaseUntil?: string;
 };
 
@@ -121,7 +136,10 @@ type Ctx = {
   caller: Caller;
   setup: SampleSetup;
   d: SampleDetails;
+  /** Written into what this setup creates. */
   marker: string;
+  /** This setup's marker and those of earlier setups of this installation: objects carrying one are ours. */
+  markers: string[];
   requests: SampleRequest[];
   firstHistoryUnit: boolean;
 };
@@ -158,7 +176,11 @@ async function save(c: Ctx): Promise<void> {
 }
 
 const markerOf = (setupId: string): string => `Created by Rulebook sample setup ${setupId}.`;
-const has = (s: unknown, marker: string): boolean => typeof s === 'string' && s.includes(marker);
+/** Does this description carry the marker of a sample setup of this installation? */
+const ours = (c: Ctx, s: unknown): boolean => typeof s === 'string' && c.markers.some((m) => s.includes(m));
+export const PAGE_PROPERTY = 'rulebook-sample';
+/** v6.0 rows recorded groupAdopted (false = we created it); newer rows record groupCreated. */
+export const groupCreatedOf = (cr: Created): boolean => cr.groupCreated ?? cr.groupAdopted === false;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Steps. Each run() does one unit and returns true when its step is complete.
@@ -176,7 +198,7 @@ async function stepFields(c: Ctx): Promise<boolean> {
     const found = await jira<{ values?: { id?: string; name?: string; description?: string }[] }>(
       c, 'GET', route`/rest/api/3/field/search?type=custom&query=${spec.name}&maxResults=50`, 'findField',
     );
-    const mine = (found.values ?? []).find((v) => v.name === spec.name && has(v.description, c.marker));
+    const mine = (found.values ?? []).find((v) => v.name === spec.name && ours(c, v.description));
     if (mine?.id) f[spec.key] = mine.id;
     else {
       const res = await jira<{ id?: string }>(c, 'POST', route`/rest/api/3/field`, 'createField', {
@@ -241,7 +263,7 @@ async function stepWorkflow(c: Ctx): Promise<boolean> {
       const r = await jira<{ values?: Found[] }>(c, 'GET', route`/rest/api/3/workflows/search?queryString=${n}&maxResults=50`, 'findWorkflow');
       return (r.values ?? []).find((v) => v.name === n);
     },
-    (o) => has(o.description, c.marker),
+    (o) => ours(c, o.description),
   );
   if (mine?.id) {
     adoptWorkflow(c, await readWorkflow(c, mine.id));
@@ -285,9 +307,9 @@ async function stepWorkflow(c: Ctx): Promise<boolean> {
   if (!res.ok) {
     // A timeout can still have created it: look again under our marker before failing.
     const again = await jira<{ values?: Found[] }>(c, 'GET', route`/rest/api/3/workflows/search?queryString=${name}&maxResults=50`, 'findWorkflow');
-    const ours = (again.values ?? []).find((v) => v.name === name && has(v.description, c.marker));
-    if (!ours?.id) throw new PlatformError(res.status, 'createWorkflow');
-    adoptWorkflow(c, await readWorkflow(c, ours.id));
+    const mine2 = (again.values ?? []).find((v) => v.name === name && ours(c, v.description));
+    if (!mine2?.id) throw new PlatformError(res.status, 'createWorkflow');
+    adoptWorkflow(c, await readWorkflow(c, mine2.id));
   } else {
     adoptWorkflow(c, await readJson<WfRead>(res));
   }
@@ -309,7 +331,7 @@ async function stepScheme(c: Ctx): Promise<boolean> {
   const { name, mine } = await freeName<Scheme>(
     `${PROJECT_NAME} scheme (${c.setup.projectKey})`,
     async (n) => all.find((s) => s.name === n),
-    (o) => has(o.description, c.marker),
+    (o) => ours(c, o.description),
   );
   if (mine?.id !== undefined) c.d.created.schemeId = String(mine.id);
   else {
@@ -323,7 +345,7 @@ async function stepScheme(c: Ctx): Promise<boolean> {
   return true;
 }
 
-export const KEY_TAKEN = (key: string) => `The project key ${key} was taken meanwhile. Click "Set up the sample" again.`;
+export const KEY_TAKEN = (key: string) => `The project key ${key} was taken meanwhile, so the setup stopped.`;
 
 async function adoptProject(c: Ctx, idOrKey: string): Promise<void> {
   const p = await jira<{ id?: string | number; issueTypes?: { id?: string; name?: string; subtask?: boolean }[] }>(
@@ -342,7 +364,7 @@ async function stepProject(c: Ctx): Promise<boolean> {
   const existing = await c.deps.call('user', 'jira', 'GET', route`/rest/api/3/project/${key}`);
   if (existing.ok) {
     const p = await readJson<{ description?: string }>(existing);
-    if (!has(p.description, c.marker)) throw new SampleError(KEY_TAKEN(key), true); // never adopt a project we didn't create
+    if (!ours(c, p.description)) throw new SampleError(KEY_TAKEN(key), true); // never adopt a project we didn't create
     await adoptProject(c, key);
     await save(c);
     return true;
@@ -394,7 +416,7 @@ async function stepPlanContext(c: Ctx): Promise<boolean> {
     const list = await jira<{ values?: { id?: string; description?: string; isGlobalContext?: boolean }[] }>(
       c, 'GET', route`/rest/api/3/field/${fid}/context?maxResults=100`, 'listContexts',
     );
-    const mine = (list.values ?? []).find((v) => !v.isGlobalContext && has(v.description, c.marker));
+    const mine = (list.values ?? []).find((v) => !v.isGlobalContext && ours(c, v.description));
     if (mine?.id) c.d.created.planContextId = mine.id;
     else {
       const r = await jira<{ id?: string }>(c, 'POST', route`/rest/api/3/field/${fid}/context`, 'createContext', {
@@ -402,10 +424,17 @@ async function stepPlanContext(c: Ctx): Promise<boolean> {
       });
       if (!r.id) throw new PlatformError(0, 'createContext');
       c.d.created.planContextId = r.id;
+      c.d.created.planContextProjectId = c.d.created.projectId;
     }
     await save(c);
   }
   const ctx = c.d.created.planContextId;
+  if (c.d.created.planContextProjectId !== c.d.created.projectId) {
+    // A context an earlier setup of ours created (for its own project): this project uses it too.
+    await jira(c, 'PUT', route`/rest/api/3/field/${fid}/context/${ctx}/project`, 'assignContext', { projectIds: [c.d.created.projectId] });
+    c.d.created.planContextProjectId = c.d.created.projectId;
+    await save(c);
+  }
   const opts = await jira<{ values?: { value?: string }[] }>(c, 'GET', route`/rest/api/3/field/${fid}/context/${ctx}/option?maxResults=100`, 'listOptions');
   const have = new Set((opts.values ?? []).map((o) => o.value));
   const missing = PLANS.filter((p) => !have.has(p));
@@ -461,6 +490,7 @@ async function stepAccess(c: Ctx): Promise<boolean> {
   const roleId = /\/role\/(\d+)$/.exec(roles.Administrators ?? '')?.[1];
   if (!roleId) {
     c.d.created.adminRole = 'none';
+    warn(c, `Add yourself to the ${c.setup.projectKey} project administrators to edit its rules.`);
     return true;
   }
   const role = await jira<{ actors?: { actorUser?: { accountId?: string } }[] }>(c, 'GET', route`/rest/api/3/project/${pid}/role/${roleId}`, 'getRole');
@@ -472,24 +502,51 @@ async function stepAccess(c: Ctx): Promise<boolean> {
   return true;
 }
 
+function warn(c: Ctx, message: string): void {
+  const w = (c.d.warnings ??= []);
+  if (!w.includes(message)) w.push(message);
+}
+
+/**
+ * The approvers' group. An existing group is reused only when a sample setup of this installation recorded that it
+ * created it (carried into this plan). A name someone else holds is never adopted: "Finance (sample) 2", ... instead.
+ */
 async function stepGroup(c: Ctx): Promise<boolean> {
-  if (!c.d.created.groupId) {
-    const g = await jira<{ values?: { groupId?: string; name?: string }[] }>(c, 'GET', route`/rest/api/3/group/bulk?groupName=${SAMPLE_GROUP}`, 'findGroup');
-    const hit = (g.values ?? []).find((x) => x.name === SAMPLE_GROUP && x.groupId);
-    if (hit?.groupId) {
-      c.d.created.groupId = hit.groupId;
-      c.d.created.groupAdopted = true;
-    } else {
-      const r = await jira<{ groupId?: string }>(c, 'POST', route`/rest/api/3/group`, 'createGroup', { name: SAMPLE_GROUP });
-      if (!r.groupId) throw new PlatformError(0, 'createGroup');
-      c.d.created.groupId = r.groupId;
-      c.d.created.groupAdopted = false;
+  const cr = c.d.created;
+  if (cr.groupId && groupCreatedOf(cr)) {
+    const still = await jira<{ values?: { groupId?: string; name?: string }[] }>(c, 'GET', route`/rest/api/3/group/bulk?groupId=${cr.groupId}`, 'findGroup');
+    const g = (still.values ?? []).find((x) => x.groupId === cr.groupId);
+    if (g?.name) cr.groupName = g.name;
+    else {
+      // deleted since: make a new one
+      cr.groupId = undefined;
+      cr.groupCreated = undefined;
     }
-    await save(c);
+  } else if (cr.groupId) {
+    cr.groupId = undefined; // never reuse a group we didn't create
   }
+  if (!cr.groupId) {
+    let made: { groupId?: string; name?: string } | undefined;
+    for (let i = 1; i <= MAX_NAMES && !made; i++) {
+      const name = i === 1 ? SAMPLE_GROUP : `${SAMPLE_GROUP} ${i}`;
+      const g = await jira<{ values?: { name?: string }[] }>(c, 'GET', route`/rest/api/3/group/bulk?groupName=${name}`, 'findGroup');
+      if ((g.values ?? []).some((x) => x.name?.toLowerCase() === name.toLowerCase())) continue; // someone else's
+      const r = await jira<{ groupId?: string; name?: string }>(c, 'POST', route`/rest/api/3/group`, 'createGroup', { name });
+      if (!r.groupId) throw new PlatformError(0, 'createGroup');
+      made = { groupId: r.groupId, name: r.name ?? name };
+    }
+    if (!made) throw new SampleError(`Too many groups named "${SAMPLE_GROUP}" already exist in Jira.`);
+    cr.groupId = made.groupId;
+    cr.groupName = made.name;
+    cr.groupCreated = true;
+    cr.groupAdopted = undefined;
+  }
+  // The counts, the page and the rules name the real group.
+  c.d.counts = generateSample(c.d.seed, c.d.today, cr.groupName).counts;
+  await save(c);
   const mine = await jira<{ groupId?: string }[]>(c, 'GET', route`/rest/api/3/user/groups?accountId=${c.caller.accountId}`, 'getMyGroups');
-  if (!(Array.isArray(mine) ? mine : []).some((g) => g.groupId === c.d.created.groupId)) {
-    await jira(c, 'POST', route`/rest/api/3/group/user?groupId=${c.d.created.groupId!}`, 'addGroupMember', { accountId: c.caller.accountId });
+  if (!(Array.isArray(mine) ? mine : []).some((g) => g.groupId === cr.groupId)) {
+    await jira(c, 'POST', route`/rest/api/3/group/user?groupId=${cr.groupId!}`, 'addGroupMember', { accountId: c.caller.accountId });
   }
   return true;
 }
@@ -503,7 +560,7 @@ async function chooseSpace(c: Ctx): Promise<void> {
     const look = await wiki<{ results?: Space[] }>(c, 'GET', route`/wiki/api/v2/spaces?keys=${key}&description-format=plain`, 'findSpace');
     const s = look.results?.[0];
     if (s) {
-      if (!has(s.description?.plain?.value, c.marker)) continue;
+      if (!ours(c, s.description?.plain?.value)) continue;
       Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceHomepageId: s.homepageId, spaceCreated: true });
       return;
     }
@@ -531,6 +588,17 @@ async function chooseSpace(c: Ctx): Promise<void> {
   throw new SampleError("You can't create a Confluence space or a page in one, so Rulebook can't write the sample policy page.");
 }
 
+/** The page's `rulebook-sample` content property, or '' when it has none. */
+async function pageMarker(c: Ctx, pageId: string): Promise<string> {
+  const r = await wiki<{ results?: { key?: string; value?: unknown }[] }>(c, 'GET', route`/wiki/api/v2/pages/${pageId}/properties?key=${PAGE_PROPERTY}`, 'getPageProperty');
+  const v = (r.results ?? []).find((x) => x.key === PAGE_PROPERTY)?.value;
+  return typeof v === 'string' ? v : '';
+}
+
+/**
+ * The policy page. A page is ours only when recorded, or when it carries this setup's id in its `rulebook-sample`
+ * content property: a page with the title that isn't ours moves this one to "<title> (<KEY>)", "... 2".
+ */
 async function stepPage(c: Ctx): Promise<boolean> {
   const cr = c.d.created;
   if (!cr.spaceId) {
@@ -538,45 +606,57 @@ async function stepPage(c: Ctx): Promise<boolean> {
     await save(c);
     return false; // the page next, in its own unit
   }
+  const group = cr.groupName ?? SAMPLE_GROUP;
   if (!cr.pageId) {
-    const titles = cr.spaceCreated ? [POLICY_TITLE] : [POLICY_TITLE, `${POLICY_TITLE} (${c.setup.projectKey})`];
-    let title = titles[titles.length - 1];
+    const key = c.setup.projectKey;
+    const titles = [POLICY_TITLE, `${POLICY_TITLE} (${key})`, ...[2, 3, 4].map((i) => `${POLICY_TITLE} (${key}) ${i}`)];
+    let title: string | undefined;
     for (const t of titles) {
       const found = await wiki<{ results?: { id?: string }[] }>(c, 'GET', route`/wiki/api/v2/pages?space-id=${cr.spaceId}&title=${t}&status=current`, 'findPage');
       const id = found.results?.[0]?.id;
-      // In our own space a page with this title is ours (from an attempt that timed out). In a shared space, the
-      // plain title may belong to someone else: then the project-suffixed title is used.
-      if (id && (cr.spaceCreated || t !== POLICY_TITLE)) {
-        cr.pageId = id;
-        cr.pageTitle = t;
-        break;
-      }
       if (!id) {
         title = t;
         break;
       }
+      if ((await pageMarker(c, id)) === c.setup.id) {
+        cr.pageId = id;
+        cr.pageTitle = t;
+        break;
+      }
     }
     if (!cr.pageId) {
+      if (!title) throw new SampleError('Too many pages with the sample policy title already exist in that space.');
       const p = await wiki<{ id?: string }>(c, 'POST', route`/wiki/api/v2/pages`, 'createPage', {
         spaceId: cr.spaceId,
         status: 'current',
         title,
         ...(cr.spaceHomepageId ? { parentId: cr.spaceHomepageId } : {}),
-        body: { representation: 'storage', value: policyStorage() },
+        body: { representation: 'storage', value: policyStorage(group) },
       });
       if (!p.id) throw new PlatformError(0, 'createPage');
       cr.pageId = p.id;
       cr.pageTitle = title;
+      await save(c);
     }
+  }
+  if (!cr.pageMarked) {
+    if ((await pageMarker(c, cr.pageId)) !== c.setup.id) {
+      await wiki(c, 'POST', route`/wiki/api/v2/pages/${cr.pageId}/properties`, 'setPageProperty', { key: PAGE_PROPERTY, value: c.setup.id });
+    }
+    cr.pageMarked = true;
     await save(c);
   }
   if (!cr.policyId) {
-    // Link the policy to the sample project now, so the byline knows its project before any rule is drafted.
+    // Link the policy to the sample project now, so the byline knows its project before any rule is drafted. The
+    // policy's id is this setup's id, so a policy row for the page that isn't ours is refused, never re-linked.
     const existing = await c.deps.repo.getPolicyByPage(cr.pageId);
+    if (existing && existing.id !== c.setup.id) {
+      throw new SampleError('The sample policy page is already a Rulebook policy of another project, so the setup stopped.', true);
+    }
     const policy = await c.deps.repo.upsertPolicy({
-      id: existing?.id ?? newId(),
+      id: c.setup.id,
       pageId: cr.pageId,
-      spaceKey: cr.spaceKey ?? existing?.spaceKey ?? '',
+      spaceKey: cr.spaceKey ?? '',
       title: cr.pageTitle ?? POLICY_TITLE,
       currentVersion: existing?.currentVersion ?? 0,
       ownerAccountId: existing?.ownerAccountId ?? c.caller.accountId,
@@ -609,26 +689,25 @@ function issueFields(c: Ctx, r: SampleRequest): Record<string, unknown> {
 const REF_IN_SUMMARY = /\((R-\d+)\)$/;
 
 /** Issue keys of the sample's issues in our project, found again by the reference in their summary. */
+/**
+ * Finds issues an unanswered bulk create made, with strongly consistent reads (search is eventually consistent):
+ * GET <KEY>-<n> from the highest recorded number + 1 until a 404, matching the reference in the summary.
+ */
 async function reconcileIssues(c: Ctx): Promise<void> {
+  const key = c.setup.projectKey;
   const byRef = new Map(c.requests.map((r) => [r.ref, r.seq - 1]));
-  let token: string | undefined;
-  for (let page = 0; page < 10; page++) {
-    const r = await jira<{ issues?: { key?: string; fields?: { summary?: string } }[]; nextPageToken?: string }>(
-      c, 'POST', route`/rest/api/3/search/jql`, 'findIssues', {
-        jql: `project = ${c.d.created.projectId} AND labels = "${SAMPLE_LABEL}" ORDER BY created ASC`,
-        fields: ['summary'],
-        maxResults: 100,
-        ...(token ? { nextPageToken: token } : {}),
-      },
-    );
-    for (const i of r.issues ?? []) {
-      const ref = REF_IN_SUMMARY.exec(i.fields?.summary ?? '')?.[1];
-      const idx = ref !== undefined ? byRef.get(ref) : undefined;
-      if (idx !== undefined && i.key && !c.d.issueKeys[idx]) c.d.issueKeys[idx] = i.key;
-    }
-    token = r.nextPageToken;
-    if (!token) return;
+  const num = (k: string | null) => (k && k.startsWith(`${key}-`) ? Number(k.slice(key.length + 1)) : 0);
+  let n = Math.max(0, ...c.d.issueKeys.map(num)) + 1;
+  for (let walked = 0; walked < RECONCILE_CAP; walked++, n++) {
+    const res = await c.deps.call('user', 'jira', 'GET', route`/rest/api/3/issue/${`${key}-${n}`}?fields=summary`);
+    if (res.status === 404) return;
+    if (!res.ok) throw new PlatformError(res.status, 'findIssue');
+    const i = await readJson<{ key?: string; fields?: { summary?: string } }>(res);
+    const ref = REF_IN_SUMMARY.exec(i.fields?.summary ?? '')?.[1];
+    const idx = ref !== undefined ? byRef.get(ref) : undefined;
+    if (idx !== undefined && !c.d.issueKeys[idx]) c.d.issueKeys[idx] = i.key ?? `${key}-${n}`;
   }
+  throw new PlatformError(0, 'findIssue'); // more issues than one batch could have made: stop rather than guess
 }
 
 async function stepIssues(c: Ctx): Promise<boolean> {
@@ -693,8 +772,10 @@ async function stepValidator(c: Ctx): Promise<boolean> {
   const caps = await jira<{ forgeRules?: { ruleKey?: string; id?: string }[] }>(
     c, 'GET', route`/rest/api/3/workflows/capabilities?workflowId=${wid}`, 'getCapabilities',
   );
+  const appId = c.deps.appId;
+  if (!appId) throw new SampleError("Rulebook couldn't read its own app id, so it can't attach its check. Try again in a minute.");
   const rule = (caps.forgeRules ?? []).find(
-    (r) => r.ruleKey === FORGE_VALIDATOR && !!r.id?.endsWith(`/static/${VALIDATOR_MODULE}`) && (!c.deps.appId || r.id.includes(c.deps.appId)),
+    (r) => r.ruleKey === FORGE_VALIDATOR && !!r.id?.endsWith(`/static/${VALIDATOR_MODULE}`) && r.id.includes(`/${appId}/`),
   );
   if (!rule?.id) throw new SampleError("Rulebook's policy check isn't offered for this workflow yet. Try again in a minute.");
   const read = await readWorkflow(c, wid);
@@ -735,7 +816,7 @@ export const STEPS: StepDef[] = [
   { key: 'planContext', label: () => 'Adding the customer plans', run: stepPlanContext },
   { key: 'screens', label: () => 'Showing the fields on the project screens', run: stepScreens },
   { key: 'access', label: () => 'Making you an admin of the sample project', run: stepAccess },
-  { key: 'group', label: () => `Adding you to ${SAMPLE_GROUP}`, run: stepGroup },
+  { key: 'group', label: (d) => `Adding you to ${d.created.groupName ?? SAMPLE_GROUP}`, run: stepGroup },
   { key: 'page', label: () => 'Writing the policy page in Confluence', run: stepPage },
   { key: 'issues', label: (d) => `Creating sample requests (${d.issueKeys.filter(Boolean).length} of ${n(d)})`, run: stepIssues },
   { key: 'history', label: (d) => `Recording approvals and payments (${d.historyDone} of ${n(d)})`, run: stepHistory },
@@ -753,19 +834,34 @@ export function progressOf(d: SampleDetails): SampleProgress {
   return { done: Math.min(done, total), total, label: STEPS[d.step]?.label(d) ?? 'Finishing' };
 }
 
-export function viewOf(s: SampleSetup): SampleView {
+/** When a new setup may start after this one (the 'sample' limiter: once per installation per 10 minutes). */
+export function retryHint(startedAt: string, now: Date): string {
+  const t = Date.parse(startedAt);
+  if (!Number.isFinite(t)) return 'You can start again in about 10 minutes.';
+  const window = LIMITS.sample.windowSeconds * 1000;
+  const minutes = Math.ceil((Math.floor(t / window) * window + window - now.getTime()) / 60_000);
+  if (minutes <= 0) return 'You can start again now.';
+  return `You can start again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+}
+
+export function viewOf(s: SampleSetup, now: Date = new Date()): SampleView {
   const d = s.details as SampleDetails;
   const cr = d.created ?? {};
   const links: SampleView['links'] = {};
   if (cr.projectId) links.project = `/browse/${s.projectKey}`;
   if (cr.pageId && cr.spaceKey) links.page = `/wiki/spaces/${cr.spaceKey}/pages/${cr.pageId}`;
   const { scenarios: _s, ...counts } = d.counts;
+  let error = d.error;
+  if (d.status === 'failed') error = `${d.error ?? 'The setup stopped.'} ${retryHint(d.startedAt, now)}`;
+  if (d.status === 'stale') error = `The sample project ${s.projectKey} no longer exists. Set up the sample again to make a new one.`;
   return {
     setupId: s.id,
     status: d.status,
     projectKey: s.projectKey,
+    group: cr.groupName ?? SAMPLE_GROUP,
     progress: progressOf(d),
-    ...(d.error ? { error: d.error } : {}),
+    ...(error ? { error } : {}),
+    ...(d.warnings?.length ? { warnings: d.warnings } : {}),
     ...(Object.keys(links).length ? { links } : {}),
     counts,
   };
@@ -784,26 +880,64 @@ async function pickKey(deps: SampleDeps): Promise<string> {
   throw new SampleError(`The project keys ${KEY_BASE} to ${KEY_BASE}${MAX_KEYS} are all in use.`);
 }
 
-const isActive = (s: SampleSetup | null): s is SampleSetup => {
-  const st = (s?.details as SampleDetails | undefined)?.status;
-  return st === 'running' || st === 'done';
-};
+/**
+ * Site-wide configuration earlier setups of this installation created (newest first), reused by a new plan so a
+ * restart never makes a second "Amount" field, workflow, scheme, group or space. Each piece comes with what it
+ * depends on from the same setup (a workflow with its statuses, transitions and scheme; a plan context with its field).
+ */
+export function carryForward(earlier: SampleSetup[]): Created {
+  const out: Created = {};
+  const rows = earlier.map((r) => (r.details as SampleDetails | undefined)?.created).filter((c): c is Created => !!c);
+  const fields: Partial<Record<FieldKey, string>> = {};
+  for (const k of FIELD_SPECS.map((f) => f.key)) {
+    const hit = rows.find((c) => c.fields?.[k]);
+    if (hit) fields[k] = hit.fields![k];
+  }
+  if (Object.keys(fields).length) out.fields = fields;
+  const ctx = rows.find((c) => c.planContextId && c.fields?.plan && c.fields.plan === fields.plan);
+  if (ctx) Object.assign(out, { planContextId: ctx.planContextId, planContextProjectId: ctx.planContextProjectId ?? ctx.projectId });
+  const wf = rows.find((c) => c.workflowId && c.workflowName && c.transitions && c.statuses);
+  if (wf) {
+    Object.assign(out, { workflowId: wf.workflowId, workflowName: wf.workflowName, transitions: wf.transitions, statuses: wf.statuses });
+    if (wf.schemeId) out.schemeId = wf.schemeId;
+  }
+  const g = rows.find((c) => c.groupId && groupCreatedOf(c));
+  if (g) Object.assign(out, { groupId: g.groupId, groupName: g.groupName ?? SAMPLE_GROUP, groupCreated: true });
+  const sp = rows.find((c) => c.spaceId && c.spaceCreated);
+  if (sp) Object.assign(out, { spaceId: sp.spaceId, spaceKey: sp.spaceKey, spaceHomepageId: sp.spaceHomepageId, spaceCreated: true });
+  return out;
+}
+
+const statusOf = (s: SampleSetup | null): SampleStatus | undefined => (s?.details as SampleDetails | undefined)?.status;
+
+/** A finished setup whose project was deleted since becomes 'stale' (recorded), so a fresh start is offered. */
+async function checkStale(deps: SampleDeps, s: SampleSetup): Promise<SampleSetup> {
+  const d = s.details as SampleDetails;
+  if (d.status !== 'done' || !d.created?.projectId) return s;
+  const res = await deps.call('user', 'jira', 'GET', route`/rest/api/3/project/${d.created.projectId}`);
+  if (res.status !== 404) return s;
+  return deps.repo.recordSample({ id: s.id, projectKey: s.projectKey, pageId: s.pageId, details: { ...d, status: 'stale' } });
+}
 
 export async function sampleStart(_input: unknown, context: unknown, deps: SampleDeps): Promise<SampleView> {
   const caller = callerFrom(context as Record<string, any>);
   await deps.assertSiteAdmin(caller.accountId); // before the limiter: a refused caller costs nothing
   await deps.prepare?.();
-  const latest = await deps.repo.getSample();
-  if (isActive(latest)) {
+  let latest = await deps.repo.getSample();
+  if (latest) latest = await checkStale(deps, latest);
+  const st = statusOf(latest);
+  if (latest && (st === 'running' || st === 'done')) {
     const d = latest.details as SampleDetails;
-    if (d.status === 'running' && d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
-    return viewOf(latest);
+    if (st === 'running' && d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
+    return viewOf(latest, deps.now());
   }
   const res = await deps.guarded({ user: caller.accountId }, 'sample', async () => {
     const projectKey = await pickKey(deps);
+    const earlier = await deps.repo.listSamples();
     const now = deps.now();
     const today = now.toISOString().slice(0, 10);
-    const sample = generateSample(SAMPLE_SEED, today);
+    const created = carryForward(earlier);
+    const sample = generateSample(SAMPLE_SEED, today, created.groupName);
     const details: SampleDetails = {
       status: 'running',
       startedBy: caller.accountId,
@@ -811,14 +945,15 @@ export async function sampleStart(_input: unknown, context: unknown, deps: Sampl
       seed: SAMPLE_SEED,
       today,
       step: 0,
-      created: {},
+      created,
       issueKeys: sample.requests.map(() => null),
       historyDone: 0,
       counts: sample.counts,
+      ...(earlier.length ? { carriedFrom: earlier.map((e) => e.id) } : {}),
     };
     return deps.repo.recordSample({ id: newId(), projectKey, pageId: '', details });
   });
-  return viewOf(res as SampleSetup);
+  return viewOf(res as SampleSetup, deps.now());
 }
 
 function messageOf(e: unknown, label: string): string {
@@ -841,12 +976,20 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
   if (!latest || latest.id !== setupId) throw new AuthzError();
   const d = latest.details as SampleDetails;
   if (d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
-  if (d.status !== 'running') return viewOf(latest);
+  await deps.assertSiteAdmin(caller.accountId); // still an admin, every call
   const now = deps.now();
-  if (d.leaseUntil && Date.parse(d.leaseUntil) > now.getTime()) return { ...viewOf(latest), busy: true };
+  if (d.status !== 'running') return viewOf(latest, now);
+  if (d.leaseUntil && Date.parse(d.leaseUntil) > now.getTime()) return { ...viewOf(latest, now), busy: true };
 
   const c: Ctx = {
-    deps, caller, setup: latest, d, marker: markerOf(latest.id), requests: generateSample(d.seed, d.today).requests, firstHistoryUnit: true,
+    deps,
+    caller,
+    setup: latest,
+    d,
+    marker: markerOf(latest.id),
+    markers: [latest.id, ...(d.carriedFrom ?? [])].map(markerOf),
+    requests: generateSample(d.seed, d.today).requests,
+    firstHistoryUnit: true,
   };
   d.error = undefined;
   d.leaseUntil = new Date(now.getTime() + LEASE_MS).toISOString();
@@ -873,14 +1016,30 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
   }
   d.leaseUntil = undefined;
   await save(c);
-  return viewOf(c.setup);
+  return viewOf(c.setup, deps.now());
 }
 
-export async function sampleStatus(_input: unknown, context: unknown, deps: SampleDeps): Promise<SampleView | null> {
-  callerFrom(context as Record<string, any>);
+/**
+ * The home page's view. Admins get the full view (ids, links, counts, errors; a deleted project shows as 'stale');
+ * anyone else only whether a sample is ready.
+ */
+export async function sampleStatus(_input: unknown, context: unknown, deps: SampleDeps): Promise<SampleStatusResult> {
+  const caller = callerFrom(context as Record<string, any>);
   await deps.prepare?.();
-  const latest = await deps.repo.getSample();
-  return latest ? viewOf(latest) : null;
+  let admin = true;
+  try {
+    await deps.assertSiteAdmin(caller.accountId);
+  } catch (e) {
+    if (!(e instanceof AuthzError)) throw e;
+    admin = false;
+  }
+  let latest = await deps.repo.getSample();
+  if (!admin) return { state: statusOf(latest) === 'done' ? 'ready' : 'not_set_up' };
+  if (!latest) return { state: 'not_set_up' };
+  latest = await checkStale(deps, latest);
+  const st = statusOf(latest);
+  const state = st === 'done' ? 'ready' : st === 'running' ? 'running' : st === 'failed' ? 'failed' : st === 'stale' ? 'stale' : 'not_set_up';
+  return { state, view: viewOf(latest, deps.now()) };
 }
 
 /** The whole setup in one go (tests and scripts): start, then steps until it is no longer running. */

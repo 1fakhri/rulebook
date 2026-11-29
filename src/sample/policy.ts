@@ -8,6 +8,8 @@
 
 export const POLICY_TITLE = 'Sample: Refund & Payments Policy';
 
+import { SAMPLE_GROUP } from './data';
+
 export type PolicySentence = { text: string; expect: 'rule' | 'needs-human'; note: string };
 
 export const POLICY_SENTENCES: PolicySentence[] = [
@@ -45,8 +47,13 @@ export const POLICY_SENTENCES: PolicySentence[] = [
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** The sentences naming the approvers' group the setup really uses ("Finance (sample)", or "Finance (sample) 2"...). */
+export function policySentences(group: string = SAMPLE_GROUP): PolicySentence[] {
+  return POLICY_SENTENCES.map((s) => ({ ...s, text: s.text.split(SAMPLE_GROUP).join(group) }));
+}
+
 /** Confluence storage format of the page: four short paragraphs (no headings, so every line is a sentence). */
-export function policyStorage(): string {
-  const [s1, s2, s3, s4, s5, s6] = POLICY_SENTENCES.map((s) => esc(s.text));
+export function policyStorage(group: string = SAMPLE_GROUP): string {
+  const [s1, s2, s3, s4, s5, s6] = policySentences(group).map((s) => esc(s.text));
   return `<p>${s1}</p><p>${s2} ${s3}</p><p>${s4} ${s5}</p><p>${s6}</p>`;
 }

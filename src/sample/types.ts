@@ -3,7 +3,8 @@
  * No imports: it must stay free of server-only modules.
  */
 
-export type SampleStatus = 'running' | 'done' | 'failed';
+/** 'stale': it finished, but its project was deleted since (a fresh start is offered). */
+export type SampleStatus = 'running' | 'done' | 'failed' | 'stale';
 
 export type SampleProgress = { done: number; total: number; label: string };
 
@@ -11,13 +12,23 @@ export type SampleView = {
   setupId: string;
   status: SampleStatus;
   projectKey: string;
+  /** The approvers' group the sample uses. */
+  group: string;
   progress: SampleProgress;
   /** A safe, plain message when the last step stopped; the next step resumes. */
   error?: string;
+  /** Didn't stop the setup, but the admin should act on it. */
+  warnings?: string[];
   /** Another call is running a step right now (a second tab); wait and ask again. */
   busy?: boolean;
   /** Relative site URLs, once the objects exist. */
   links?: { project?: string; page?: string };
   /** What the generator computed for the seeded requests (Task 12's preview story). */
   counts?: { past: number; open: number; blockedAt500: number; blockedAt300: number; newlyBlocked: number; openAffected: number };
+};
+
+/** sampleStatus: non-admins only learn whether a sample is ready (no ids, links or counts). */
+export type SampleStatusResult = {
+  state: 'not_set_up' | 'running' | 'ready' | 'failed' | 'stale';
+  view?: SampleView;
 };

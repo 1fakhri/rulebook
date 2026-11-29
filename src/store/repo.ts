@@ -151,6 +151,8 @@ export interface Repo {
   recordSample(s: NewSample): Promise<SampleSetup>;
   /** Latest sample setup (optionally for one project). */
   getSample(projectKey?: string): Promise<SampleSetup | null>;
+  /** Every sample setup of this installation, newest first (at most 50). */
+  listSamples(): Promise<SampleSetup[]>;
   /** Deletes replays older than N days; returns the number deleted. Decisions are never purged. */
   purgeReplays(olderThanDays?: number): Promise<number>;
   /**

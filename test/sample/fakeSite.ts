@@ -29,7 +29,11 @@ export class FakeSite {
   screens: { id: string; name: string; fields: string[] }[] = [];
   groups: { groupId: string; name: string; members: string[] }[] = [];
   spaces: { id: string; key: string; homepageId: string; description: string }[] = [];
-  pages: { id: string; spaceId: string; title: string; body: string }[] = [];
+  pages: { id: string; spaceId: string; title: string; body: string; props: Record<string, unknown> }[] = [];
+  /** JQL search lags behind writes (eventual consistency): it returns nothing. */
+  searchLags = false;
+  /** The project has no "Administrators" role (a customised site). */
+  noAdminRole = false;
   issues: { key: string; projectId: string; fields: any; status: string; history: { to: string; by: string }[]; createdBy: string }[] = [];
   takenKeys = new Set<string>(['HR']);
   canCreateSpace = true;
@@ -77,9 +81,15 @@ export class FakeSite {
       return res(200, { values: this.contexts.filter((x) => x.fieldId === m![1]) });
     }
     if ((m = /^POST \/rest\/api\/3\/field\/([^/]+)\/context$/.exec(M))) {
-      const ctx = { fieldId: m[1], id: this.id(), description: b.description, isGlobalContext: false, options: [] as string[] };
+      const ctx = { fieldId: m[1], id: this.id(), description: b.description, isGlobalContext: false, options: [] as string[], projectIds: b.projectIds };
       this.contexts.push(ctx);
       return res(201, { id: ctx.id });
+    }
+    if ((m = /^PUT \/rest\/api\/3\/field\/([^/]+)\/context\/([^/]+)\/project$/.exec(M))) {
+      const ctx = this.contexts.find((x) => x.fieldId === m![1] && x.id === m![2]);
+      if (!ctx) return res(404);
+      (ctx as any).projectIds = [...((ctx as any).projectIds ?? []), ...b.projectIds];
+      return res(204);
     }
     if ((m = /^(GET|POST) \/rest\/api\/3\/field\/([^/]+)\/context\/([^/]+)\/option$/.exec(M))) {
       const ctx = this.contexts.find((x) => x.fieldId === m![2] && x.id === m![3]);
@@ -190,6 +200,7 @@ export class FakeSite {
       return res(200, sc.fields.map((id) => ({ id })));
     }
     if ((m = /^GET \/rest\/api\/3\/project\/([^/]+)\/role$/.exec(M))) {
+      if (this.noAdminRole) return res(200, { Member: 'x/role/10019' });
       return res(200, { Administrators: `https://site.test/rest/api/3/project/${m[1]}/role/10002`, Member: 'x/role/10019' });
     }
     if ((m = /^(GET|POST) \/rest\/api\/3\/project\/([^/]+)\/role\/10002$/.exec(M))) {
@@ -202,7 +213,9 @@ export class FakeSite {
     }
 
     // groups
-    if (M === 'GET /rest/api/3/group/bulk') return res(200, { values: this.groups.filter((g) => g.name === q('groupName')) });
+    if (M === 'GET /rest/api/3/group/bulk') {
+      return res(200, { values: this.groups.filter((g) => (q('groupId') ? g.groupId === q('groupId') : g.name.toLowerCase() === q('groupName').toLowerCase())) });
+    }
     if (M === 'POST /rest/api/3/group') {
       if (this.groups.some((g) => g.name === b.name)) return res(400);
       const g = { groupId: `g-${this.id()}`, name: b.name, members: [] as string[] };
@@ -229,7 +242,12 @@ export class FakeSite {
       });
       return res(201, { issues, errors: [] });
     }
+    if ((m = /^GET \/rest\/api\/3\/issue\/([^/]+)$/.exec(M))) {
+      const i = this.issues.find((x) => x.key === m![1]);
+      return i ? res(200, { key: i.key, fields: { summary: i.fields.summary } }) : res(404);
+    }
     if (M === 'POST /rest/api/3/search/jql') {
+      if (this.searchLags) return res(200, { issues: [] });
       const pid = /project = (\S+)/.exec(b.jql)?.[1];
       return res(200, { issues: this.issues.filter((i) => i.projectId === pid).map((i) => ({ key: i.key, fields: { summary: i.fields.summary } })) });
     }
@@ -266,9 +284,20 @@ export class FakeSite {
       return res(200, { results: this.pages.filter((x) => x.spaceId === q('space-id') && x.title === q('title')) });
     }
     if (M === 'POST /wiki/api/v2/pages') {
-      const pg = { id: this.id(), spaceId: b.spaceId, title: b.title, body: b.body.value };
+      if (this.pages.some((x) => x.spaceId === b.spaceId && x.title === b.title)) return res(400);
+      const pg = { id: this.id(), spaceId: b.spaceId, title: b.title, body: b.body.value, props: {} as Record<string, unknown> };
       this.pages.push(pg);
       return res(200, pg);
+    }
+    if ((m = /^(GET|POST) \/wiki\/api\/v2\/pages\/([^/]+)\/properties$/.exec(M))) {
+      const pg = this.pages.find((x) => x.id === m![2]);
+      if (!pg) return res(404);
+      if (m[1] === 'POST') {
+        if (b.key in pg.props) return res(409);
+        pg.props[b.key] = b.value;
+        return res(200, { key: b.key, value: b.value });
+      }
+      return res(200, { results: Object.entries(pg.props).filter(([k]) => !q('key') || k === q('key')).map(([key, value]) => ({ key, value })) });
     }
     return res(599, { unrouted: M });
   }

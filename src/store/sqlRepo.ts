@@ -389,6 +389,13 @@ export class SqlRepo implements Repo {
       : null;
   }
 
+  async listSamples() {
+    const rows = await q('SELECT * FROM sample_setups ORDER BY created_at DESC, id DESC LIMIT 50');
+    return rows.map((r: any) => ({
+      id: r.id, projectKey: r.project_key, pageId: r.page_id, createdAt: r.created_at, details: r.details_json == null ? undefined : parse(r.details_json),
+    }));
+  }
+
   async purgeReplays(days = DEFAULT_REPLAY_RETENTION_DAYS) {
     const res = (await sql
       .prepare<any>('DELETE FROM replays WHERE created_at < ?')
