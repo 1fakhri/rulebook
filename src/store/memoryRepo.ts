@@ -139,17 +139,30 @@ export class MemoryRepo implements Repo {
     return n;
   }
 
+  async activateDrafts(policyId: string, version: number, ruleIds: string[], approvedBy?: string) {
+    const ids = new Set(ruleIds);
+    const entries = this.entriesOf(policyId);
+    const drafts = entries.filter((x) => x.r.status === 'draft' && x.r.version === version && ids.has(x.r.id));
+    if (drafts.length === 0) return { activated: 0, retired: 0 };
+    const others = entries.filter((x) => x.r.status === 'active' && x.r.version !== version);
+    const at = this.now().toISOString();
+    for (const x of others) this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
+    for (const x of drafts) {
+      this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'active' }), approvedAt: at, approvedBy: approvedBy ?? x.e.approvedBy });
+    }
+    return { activated: drafts.length, retired: others.length };
+  }
+
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
     const pv = this.versions
       .filter((v) => v.policyId === policyId && v.pageVersion === pageVersion)
       .sort((a, b) => b.version - a.version)[0];
     if (!pv) throw new StoreError('NOT_FOUND', `No policy version for policy ${policyId} page version ${pageVersion}`);
-    const entries = [...this.rules.entries()]
-      .map(([k, e]) => ({ k, e, r: JSON.parse(e.json) as Rule }))
-      .filter((x) => x.r.policyId === policyId);
+    const entries = this.entriesOf(policyId);
     const staged = entries.filter((x) => x.r.status === 'staged' && x.r.version === pv.version);
     if (staged.length === 0) throw new StoreError('NO_STAGED', `No staged rules for policy ${policyId} version ${pv.version}`);
-    const active = entries.filter((x) => x.r.status === 'active');
+    // Actives of other versions retire; actives of the staged version itself stay (they are the same version).
+    const active = entries.filter((x) => x.r.status === 'active' && x.r.version !== pv.version);
     const at = this.now().toISOString();
     for (const x of active) this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
     for (const x of staged) {
@@ -157,6 +170,36 @@ export class MemoryRepo implements Repo {
     }
     return { activated: staged.length, retired: active.length };
   }
+
+  async writeDraft(r: Rule) {
+    const key = `${r.id}@${r.version}`;
+    const e = this.rules.get(key);
+    if (!e) return false;
+    let stored: Rule;
+    try {
+      stored = JSON.parse(e.json) as Rule;
+    } catch {
+      return false;
+    }
+    if (stored.policyId !== r.policyId || stored.status !== 'draft') return false;
+    this.rules.set(key, { ...e, json: JSON.stringify(r) });
+    return true;
+  }
+
+  /** Readable rule rows of one policy (unreadable rows are skipped, never changed). */
+  private entriesOf(policyId: string) {
+    const out: { k: string; e: { json: string; createdBy?: string; approvedBy?: string; approvedAt?: string }; r: Rule }[] = [];
+    for (const [k, e] of this.rules) {
+      try {
+        const r = JSON.parse(e.json) as Rule;
+        if (r.policyId === policyId) out.push({ k, e, r });
+      } catch {
+        // unreadable row
+      }
+    }
+    return out;
+  }
+
   async logDecision(d: Decision) {
     const id = d.id ?? newId();
     if (this.decisions.some((x) => x.id === id)) throw new StoreError('DUPLICATE', `Decision ${id} already exists`);

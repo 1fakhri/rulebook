@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FieldCatalog, TransitionCatalog } from '../../src/domain/parseFallback';
 import { splitSentences } from '../../src/domain/sentences';
 import type { PageStorage } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
 import {
-  approveRules, coverageText, draftWithoutRovo, editorResolver, getPolicyState, listAdminProjects, removeRule, updateRule,
+  CHANGED_MEANWHILE, approveRules, coverageText, draftWithoutRovo, editorResolver, getDraftStatus, getPolicyState, listAdminProjects,
+  removeRule, updateRule,
   type EditorDeps,
 } from '../../src/resolvers/editor';
 import { saveDraftRules } from '../../src/rovo/actions';
@@ -79,7 +80,7 @@ function setup(initial: Opts = {}) {
     getTransitions: async () => TRANSITIONS,
     getIssueTypes: async () => ISSUE_TYPES,
     getGroups: async () => GROUPS,
-    canViewPage: async () => true,
+    canViewPage: async () => opts.viewable !== false,
     getIssueProject: async () => 'PAY',
     check: {
       getIssue: async () => ({ id: '1', key: 'PAY-1', fields: {} }),
@@ -431,5 +432,84 @@ describe('draftWithoutRovo', () => {
     await seed();
     await expect(draftWithoutRovo({ pageId: PAGE_ID, projectKey: 'OPS' }, CONTEXT, deps)).rejects.toThrow(/linked to another project/);
     expect(guardedCalls).toEqual([]);
+  });
+});
+
+describe('fix round 1', () => {
+  it('approving A then B of the first version keeps both active (same-version approvals activate together)', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed([candidate(), candidate({ requirement: { group: 'Legal' } })]);
+    const [a, b] = (await repo.listRules((await policyOf()).id)).map((r) => r.id);
+    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [a] }, CONTEXT, deps)).toEqual({ staged: 1, activated: 1, activatesOnPublish: false });
+    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [b] }, CONTEXT, deps)).toEqual({ staged: 1, activated: 1, activatesOnPublish: false });
+    expect((await repo.listRules((await policyOf()).id, 'active')).map((r) => r.id).sort()).toEqual([a, b].sort());
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+    expect(s.rules.active).toHaveLength(2);
+    expect(s.draftPending).toBe(false);
+  });
+
+  it('first-version approval is one statement: if it fails, the rules stay drafts (never half-staged)', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed();
+    const [draft] = await repo.listRules((await policyOf()).id);
+    const stage = vi.spyOn(repo, 'stageRules');
+    vi.spyOn(repo, 'activateDrafts').mockRejectedValueOnce(new Error('sql down'));
+    const res = await editorResolver(approveRules, () => deps)({ payload: { pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, context: CONTEXT });
+    expect(res.ok).toBe(false);
+    expect(stage).not.toHaveBeenCalled();
+    expect((await repo.listRules((await policyOf()).id)).map((r) => r.status)).toEqual(['draft']);
+  });
+
+  it('a concurrent approve wins over an edit or a removal of the same rule', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed([candidate(), candidate({ requirement: { group: 'Legal' } })]);
+    const policyId = (await policyOf()).id;
+    const before = await repo.listRules(policyId);
+    const [a, b] = before;
+    await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [a.id, b.id] }, CONTEXT, deps);
+    // The resolvers read the rules before the approve landed (a stale snapshot), then write.
+    vi.spyOn(repo, 'listRules').mockResolvedValue(before);
+    const patch = { requirement: { group: 'Legal' } };
+    await expect(updateRule({ pageId: PAGE_ID, ruleId: a.id, patch }, CONTEXT, deps)).rejects.toThrow(CHANGED_MEANWHILE);
+    await expect(removeRule({ pageId: PAGE_ID, ruleId: b.id }, CONTEXT, deps)).rejects.toThrow(CHANGED_MEANWHILE);
+    vi.restoreAllMocks();
+    const after = await repo.listRules(policyId);
+    expect(after.map((r) => [r.status, r.requirement.group])).toEqual(
+      before.map((r) => ['active', r.requirement.group]),
+    );
+  });
+});
+
+describe('getDraftStatus', () => {
+  it('returns the latest version and source for a viewer, without catalogs or admin checks', async () => {
+    const { deps, seed, order } = setup();
+    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 0 });
+    await seed();
+    const spies = [vi.spyOn(deps, 'getFields'), vi.spyOn(deps, 'getTransitions'), vi.spyOn(deps, 'getIssueTypes'), vi.spyOn(deps, 'getGroups'), vi.spyOn(deps, 'getPage')];
+    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 1, source: 'rovo' });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(order).toEqual([]); // no editPage / projectAdmin / limiter
+  });
+
+  it("refuses a page the caller can't view, an anonymous caller and a bad page id", async () => {
+    const { deps, seed, opts } = setup();
+    await seed();
+    opts.viewable = false;
+    await expect(getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    opts.viewable = true;
+    await expect(getDraftStatus({ pageId: PAGE_ID }, {}, deps)).rejects.toThrow(AuthzError);
+    await expect(getDraftStatus({ pageId: 'abc' }, CONTEXT, deps)).rejects.toThrow(/page id/);
+  });
+});
+
+describe('draftPending', () => {
+  it('is false for more drafts of the live version, true for a newer version beside it', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed([candidate(), candidate({ requirement: { group: 'Legal' } })]);
+    const [a] = await repo.listRules((await policyOf()).id);
+    await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [a.id] }, CONTEXT, deps);
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).draftPending).toBe(false);
+    await seed();
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).draftPending).toBe(true);
   });
 });

@@ -226,16 +226,7 @@ export class SqlRepo implements Repo {
     return Number(rows[0]?.n ?? 0);
   }
 
-  /**
-   * Forge SQL (@forge/sql 4.x) exposes no transaction API: every execute() is its own request, so
-   * START TRANSACTION/COMMIT cannot span calls. Atomicity therefore comes from ONE UPDATE statement
-   * (MySQL statements are atomic) that flips active -> retired and staged -> active together; a failure
-   * leaves either the old state or the new one, never zero active rules.
-   * approved_at/approved_by are assigned BEFORE status: MySQL evaluates SET assignments left to right,
-   * so later expressions would otherwise see the already-updated status.
-   * Returned counts come from the pre-update COUNTs (affectedRows would only give the sum, and MySQL
-   * does not count unchanged rows); the highest policy version for the page_version is used, as in MemoryRepo.
-   */
+  /** Draft -> staged by id within one policy version; a single UPDATE (only draft rows of that version change). */
   async stageRules(policyId: string, version: number, ruleIds: string[], approvedBy?: string) {
     const ids = [...new Set(ruleIds)];
     if (ids.length === 0) return 0;
@@ -246,6 +237,44 @@ export class SqlRepo implements Repo {
     );
   }
 
+  /**
+   * Draft -> active for the named drafts of one version, retiring the policy's actives of OTHER versions, in ONE
+   * UPDATE (see activateStaged on atomicity). Counts come from pre-update COUNTs.
+   */
+  async activateDrafts(policyId: string, version: number, ruleIds: string[], approvedBy?: string) {
+    const ids = [...new Set(ruleIds)];
+    if (ids.length === 0) return { activated: 0, retired: 0 };
+    const marks = ids.map(() => '?').join(', ');
+    const drafts = await q(
+      `SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND version = ? AND status = 'draft' AND id IN (${marks})`,
+      policyId, version, ...ids,
+    );
+    const activated = Number(drafts[0]?.n ?? 0);
+    if (activated === 0) return { activated: 0, retired: 0 }; // never retire the live rules for nothing
+    const others = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'active' AND version <> ?", policyId, version);
+    await q(
+      `UPDATE rules SET
+         approved_at = CASE WHEN status = 'draft' THEN ? ELSE approved_at END,
+         approved_by = CASE WHEN status = 'draft' THEN COALESCE(?, approved_by) ELSE approved_by END,
+         status = CASE WHEN status = 'draft' THEN 'active' ELSE 'retired' END
+       WHERE policy_id = ? AND ((status = 'draft' AND version = ? AND id IN (${marks})) OR (status = 'active' AND version <> ?))`,
+      this.now().toISOString(), nn(approvedBy), policyId, version, ...ids, version,
+    );
+    return { activated, retired: Number(others[0]?.n ?? 0) };
+  }
+
+  /**
+   * Forge SQL (@forge/sql 4.x) exposes no transaction API: every execute() is its own request, so
+   * START TRANSACTION/COMMIT cannot span calls. Atomicity therefore comes from ONE UPDATE statement
+   * (MySQL statements are atomic) that flips active (other versions) -> retired and staged -> active together; a
+   * failure leaves either the old state or the new one, never zero active rules. Active rules of the staged version
+   * itself stay active (approving more rules of the live version adds to it).
+   * approved_at/approved_by are assigned BEFORE status: MySQL evaluates SET assignments left to right,
+   * so later expressions would otherwise see the already-updated status. An undefined approvedBy keeps the approver
+   * stamped at staging (COALESCE): Task 14 (activate on publish) passes undefined.
+   * Returned counts come from the pre-update COUNTs (affectedRows would only give the sum, and MySQL
+   * does not count unchanged rows); the highest policy version for the page_version is used, as in MemoryRepo.
+   */
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
     const pv = await q('SELECT version FROM policy_versions WHERE policy_id = ? AND page_version = ? ORDER BY version DESC LIMIT 1', policyId, pageVersion);
     if (!pv[0]) throw new StoreError('NOT_FOUND', `No policy version for policy ${policyId} page version ${pageVersion}`);
@@ -253,16 +282,32 @@ export class SqlRepo implements Repo {
     const staged = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'staged' AND version = ?", policyId, version);
     const stagedN = Number(staged[0]?.n ?? 0);
     if (stagedN === 0) throw new StoreError('NO_STAGED', `No staged rules for policy ${policyId} version ${version}`);
-    const active = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'active'", policyId);
+    const active = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'active' AND version <> ?", policyId, version);
     await q(
       `UPDATE rules SET
          approved_at = CASE WHEN status = 'staged' THEN ? ELSE approved_at END,
          approved_by = CASE WHEN status = 'staged' THEN COALESCE(?, approved_by) ELSE approved_by END,
          status = CASE WHEN status = 'staged' THEN 'active' ELSE 'retired' END
-       WHERE policy_id = ? AND (status = 'active' OR (status = 'staged' AND version = ?))`,
-      this.now().toISOString(), nn(approvedBy), policyId, version,
+       WHERE policy_id = ? AND ((status = 'active' AND version <> ?) OR (status = 'staged' AND version = ?))`,
+      this.now().toISOString(), nn(approvedBy), policyId, version, version,
     );
     return { activated: stagedN, retired: Number(active[0]?.n ?? 0) };
+  }
+
+  /**
+   * Content + status of one rule, written only while the stored row is still a draft (a concurrent approve wins).
+   * MySQL counts changed rows only, so 0 affected rows is re-read: a still-draft row means "no change", not a loss.
+   */
+  async writeDraft(r: Rule) {
+    const changed = await exec(
+      `UPDATE rules SET status = ?, sentence_ids = ?, scope_json = ?, conditions_json = ?, exceptions_json = ?, requirement_json = ?
+       WHERE id = ? AND version = ? AND policy_id = ? AND status = 'draft'`,
+      r.status, JSON.stringify(r.sentenceIds), JSON.stringify(r.scope), JSON.stringify(r.conditions),
+      JSON.stringify(r.exceptions), JSON.stringify(r.requirement), r.id, r.version, r.policyId,
+    );
+    if (changed > 0) return true;
+    const now = await q('SELECT status FROM rules WHERE id = ? AND version = ? AND policy_id = ? LIMIT 1', r.id, r.version, r.policyId);
+    return now[0]?.status === 'draft' && r.status === 'draft';
   }
 
   async logDecision(d: Decision) {

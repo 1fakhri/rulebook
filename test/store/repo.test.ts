@@ -270,10 +270,46 @@ describe('editor bookkeeping (Task 9)', () => {
     expect((await repo.listRules('p1', 'draft')).map((r) => r.id).sort()).toEqual(['b', 'd']);
     expect((await repo.listRules('p2', 'draft')).map((r) => r.id)).toEqual(['e']);
     expect(await repo.stageRules('p1', 2, [])).toBe(0);
-    // Activation without an approver keeps the one stamped at staging.
+    // Activation without an approver keeps the one stamped at staging; 'c' is already active in v2 and stays.
     await repo.activateStaged('p1', 6);
     const active = await repo.listRules('p1', 'active');
-    expect(active.map((r) => [r.id, r.approvedBy])).toEqual([['a', 'acc-lead']]);
+    expect(active.map((r) => [r.id, r.approvedBy])).toEqual([['a', 'acc-lead'], ['c', undefined]]);
+  });
+
+  it('same-version approvals activate together; a later version retires the earlier one', async () => {
+    const repo = new MemoryRepo(() => new Date('2026-02-01T00:00:00.000Z'));
+    await repo.saveVersion(pv(1, 5));
+    await repo.saveVersion(pv(2, 6));
+    await repo.saveRules([rule('a', 1, 'draft'), rule('b', 1, 'draft'), rule('c', 1, 'draft'), rule('x', 2, 'draft')]);
+    expect(await repo.activateDrafts('p1', 1, ['a'], 'acc-lead')).toEqual({ activated: 1, retired: 0 });
+    expect(await repo.activateDrafts('p1', 1, ['b'], 'acc-dana')).toEqual({ activated: 1, retired: 0 });
+    const ids = async (status: Rule['status']) => (await repo.listRules('p1', status)).map((r) => r.id).sort();
+    expect(await ids('active')).toEqual(['a', 'b']);
+    // A later activateStaged of v1 keeps both.
+    await repo.stageRules('p1', 1, ['c'], 'acc-lead');
+    expect(await repo.activateStaged('p1', 5)).toEqual({ activated: 1, retired: 0 });
+    expect(await ids('active')).toEqual(['a', 'b', 'c']);
+    // Activating v2 retires v1's rules.
+    await repo.stageRules('p1', 2, ['x']);
+    expect(await repo.activateStaged('p1', 6, 'acc-lead')).toEqual({ activated: 1, retired: 3 });
+    expect(await ids('active')).toEqual(['x']);
+    expect(await ids('retired')).toEqual(['a', 'b', 'c']);
+    // Nothing to activate: nothing retired.
+    expect(await repo.activateDrafts('p1', 2, ['x', 'nope'])).toEqual({ activated: 0, retired: 0 });
+    expect(await ids('active')).toEqual(['x']);
+  });
+
+  it('writeDraft writes only while the stored row is a draft of that policy', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveRules([rule('d', 1, 'draft'), rule('s', 1, 'staged')]);
+    expect(await repo.writeDraft({ ...rule('d', 1, 'draft'), requirement: { ...rule('d', 1, 'draft').requirement, group: 'legal' } })).toBe(true);
+    expect((await repo.listRules('p1', 'draft'))[0].requirement.group).toBe('legal');
+    expect(await repo.writeDraft({ ...rule('s', 1, 'retired') })).toBe(false);
+    expect((await repo.listRules('p1', 'staged')).map((r) => r.id)).toEqual(['s']);
+    expect(await repo.writeDraft({ ...rule('d', 1, 'retired'), policyId: 'p2' })).toBe(false);
+    expect(await repo.writeDraft(rule('missing', 1, 'draft'))).toBe(false);
+    expect(await repo.writeDraft(rule('d', 1, 'retired'))).toBe(true);
+    expect((await repo.listRules('p1', 'retired')).map((r) => r.id)).toEqual(['d']);
   });
 
   it('source round-trips with the version', async () => {

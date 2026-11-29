@@ -118,18 +118,30 @@ export interface Repo {
   /** Number of active rules across all policies (health check). */
   countActiveRules(): Promise<number>;
   /**
-   * Retire the policy's active rules and promote the staged rules of the policy version published
-   * from `pageVersion` to active, stamping approved_at and approved_by (an undefined approvedBy keeps the
-   * approver stamped at staging). Throws if nothing is staged
-   * (so a no-op can never retire the live rules).
-   */
-  /**
    * Draft -> staged for the given rule ids of one policy version (only rows that are drafts of exactly that policy
    * and version change; anything else is left alone). Stamps approved_by when given (approved_at is set on
    * activation). Returns the number of rules staged.
    */
   stageRules(policyId: string, version: number, ruleIds: string[], approvedBy?: string): Promise<number>;
+  /**
+   * Draft -> active in ONE statement for the given rule ids of one policy version, retiring the policy's active rules
+   * of OTHER versions (active rules of the same version stay: approving more rules of the live version adds to it).
+   * Stamps approved_at/approved_by. Returns how many were activated and retired. Nothing is ever left half-staged.
+   */
+  activateDrafts(policyId: string, version: number, ruleIds: string[], approvedBy?: string): Promise<{ activated: number; retired: number }>;
+  /**
+   * Promote the staged rules of the policy version published from `pageVersion` to active and retire the policy's
+   * active rules of other versions (active rules of that same version stay active), stamping approved_at and
+   * approved_by. An undefined approvedBy keeps the approver stamped at staging: Task 14 (activate on publish) passes
+   * undefined so the person who approved in the editor stays on record. Throws if nothing is staged (so a no-op can
+   * never retire the live rules).
+   */
   activateStaged(policyId: string, pageVersion: number, approvedBy?: string): Promise<{ activated: number; retired: number }>;
+  /**
+   * Writes a rule's content and status (an edit keeps 'draft'; a removal writes 'retired') ONLY while the stored row
+   * (same id, version and policy) is still a draft. Returns false when it isn't (e.g. a concurrent approve won).
+   */
+  writeDraft(rule: Rule): Promise<boolean>;
   logDecision(d: Decision): Promise<string>;
   listDecisions(filter?: DecisionFilter): Promise<StoredDecision[]>;
   createReplay(r: NewReplay): Promise<Replay>;

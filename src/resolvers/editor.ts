@@ -10,7 +10,7 @@ import { AuthzError, callerFrom, type Caller } from '../security/authz';
 import { LimitError } from '../security/limits';
 import { StoreError, type Policy, type StoredRule } from '../store/repo';
 import type {
-  AdminProject, ApproveResult, CiteView, DraftResult, FieldError, PolicyState, Result, RuleView, SentenceView,
+  AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView,
 } from './editorTypes';
 
 /**
@@ -43,6 +43,7 @@ export class RuleEditError extends Error {
 }
 
 const RULE_ID = /^[A-Za-z0-9-]{1,64}$/;
+export const CHANGED_MEANWHILE = 'This rule was approved or removed meanwhile. Reload to see the current rules.';
 export const MAX_APPROVE = 50;
 const MAX_PATCH_BYTES = MAX_RULE_BYTES;
 /** Sentences that read like a requirement: the only ones draft-without-Rovo lists as needing a human. */
@@ -159,7 +160,8 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
     for (const c of r.cites) if (c.n !== null) mappedIds.add(sentences[c.n - 1].id);
   }
   const needsHuman = version?.needsHuman ?? [];
-  const draftPending = active.length > 0 && (draft.length > 0 || staged.length > 0);
+  // A newer draft waits beside the rules in force (more drafts of the live version itself just add to it).
+  const draftPending = activeVersion !== null && activeVersion !== latest && (draft.length > 0 || staged.length > 0);
 
   let catalogs: PolicyState['catalogs'] = null;
   if (admin && policy.projectKey) {
@@ -196,6 +198,25 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
     canEdit: policy.projectKey ? canEditPage && admin : canEditPage,
     catalogs,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// getDraftStatus
+
+/**
+ * The cheap poll the editor runs while Rovo drafts: can the caller view the page (as the caller), and the policy's
+ * latest version and its source. No catalogs, no admin check, no sentences.
+ */
+export async function getDraftStatus(input: Input, context: unknown, deps: EditorDeps): Promise<DraftStatus> {
+  callerFrom(context as Record<string, any>);
+  const pageId = pageIdOf(input);
+  if (!(await deps.canViewPage(pageId))) throw new AuthzError();
+  await deps.prepare?.();
+  const policy = await deps.repo.getPolicyByPage(pageId);
+  if (!policy) return { latestVersion: 0 };
+  const latestVersion = await deps.repo.latestVersion(policy.id);
+  const version = latestVersion ? await deps.repo.getVersion(policy.id, latestVersion) : null;
+  return { latestVersion, ...(version?.source ? { source: version.source } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -272,7 +293,7 @@ export async function updateRule(input: Input, context: unknown, deps: EditorDep
   const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
   const built = buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id });
   if (!built.rule) throw new RuleEditError(built.problems);
-  await deps.repo.saveRules([built.rule]);
+  if (!(await deps.repo.writeDraft(built.rule))) throw new EditorInputError(CHANGED_MEANWHILE);
   const byId = new Map(sentences.map((s) => [s.id, s]));
   const cites = built.rule.sentenceIds.map((id) => ({ sentenceId: id, n: (byId.get(id)?.index ?? -1) + 1 || null, text: byId.get(id)?.text ?? '', changed: false }));
   return ruleView({ ...built.rule, createdBy: rule.createdBy }, cites);
@@ -285,7 +306,7 @@ export async function removeRule(input: Input, context: unknown, deps: EditorDep
   const ruleId = ruleIdOf(input?.ruleId);
   const o = await ownedPolicy(input, context, deps);
   const rule = await ownedDraft(o, ruleId, deps);
-  await deps.repo.saveRules([{ ...stripMeta(rule), status: 'retired' }]);
+  if (!(await deps.repo.writeDraft({ ...stripMeta(rule), status: 'retired' }))) throw new EditorInputError(CHANGED_MEANWHILE);
   return { removed: rule.id };
 }
 
@@ -308,14 +329,16 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
       throw new EditorInputError('Only draft rules of the latest version can be approved. Reload to see the current rules.');
     }
   }
-  const hadActive = all.some((r) => r.status === 'active');
-  const staged = await deps.repo.stageRules(o.policy.id, o.latest, ruleIds, o.caller.accountId);
-  if (hadActive) return { staged, activated: 0, activatesOnPublish: true };
-  // First version: it goes live on approval.
-  const version = await deps.repo.getVersion(o.policy.id, o.latest);
-  if (!version) throw new StoreError('NOT_FOUND', 'Policy version not found');
-  const { activated } = await deps.repo.activateStaged(o.policy.id, version.pageVersion, o.caller.accountId);
-  return { staged, activated, activatesOnPublish: false };
+  // Only rules in force of OTHER versions make this a later version. Approving more rules of the version that is
+  // already live adds them to it at once (it retires nothing of its own version).
+  const laterVersion = all.some((r) => r.status === 'active' && r.version !== o.latest);
+  if (laterVersion) {
+    const staged = await deps.repo.stageRules(o.policy.id, o.latest, ruleIds, o.caller.accountId);
+    return { staged, activated: 0, activatesOnPublish: true };
+  }
+  // First (or already live) version: draft -> active in one statement, so nothing is ever left half-staged.
+  const { activated } = await deps.repo.activateDrafts(o.policy.id, o.latest, ruleIds, o.caller.accountId);
+  return { staged: activated, activated, activatesOnPublish: false };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -213,8 +213,24 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     view: 'editor', name: 'drafting', title: 'Rovo is reading', note: '"Rovo is reading your policy…" with a skeleton per sentence.',
-    extension: editor(), responses: { getPolicyState: ok(S.emptyLinked) },
+    extension: editor(), responses: { getPolicyState: ok(S.emptyLinked), getDraftStatus: ok({ latestVersion: 0 }) },
     storage: { ...COACH_DISMISSED, [`rulebook.drafting.${SAMPLE_PAGE_ID}`]: JSON.stringify({ at: Date.now(), fromVersion: 0 }) },
+  },
+  {
+    view: 'editor', name: 'drafting-new-version', title: 'Rovo drafting a new version', note: 'Rules exist; Rovo drafts v2 (cheap status poll, rules stay).',
+    extension: editor(), responses: { getPolicyState: ok(S.active), getDraftStatus: ok({ latestVersion: 1, source: 'rovo' }) },
+    storage: { ...COACH_DISMISSED, [`rulebook.drafting.${SAMPLE_PAGE_ID}`]: JSON.stringify({ at: Date.now(), fromVersion: 1 }) },
+  },
+  {
+    view: 'editor', name: 'approve-more', title: 'More rules of the live version', note: 'v1 is live with one rule; approving the other drafts of v1 goes live at once.',
+    extension: editor(), storage: COACH_DISMISSED,
+    responses: {
+      getPolicyState: ok({
+        ...S.drafts,
+        policy: linked({ activeVersion: 1, activeSince: daysAgo(2) }),
+        rules: { draft: rules('draft', 1).slice(1), staged: [], active: rules('active', 1).slice(0, 1) },
+      }),
+    },
   },
   {
     view: 'editor', name: 'rovo-unavailable', title: 'Rovo unavailable', note: 'After Turn into rules when Rovo is unavailable.',

@@ -5,7 +5,7 @@ import { canViewPage, getPageStorage } from './platform/confluence';
 import { getIssue, getIssueProjectKey, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
-  approveRules, draftWithoutRovo, editorResolver, getPolicyState, listAdminProjects, removeRule, updateRule, type EditorDeps,
+  approveRules, draftWithoutRovo, editorResolver, getDraftStatus, getPolicyState, listAdminProjects, removeRule, updateRule, type EditorDeps,
 } from './resolvers/editor';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from './security/authz';
@@ -81,6 +81,7 @@ const rovoDeps = (): RovoDeps => ({
 /** Editor and byline resolvers (src/resolvers/editor.ts): same production wiring, plus the admin project picker. */
 const editorDeps = (): EditorDeps => ({ ...rovoDeps(), listAdminProjects: getAdminProjects });
 resolver.define('getPolicyState', editorResolver(getPolicyState, editorDeps));
+resolver.define('getDraftStatus', editorResolver(getDraftStatus, editorDeps));
 resolver.define('listAdminProjects', editorResolver(listAdminProjects, editorDeps));
 resolver.define('updateRule', editorResolver(updateRule, editorDeps));
 resolver.define('removeRule', editorResolver(removeRule, editorDeps));

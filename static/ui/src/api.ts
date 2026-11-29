@@ -1,5 +1,5 @@
 import { invoke } from '@forge/bridge';
-import type { AdminProject, ApproveResult, DraftResult, PolicyState, Result, RulePatch, RuleView } from './types';
+import type { AdminProject, ApproveResult, DraftResult, DraftStatus, PolicyState, Result, RulePatch, RuleView } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
 
@@ -16,6 +16,8 @@ async function call<T>(name: string, payload: Record<string, unknown> = {}): Pro
 
 export const api = {
   getPolicyState: (pageId: string) => call<PolicyState>('getPolicyState', { pageId }),
+  /** Cheap poll while Rovo drafts: latest version only (no catalogs). */
+  getDraftStatus: (pageId: string) => call<DraftStatus>('getDraftStatus', { pageId }),
   listAdminProjects: () => call<AdminProject[]>('listAdminProjects'),
   updateRule: (pageId: string, ruleId: string, patch: RulePatch) => call<RuleView>('updateRule', { pageId, ruleId, patch }),
   removeRule: (pageId: string, ruleId: string) => call<{ removed: string }>('removeRule', { pageId, ruleId }),

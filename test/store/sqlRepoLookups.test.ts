@@ -176,6 +176,48 @@ describe('SqlRepo validator lookups', () => {
     expect(executed).toHaveLength(0);
   });
 
+  it('activateStaged retires only actives of other versions, in one UPDATE', async () => {
+    selectRows = [{ version: 3, n: 2 }];
+    await new SqlRepo().activateStaged('p1', 7, 'acc');
+    const update = executed.filter((e) => e.query.trim().startsWith('UPDATE'));
+    expect(update).toHaveLength(1);
+    expect(update[0].query).toContain("((status = 'active' AND version <> ?) OR (status = 'staged' AND version = ?))");
+    expect(update[0].query).toContain('COALESCE(?, approved_by)');
+    expect(update[0].params.slice(-3)).toEqual(['p1', 3, 3]);
+    expect(executed.some((e) => e.query.includes("status = 'active' AND version <> ?"))).toBe(true);
+  });
+
+  it('activateDrafts is one UPDATE from draft to active, retiring other versions; nothing when no draft matches', async () => {
+    selectRows = [{ n: 2 }];
+    expect(await new SqlRepo().activateDrafts('p1', 2, ['a', 'b'], 'acc')).toEqual({ activated: 2, retired: 2 });
+    const update = executed.filter((e) => e.query.trim().startsWith('UPDATE'));
+    expect(update).toHaveLength(1);
+    expect(update[0].query).toContain("((status = 'draft' AND version = ? AND id IN (?, ?)) OR (status = 'active' AND version <> ?))");
+    expect(update[0].params.slice(2)).toEqual(['p1', 2, 'a', 'b', 2]);
+    executed.length = 0;
+    selectRows = [{ n: 0 }];
+    expect(await new SqlRepo().activateDrafts('p1', 2, ['a'])).toEqual({ activated: 0, retired: 0 });
+    expect(executed.some((e) => e.query.trim().startsWith('UPDATE'))).toBe(false);
+  });
+
+  it("writeDraft updates only WHERE status = 'draft'; 0 rows re-reads the status", async () => {
+    const r = { ...ruleRow('a', 'ENG'), status: 'draft' };
+    const draft = {
+      id: 'a', policyId: 'p1', version: 1, status: 'draft' as const, sentenceIds: ['s1'],
+      scope: JSON.parse(r.scope_json), conditions: [], exceptions: [], requirement: JSON.parse(r.requirement_json),
+    };
+    affected = 1;
+    expect(await new SqlRepo().writeDraft(draft)).toBe(true);
+    expect(executed[0].query).toContain("WHERE id = ? AND version = ? AND policy_id = ? AND status = 'draft'");
+    executed.length = 0;
+    affected = 0;
+    selectRows = [{ status: 'active' }];
+    expect(await new SqlRepo().writeDraft(draft)).toBe(false); // a concurrent approve won
+    selectRows = [{ status: 'draft' }];
+    expect(await new SqlRepo().writeDraft(draft)).toBe(true); // unchanged content, still a draft
+    expect(await new SqlRepo().writeDraft({ ...draft, status: 'retired' })).toBe(false);
+  });
+
   it('getVersion maps the row (sentences parsed) or returns null', async () => {
     selectRows = [{ id: 'v1', policy_id: 'p1', version: '3', page_version: '7', sentences_json: '[{"id":"s1"}]', published_at: 't' }];
     expect(await new SqlRepo().getVersion('p1', 3)).toEqual({ id: 'v1', policyId: 'p1', version: 3, pageVersion: 7, sentences: [{ id: 's1' }], publishedAt: 't' });

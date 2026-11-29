@@ -15,7 +15,9 @@ import { SentenceQuote } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { plural, shortDate } from '../format';
 import { openPage, openRovo, setEditorView, type Host } from '../host';
-import { clearDrafting, coachDismissed, dismissCoach, draftingSince, markDrafting } from '../prefs';
+import {
+  DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
+} from '../prefs';
 import type { Catalogs, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView } from '../types';
 
 const POLL_MS = 5000;
@@ -86,17 +88,20 @@ export function Editor({ host }: { host: Host }) {
   const [rovoNote, setRovoNote] = useState<'opened' | 'unavailable' | null>(null);
   const [busy, setBusy] = useState<'rovo' | 'fallback' | 'approve' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draftingAt, setDraftingAt] = useState<number | null>(null);
+  const [drafting, setDrafting] = useState<DraftingMarker | null>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
   const flagId = useRef(0);
 
   const apply = useCallback(
     (s: PolicyState) => {
       setState(s);
-      const ruleCount = s.rules.draft.length + s.rules.staged.length + s.rules.active.length;
-      const since = pageId ? draftingSince(pageId, s.policy?.latestVersion ?? 0) : null;
-      if (pageId && since === null) clearDrafting(pageId);
-      setDraftingAt(ruleCount === 0 && s.needsHuman.length === 0 ? since : null);
+      if (!pageId) return;
+      const marker = readDrafting(pageId);
+      if (draftingActive(marker, s.policy?.latestVersion ?? 0)) setDrafting(marker);
+      else {
+        if (marker) clearDrafting(pageId);
+        setDrafting(null);
+      }
     },
     [pageId],
   );
@@ -119,12 +124,21 @@ export function Editor({ host }: { host: Host }) {
     void load();
   }, [load]);
 
-  // While Rovo drafts, poll quietly until its drafts land.
+  // While Rovo drafts: a cheap status poll (latest version only); one full load when a newer version lands.
   useEffect(() => {
-    if (draftingAt === null) return;
-    const t = window.setInterval(() => void load(true), POLL_MS);
+    if (!drafting || !pageId) return;
+    const t = window.setInterval(() => {
+      if (Date.now() - drafting.at > DRAFTING_TTL_MS) {
+        clearDrafting(pageId);
+        setDrafting(null);
+        return;
+      }
+      void api.getDraftStatus(pageId).then((res) => {
+        if (res.ok && res.data.latestVersion > drafting.fromVersion) void load(true);
+      });
+    }, POLL_MS);
     return () => window.clearInterval(t);
-  }, [draftingAt, load]);
+  }, [drafting, pageId, load]);
 
   const pushFlag = (title: string, description: string) => setFlags((f) => [{ id: ++flagId.current, title, description }, ...f]);
 
@@ -208,7 +222,8 @@ export function Editor({ host }: { host: Host }) {
   const drafts = s.rules.draft;
   const problemsOf = (r: RuleView) => (r.status === 'draft' ? mappingProblems(r, s.catalogs, projectKey) : []);
   const ready = drafts.filter((r) => problemsOf(r).length === 0);
-  const firstVersion = s.rules.active.length === 0;
+  // Approvals go live at once when nothing is in force or the version in force is this one (they add to it).
+  const firstVersion = s.policy?.activeVersion == null || s.policy.activeVersion === s.policy.latestVersion;
   const ruleCount = drafts.length + s.rules.staged.length + s.rules.active.length;
   const counts = new Map<string, number>();
   for (const r of [...drafts, ...s.rules.staged, ...s.rules.active]) {
@@ -264,9 +279,10 @@ export function Editor({ host }: { host: Host }) {
     const opened = await openRovo(pageId, chosenProject);
     setBusy(null);
     if (opened === 'opened') {
-      markDrafting(pageId, s.policy?.latestVersion ?? 0);
+      const fromVersion = s.policy?.latestVersion ?? 0;
+      markDrafting(pageId, fromVersion);
       setRovoNote('opened');
-      setDraftingAt(Date.now());
+      setDrafting({ at: Date.now(), fromVersion });
     } else setRovoNote('unavailable');
   };
   const draftWithoutRovo = async () => {
@@ -404,7 +420,7 @@ export function Editor({ host }: { host: Host }) {
         </p>
       </SectionMessage>
     );
-  } else if (draftingAt !== null && ruleCount === 0) {
+  } else if (drafting && ruleCount === 0) {
     main = (
       <section className="rb-stack-200" aria-live="polite">
         <div role="status">
@@ -545,9 +561,9 @@ export function Editor({ host }: { host: Host }) {
               </p>
             </SectionMessage>
           )}
-          {rovoNote === 'opened' && ruleCount > 0 && (
-            <SectionMessage appearance="information" title="Rovo is drafting in the chat">
-              <p style={{ margin: 0 }}>New drafts appear here when Rovo saves them.</p>
+          {drafting && ruleCount > 0 && mode === 'rules' && (
+            <SectionMessage appearance="information" title={`Rovo is drafting v${drafting.fromVersion + 1} in the chat`}>
+              <p style={{ margin: 0 }}>The new drafts appear here when Rovo saves them. The rules below stay as they are until then.</p>
             </SectionMessage>
           )}
           {actionError && (

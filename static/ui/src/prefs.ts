@@ -31,16 +31,24 @@ export const markDrafting = (pageId: string, fromVersion: number) =>
   write(draftingKey(pageId), JSON.stringify({ at: Date.now(), fromVersion }));
 export const clearDrafting = (pageId: string) => write(draftingKey(pageId), null);
 
-/** The marker, when it is recent and no newer version has been drafted since. */
-export function draftingSince(pageId: string, latestVersion: number): number | null {
+export type DraftingMarker = { at: number; fromVersion: number };
+
+/** The stored marker, or null when absent or unreadable. */
+export function readDrafting(pageId: string): DraftingMarker | null {
   const raw = read(draftingKey(pageId));
   if (!raw) return null;
   try {
-    const m = JSON.parse(raw) as { at?: number; fromVersion?: number };
-    if (typeof m.at !== 'number' || Date.now() - m.at > DRAFTING_TTL_MS) return null;
-    if (typeof m.fromVersion === 'number' && latestVersion > m.fromVersion) return null;
-    return m.at;
+    const m = JSON.parse(raw) as { at?: unknown; fromVersion?: unknown };
+    return typeof m.at === 'number' && typeof m.fromVersion === 'number' ? { at: m.at, fromVersion: m.fromVersion } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Is Rovo still drafting? Yes while the marker is younger than the TTL and no version newer than the one it started
+ * from has been saved, whatever the current rule count.
+ */
+export function draftingActive(m: DraftingMarker | null, latestVersion: number, now = Date.now()): boolean {
+  return !!m && now - m.at <= DRAFTING_TTL_MS && latestVersion <= m.fromVersion;
 }
