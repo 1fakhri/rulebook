@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { confluence, okJson, type As } from './http';
+import { confluence, iso, okJson, truncated, type As } from './http';
 
 export type PageStorage = {
   id: string;
@@ -23,16 +23,21 @@ const MAX_PAGES = 10;
 export async function getPageVersions(pageId: string, as: As): Promise<PageVersion[]> {
   const out: PageVersion[] = [];
   let cursor = '';
+  let done = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const path = cursor
       ? route`/wiki/api/v2/pages/${pageId}/versions?limit=50&cursor=${cursor}`
       : route`/wiki/api/v2/pages/${pageId}/versions?limit=50`;
     const res = await confluence(as, path);
     const body = await okJson<{ results?: PageVersion[]; _links?: { next?: string } }>(res, 'getPageVersions');
-    out.push(...(body.results ?? []));
+    out.push(...(body.results ?? []).map((v) => ({ ...v, createdAt: iso(v.createdAt) })));
     const nextLink = body._links?.next;
     cursor = nextLink ? (new URLSearchParams(nextLink.split('?')[1] ?? '').get('cursor') ?? '') : '';
-    if (!cursor) break;
+    if (!cursor) {
+      done = true;
+      break;
+    }
   }
+  if (!done) throw truncated('getPageVersions');
   return out;
 }

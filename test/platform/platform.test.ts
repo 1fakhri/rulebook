@@ -68,14 +68,24 @@ describe('jira wrappers', () => {
   });
 });
 
+const approvalPage = (isLastPage: boolean, accountId: string, decision = 'approved', completed: string | undefined = '2026-11-30T10:00:00.000+0000') => ({
+  isLastPage,
+  values: [
+    {
+      ...(completed ? { completedDate: { iso8601: completed } } : {}),
+      approvers: [{ approver: { accountId, displayName: accountId }, approverDecision: decision }],
+    },
+  ],
+});
+
 describe('jsm wrapper', () => {
-  it('maps decided approvers, drops pending, 404 gives [], 500 throws', async () => {
+  it('maps approvers incl. pending, normalises timestamps, 404 on first page gives []', async () => {
     requestJira.mockResolvedValueOnce(
       ok({
         isLastPage: true,
         values: [
           {
-            completedDate: { iso8601: 'T' },
+            completedDate: { iso8601: '2026-11-30T10:00:00.000+0000' },
             approvers: [
               { approver: { accountId: 'a', displayName: 'A' }, approverDecision: 'approved' },
               { approver: { accountId: 'b' }, approverDecision: 'pending' },
@@ -86,11 +96,84 @@ describe('jsm wrapper', () => {
     );
     const r = await getApprovals('A-1');
     expect(urlOf(requestJira)).toContain('/rest/servicedeskapi/request/A-1/approval');
-    expect(r).toEqual([{ accountId: 'a', displayName: 'A', decision: 'approved', at: 'T' }]);
+    expect(r).toEqual([
+      { accountId: 'a', displayName: 'A', decision: 'approved', at: '2026-11-30T10:00:00.000Z' },
+      { accountId: 'b', displayName: '', decision: 'pending', at: '2026-11-30T10:00:00.000Z' },
+    ]);
     requestJira.mockResolvedValueOnce(fail(404));
     expect(await getApprovals('A-1')).toEqual([]);
-    requestJira.mockResolvedValueOnce(fail(500));
+  });
+
+  it('403 and 500 throw instead of falling back', async () => {
+    for (const status of [403, 500]) {
+      requestJira.mockResolvedValueOnce(fail(status));
+      const err = await getApprovals('A-1').catch((e) => e);
+      expect(err).toBeInstanceOf(PlatformError);
+      expect(err.status).toBe(status);
+    }
+  });
+
+  it('missing completedDate gives empty at', async () => {
+    requestJira.mockResolvedValueOnce(ok(approvalPage(true, 'a', 'approved', '')));
+    expect((await getApprovals('A-1'))[0].at).toBe('');
+  });
+
+  it('paginates, a later-page error throws, and the page cap throws TRUNCATED', async () => {
+    requestJira.mockResolvedValueOnce(ok(approvalPage(false, 'a')));
+    requestJira.mockResolvedValueOnce(ok(approvalPage(true, 'b')));
+    const r = await getApprovals('A-1');
+    expect(r.map((x) => x.accountId)).toEqual(['a', 'b']);
+    expect(urlOf(requestJira, 1)).toContain('start=1');
+
+    requestJira.mockReset();
+    requestJira.mockResolvedValueOnce(ok(approvalPage(false, 'a')));
+    requestJira.mockResolvedValueOnce(fail(404));
     await expect(getApprovals('A-1')).rejects.toBeInstanceOf(PlatformError);
+
+    requestJira.mockReset();
+    requestJira.mockResolvedValue(ok(approvalPage(false, 'a')));
+    const err = await getApprovals('A-1').catch((e) => e);
+    expect(err).toBeInstanceOf(PlatformError);
+    expect(err.code).toBe('TRUNCATED');
+    expect(requestJira).toHaveBeenCalledTimes(10);
+  });
+});
+
+describe('fail-closed caps and timestamps', () => {
+  it('changelog: cap throws TRUNCATED, later-page error throws, +0000 timestamps normalised', async () => {
+    const page = { total: 100000, values: [{ created: '2026-11-30T10:00:00.000+0000', items: [{ field: 'status', to: '1', toString: 'Approved' }] }] };
+    requestJira.mockResolvedValueOnce(ok(page));
+    requestJira.mockResolvedValueOnce(ok({ total: 2, values: [] }));
+    const h = await getTransitionsHistory('A-1');
+    expect(h[0].at).toBe('2026-11-30T10:00:00.000Z');
+
+    requestJira.mockReset();
+    requestJira.mockResolvedValueOnce(ok(page));
+    requestJira.mockResolvedValueOnce(fail(500));
+    await expect(getTransitionsHistory('A-1')).rejects.toBeInstanceOf(PlatformError);
+
+    requestJira.mockReset();
+    requestJira.mockResolvedValue(ok(page));
+    const err = await getTransitionsHistory('A-1').catch((e) => e);
+    expect(err.code).toBe('TRUNCATED');
+    expect(requestJira).toHaveBeenCalledTimes(20);
+
+    requestJira.mockReset();
+    requestJira.mockResolvedValueOnce(ok({ total: 1, values: [{ created: 'garbage', items: [{ field: 'status', to: '1', toString: 'X' }] }] }));
+    expect((await getTransitionsHistory('A-1'))[0].at).toBe('');
+  });
+
+  it('page versions: cap throws TRUNCATED, later-page error throws', async () => {
+    const page = { results: [{ number: 1, createdAt: '2026-11-30T10:00:00.000+0000' }], _links: { next: '/wiki/api/v2/pages/9/versions?cursor=c' } };
+    requestConfluence.mockResolvedValue(ok(page));
+    const err = await getPageVersions('9', 'app').catch((e) => e);
+    expect(err.code).toBe('TRUNCATED');
+    expect(requestConfluence).toHaveBeenCalledTimes(10);
+
+    requestConfluence.mockReset();
+    requestConfluence.mockResolvedValueOnce(ok(page));
+    requestConfluence.mockResolvedValueOnce(fail(500));
+    await expect(getPageVersions('9', 'app')).rejects.toBeInstanceOf(PlatformError);
   });
 });
 

@@ -6,24 +6,29 @@ export type EvidenceApproval = Evidence['approvals'][number] & { late?: boolean 
 export type BuiltEvidence = Omit<Evidence, 'approvals'> & { approvals: EvidenceApproval[] };
 
 /**
- * Deviation from the brief: Jira's changelog records status changes, not transition ids, so the governed
+ * Deviation from the brief: the Jira changelog records status changes, not transition ids, so the governed
  * transition is identified by its destination status. transitionAt is `governed.at` when given (the validator
  * passes "now" because the transition is in progress), otherwise the time of the FIRST history entry into
  * `toStatusId`. If neither exists, transitionAt is '' and the caller must treat the issue as not yet transitioned.
  */
 export type Governed = { toStatusId: string; at?: string };
 
-const WITHDRAW_TO = /reject|declin|to do|open|waiting/i;
-
-function fallbackApprovals(history: HistoryEntry[], groupsByUser: Record<string, string[]>): EvidenceApproval[] {
+/**
+ * Fallback when the issue has no JSM approval objects. Entering "Approved" records an approval by the actor.
+ * Leaving Approved for any status other than the governed one withdraws every approval of that period
+ * (a 'declined' entry per approver); leaving it for the governed status keeps them.
+ */
+function fallbackApprovals(
+  history: HistoryEntry[],
+  groupsByUser: Record<string, string[]>,
+  governedStatusId: string,
+): EvidenceApproval[] {
   const out: EvidenceApproval[] = [];
-  const sorted = [...history].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const approvers: string[] = [];
-  let inApproved = false;
+  const sorted = history.filter((h) => h.at !== '').sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let period: HistoryEntry[] = [];
   for (const h of sorted) {
     if (h.toName.toLowerCase() === 'approved') {
-      inApproved = true;
-      approvers.push(h.accountId);
+      period.push(h);
       out.push({
         accountId: h.accountId,
         displayName: h.displayName,
@@ -31,20 +36,19 @@ function fallbackApprovals(history: HistoryEntry[], groupsByUser: Record<string,
         at: h.at,
         decision: 'approved',
       });
-    } else if (inApproved && WITHDRAW_TO.test(h.toName)) {
-      inApproved = false;
-      for (const accountId of approvers.splice(0)) {
-        out.push({
-          accountId,
-          displayName: out.find((o) => o.accountId === accountId)?.displayName ?? '',
-          groups: groupsByUser[accountId] ?? [],
-          at: h.at,
-          decision: 'declined',
-        });
+    } else if (period.length > 0) {
+      if (h.to !== governedStatusId) {
+        for (const a of period) {
+          out.push({
+            accountId: a.accountId,
+            displayName: a.displayName,
+            groups: groupsByUser[a.accountId] ?? [],
+            at: h.at,
+            decision: 'declined',
+          });
+        }
       }
-    } else if (inApproved) {
-      inApproved = false;
-      approvers.length = 0;
+      period = [];
     }
   }
   return out;
@@ -60,31 +64,42 @@ export function buildEvidence(
   let transitionAt = governed.at ?? '';
   if (!governed.at) {
     const first = history
-      .filter((h) => h.to === governed.toStatusId)
+      .filter((h) => h.to === governed.toStatusId && h.at !== '')
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
     transitionAt = first?.at ?? '';
   }
 
+  const reporter = issue.fields.reporter?.accountId ?? '';
+  const creator = issue.fields.creator?.accountId ?? '';
+
+  // Any JSM approval object (even pending) means JSM is authoritative: never fall back to history.
   const base: EvidenceApproval[] =
     approvals.length > 0
-      ? approvals.map((a) => ({
-          accountId: a.accountId,
-          displayName: a.displayName,
-          groups: groupsByUser[a.accountId] ?? [],
-          at: a.at,
-          decision: a.decision,
-        }))
-      : fallbackApprovals(history, groupsByUser);
+      ? approvals.flatMap((a) =>
+          a.decision === 'pending'
+            ? []
+            : [
+                {
+                  accountId: a.accountId,
+                  displayName: a.displayName,
+                  groups: groupsByUser[a.accountId] ?? [],
+                  at: a.at,
+                  decision: a.decision,
+                },
+              ],
+        )
+      : fallbackApprovals(history, groupsByUser, governed.toStatusId);
 
   const tAt = Date.parse(transitionAt);
-  const marked = base.map((a) =>
-    Number.isNaN(tAt) || Date.parse(a.at) <= tAt ? a : { ...a, late: true },
-  );
+  const marked = base
+    .filter((a) => a.at !== '')
+    .filter((a) => !(a.accountId !== '' && (a.accountId === reporter || a.accountId === creator)))
+    .map((a) => (Number.isNaN(tAt) || Date.parse(a.at) <= tAt ? a : { ...a, late: true }));
 
   return {
     fields: issue.fields,
     approvals: marked,
-    requesterAccountId: issue.fields.reporter?.accountId ?? issue.fields.creator?.accountId ?? '',
+    requesterAccountId: reporter || creator,
     transitionAt,
   };
 }

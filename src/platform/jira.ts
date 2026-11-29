@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { jira, okJson, type As } from './http';
+import { iso, jira, okJson, truncated, type As } from './http';
 
 export type JiraIssue = {
   id: string;
@@ -40,6 +40,7 @@ type ChangelogPage = {
 export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]> {
   const out: HistoryEntry[] = [];
   let startAt = 0;
+  let done = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await jira('app', route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=${PAGE}`);
     const body = await okJson<ChangelogPage>(res, 'getTransitionsHistory');
@@ -50,7 +51,7 @@ export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]
           out.push({
             to: it.to ?? '',
             toName: it.toString ?? '',
-            at: h.created,
+            at: iso(h.created),
             accountId: h.author?.accountId ?? '',
             displayName: h.author?.displayName ?? '',
           });
@@ -58,8 +59,12 @@ export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]
       }
     }
     startAt += values.length;
-    if (values.length === 0 || body.isLast === true || (body.total !== undefined && startAt >= body.total)) break;
+    if (values.length === 0 || body.isLast === true || (body.total !== undefined && startAt >= body.total)) {
+      done = true;
+      break;
+    }
   }
+  if (!done) throw truncated('getTransitionsHistory');
   return out;
 }
 
