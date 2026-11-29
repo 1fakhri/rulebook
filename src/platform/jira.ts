@@ -73,3 +73,15 @@ export async function getUserGroups(accountId: string): Promise<string[]> {
   const body = await okJson<{ name: string }[]>(res, 'getUserGroups');
   return body.map((g) => g.name);
 }
+
+/**
+ * Ids of the transitions currently available on the issue (as the app) that lead into `toStatusId`.
+ * Used by the validator when its payload carries only from/to status ids and no transition id.
+ */
+export async function getTransitionIdsTo(key: string, toStatusId: string): Promise<string[]> {
+  const res = await jira('app', route`/rest/api/3/issue/${key}/transitions`);
+  const body = await okJson<{ transitions?: { id?: string | number; to?: { id?: string | number } }[] }>(res, 'getTransitionIdsTo');
+  return (body.transitions ?? [])
+    .filter((t) => t.id !== undefined && t.to?.id !== undefined && String(t.to.id) === toStatusId)
+    .map((t) => String(t.id));
+}

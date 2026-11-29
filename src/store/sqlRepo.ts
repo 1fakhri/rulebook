@@ -104,6 +104,21 @@ export class SqlRepo implements Repo {
     return rows[0] ? toPolicy(rows[0]) : null;
   }
 
+  async getPolicy(id: string) {
+    const rows = await q('SELECT * FROM policies WHERE id = ? LIMIT 1', id);
+    return rows[0] ? toPolicy(rows[0]) : null;
+  }
+
+  async getVersion(policyId: string, version: number) {
+    const rows = await q('SELECT * FROM policy_versions WHERE policy_id = ? AND version = ? LIMIT 1', policyId, version);
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id, policyId: r.policy_id, version: Number(r.version), pageVersion: Number(r.page_version),
+      sentences: parse(r.sentences_json) ?? [], publishedAt: r.published_at,
+    };
+  }
+
   async saveVersion(v: PolicyVersion) {
     await q(
       `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at)
@@ -143,6 +158,20 @@ export class SqlRepo implements Repo {
       ? await q('SELECT * FROM rules WHERE policy_id = ? AND status = ? ORDER BY version, id', policyId, status)
       : await q('SELECT * FROM rules WHERE policy_id = ? ORDER BY version, id', policyId);
     return rows.map(toRule);
+  }
+
+  /**
+   * The rules table has no project column (scope lives in scope_json), so active rules are read and filtered
+   * here. Active rules are bounded (at most 50 per policy version, one active version per policy).
+   */
+  async listActiveRulesForProject(projectKey: string) {
+    const rows = await q("SELECT * FROM rules WHERE status = 'active' ORDER BY policy_id, version, id");
+    return rows.map(toRule).filter((r) => r.scope.projectKey === projectKey);
+  }
+
+  async countActiveRules() {
+    const rows = await q("SELECT COUNT(*) AS n FROM rules WHERE status = 'active'");
+    return Number(rows[0]?.n ?? 0);
   }
 
   /**

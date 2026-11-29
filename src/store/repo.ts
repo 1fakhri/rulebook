@@ -89,9 +89,15 @@ export interface Repo {
    */
   upsertPolicy(p: Policy): Promise<Policy>;
   getPolicyByPage(pageId: string): Promise<Policy | null>;
+  getPolicy(id: string): Promise<Policy | null>;
+  getVersion(policyId: string, version: number): Promise<PolicyVersion | null>;
   saveVersion(v: PolicyVersion): Promise<void>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
+  /** Active rules of every policy whose scope.projectKey is `projectKey`, ordered by policy id, version, id. */
+  listActiveRulesForProject(projectKey: string): Promise<StoredRule[]>;
+  /** Number of active rules across all policies (health check). */
+  countActiveRules(): Promise<number>;
   /**
    * Retire the policy's active rules and promote the staged rules of the policy version published
    * from `pageVersion` to active, stamping approved_at/approved_by. Throws if nothing is staged

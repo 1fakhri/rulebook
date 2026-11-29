@@ -8,7 +8,7 @@ vi.mock('@forge/api', () => {
   return { default: { asUser: () => client, asApp: () => client }, route };
 });
 
-import { getIssue, getTransitionsHistory, getUserGroups } from '../../src/platform/jira';
+import { getIssue, getTransitionIdsTo, getTransitionsHistory, getUserGroups } from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
 import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
@@ -69,6 +69,16 @@ describe('jira wrappers', () => {
     requestJira.mockResolvedValueOnce(ok([{ name: 'Finance' }]));
     expect(await getUserGroups('acc 1')).toEqual(['Finance']);
     expect(urlOf(requestJira)).toBe('/rest/api/3/user/groups?accountId=acc%201');
+  });
+
+  it('getTransitionIdsTo lists the ids of available transitions into a status, and throws on non-2xx', async () => {
+    requestJira.mockResolvedValueOnce(ok({ transitions: [
+      { id: '31', to: { id: '10003' } }, { id: '41', to: { id: '10004' } }, { id: '51', to: { id: '10003' } },
+    ] }));
+    expect(await getTransitionIdsTo('A-1', '10003')).toEqual(['31', '51']);
+    expect(urlOf(requestJira)).toBe('/rest/api/3/issue/A-1/transitions');
+    requestJira.mockResolvedValueOnce(fail(404));
+    await expect(getTransitionIdsTo('A-1', '10003')).rejects.toBeInstanceOf(PlatformError);
   });
 });
 

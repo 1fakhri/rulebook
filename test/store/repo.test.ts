@@ -220,3 +220,32 @@ describe('migrations', () => {
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
   });
 });
+
+describe('validator lookups (Task 7)', () => {
+  const scoped = (id: string, projectKey: string, status: Rule['status'], policyId = 'p1'): Rule => ({
+    ...rule(id, 1, status), policyId, scope: { projectKey, transitionId: '31', transitionName: 'Done' },
+  });
+
+  it('listActiveRulesForProject returns only active rules of that project across policies, ordered', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveRules([
+      scoped('b', 'ENG', 'active'), scoped('a', 'ENG', 'active', 'p2'), scoped('c', 'ENG', 'staged'),
+      scoped('d', 'OPS', 'active'), scoped('e', 'ENG', 'retired'),
+    ]);
+    expect((await repo.listActiveRulesForProject('ENG')).map((r) => `${r.policyId}/${r.id}`)).toEqual(['p1/b', 'p2/a']);
+    expect(await repo.listActiveRulesForProject('NONE')).toEqual([]);
+    expect(await repo.countActiveRules()).toBe(3);
+  });
+
+  it('getPolicy and getVersion return stored rows or null', async () => {
+    const repo = new MemoryRepo();
+    const p = { id: 'p1', pageId: '123', spaceKey: 'S', title: 'T', currentVersion: 1, ownerAccountId: 'a', createdAt: 'c' };
+    await repo.upsertPolicy(p);
+    await repo.saveVersion(pv(1, 5));
+    expect(await repo.getPolicy('p1')).toEqual(p);
+    expect(await repo.getPolicy('nope')).toBeNull();
+    expect(await repo.getVersion('p1', 1)).toEqual(pv(1, 5));
+    expect(await repo.getVersion('p1', 2)).toBeNull();
+    expect(await repo.getVersion('p2', 1)).toBeNull();
+  });
+});

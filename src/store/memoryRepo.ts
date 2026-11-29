@@ -35,6 +35,14 @@ export class MemoryRepo implements Repo {
     const p = [...this.policies.values()].find((x) => x.pageId === pageId);
     return p ? { ...p } : null;
   }
+  async getPolicy(id: string) {
+    const p = this.policies.get(id);
+    return p ? { ...p } : null;
+  }
+  async getVersion(policyId: string, version: number) {
+    const v = this.versions.find((x) => x.policyId === policyId && x.version === version);
+    return v ? clone(v) : null;
+  }
   async saveVersion(v: PolicyVersion) {
     // Mirrors SQL ON DUPLICATE KEY UPDATE on (policy_id, version): the original id is kept.
     const i = this.versions.findIndex((x) => x.policyId === v.policyId && x.version === v.version);
@@ -55,6 +63,20 @@ export class MemoryRepo implements Repo {
       .map((e) => ({ ...RuleSchema.parse(JSON.parse(e.json)), createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt }))
       .filter((r) => r.policyId === policyId && (!status || r.status === status))
       .sort((a, b) => a.version - b.version || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  private allStored(): StoredRule[] {
+    return [...this.rules.values()].map((e) => ({
+      ...RuleSchema.parse(JSON.parse(e.json)), createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt,
+    }));
+  }
+  async listActiveRulesForProject(projectKey: string): Promise<StoredRule[]> {
+    const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    return this.allStored()
+      .filter((r) => r.status === 'active' && r.scope.projectKey === projectKey)
+      .sort((a, b) => cmp(a.policyId, b.policyId) || a.version - b.version || cmp(a.id, b.id));
+  }
+  async countActiveRules() {
+    return [...this.rules.values()].filter((e) => (JSON.parse(e.json) as Rule).status === 'active').length;
   }
 
   /** Test hook: overwrite the stored JSON of a rule row (simulates a corrupt row). */

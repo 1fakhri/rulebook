@@ -17,6 +17,11 @@ function describe(c: Condition): string {
   return `${c.fieldName} ${OP_TEXT[c.op]} ${v}`;
 }
 
+/** Human text of the rule's conditions joined with "and"; '' when the rule has no conditions. */
+export function describeConditions(rule: Pick<Rule, 'conditions'>): string {
+  return rule.conditions.map(describe).join(' and ');
+}
+
 function scalarEq(a: unknown, b: unknown): boolean {
   if (typeof b === 'number' || typeof a === 'number') {
     const na = toNumber(a);
@@ -122,7 +127,7 @@ export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
   }
 
   const { group, minCount } = rule.requirement;
-  const cond = rule.conditions.length ? rule.conditions.map(describe).join(' and ') : 'this rule always applies';
+  const cond = describeConditions(rule) || 'this rule always applies';
   const at = Date.parse(ev.transitionAt);
   const wanted = group.toLowerCase();
   // Per approver, only the latest decision at or before the transition counts.
