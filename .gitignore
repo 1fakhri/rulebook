@@ -50,3 +50,7 @@ Thumbs.db
 
 
 /.forge/
+.superpowers/
+
+static/ui/build/
+static/ui/node_modules/

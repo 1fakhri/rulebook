@@ -11,34 +11,31 @@ modules:
       resolver:
         function: resolver
       title: Rulebook
+  confluence:globalPage:
+    - key: rulebook-editor
+      route: rulebook
+      resource: main
+      resolver:
+        function: resolver
+      title: Rulebook
+  jira:issuePanel:
+    - key: rulebook-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      title: Rulebook
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:adminPage:
+    - key: rulebook-settings
+      resource: main
+      resolver:
+        function: resolver
+      title: Rulebook settings
   jira:workflowValidator:
     - key: rulebook-validator
       name: Rulebook policy check
       description: Checks this transition against the approved Rulebook policies for the project.
       function: validate
-  rovo:agent:
-    - key: rulebook-agent
-      name: Rulebook
-      description: Turns a Confluence policy page into structured rules for Jira.
-      prompt: |
-        You are Rulebook. During this setup check, when the user asks you to save a note,
-        call the save-test-row action with their note. Otherwise answer briefly.
-      conversationStarters:
-        - Save a test note
-      actions:
-        - save-test-row
-  action:
-    - key: save-test-row
-      name: Save test row
-      function: saveRow
-      actionVerb: CREATE
-      description: Saves a short note to Rulebook storage (setup check).
-      inputs:
-        note:
-          title: Note
-          type: string
-          required: true
-          description: The note to save.
   sql:
     - key: main
       engine: mysql
@@ -47,8 +44,6 @@ modules:
       handler: index.handler
     - key: validate
       handler: index.validate
-    - key: saveRow
-      handler: index.saveRow
 resources:
   - key: main
     path: static/ui/build
