@@ -1,0 +1,38 @@
+import { route } from '@forge/api';
+import { confluence, okJson, type As } from './http';
+
+export type PageStorage = {
+  id: string;
+  title: string;
+  version: { number: number; createdAt?: string; authorId?: string };
+  body: { storage: { value: string } };
+};
+
+export type PageVersion = { number: number; createdAt: string; authorId: string; message?: string };
+
+export async function getPageStorage(pageId: string, opts: { draft?: boolean; as: As }): Promise<PageStorage> {
+  const path = opts.draft
+    ? route`/wiki/api/v2/pages/${pageId}?body-format=storage&get-draft=true`
+    : route`/wiki/api/v2/pages/${pageId}?body-format=storage`;
+  const res = await confluence(opts.as, path);
+  return okJson<PageStorage>(res, 'getPageStorage');
+}
+
+const MAX_PAGES = 10;
+
+export async function getPageVersions(pageId: string, as: As): Promise<PageVersion[]> {
+  const out: PageVersion[] = [];
+  let cursor = '';
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const path = cursor
+      ? route`/wiki/api/v2/pages/${pageId}/versions?limit=50&cursor=${cursor}`
+      : route`/wiki/api/v2/pages/${pageId}/versions?limit=50`;
+    const res = await confluence(as, path);
+    const body = await okJson<{ results?: PageVersion[]; _links?: { next?: string } }>(res, 'getPageVersions');
+    out.push(...(body.results ?? []));
+    const nextLink = body._links?.next;
+    cursor = nextLink ? (new URLSearchParams(nextLink.split('?')[1] ?? '').get('cursor') ?? '') : '';
+    if (!cursor) break;
+  }
+  return out;
+}

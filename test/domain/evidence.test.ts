@@ -1,0 +1,65 @@
+import { describe, it, expect } from 'vitest';
+import { buildEvidence } from '../../src/domain/evidence';
+import { evaluateRule } from '../../src/domain/evaluate';
+import { AMOUNT_RULE } from '../fixtures/policies';
+import { DANA, ERIN, GOVERNED, GOVERNED_AT, GROUPS, HISTORY_APPROVED, ISSUE, JSM, REQUESTER_ID, h } from '../fixtures/evidence';
+
+describe('buildEvidence', () => {
+  it('uses JSM approval with approver groups', () => {
+    const ev = buildEvidence(ISSUE, HISTORY_APPROVED, JSM, GROUPS, GOVERNED);
+    expect(ev.approvals).toEqual([
+      { accountId: DANA, displayName: 'Dana', groups: GROUPS[DANA], at: JSM[0].at, decision: 'approved' },
+    ]);
+    expect(ev.fields).toBe(ISSUE.fields);
+    expect(ev.requesterAccountId).toBe(REQUESTER_ID);
+    expect(ev.transitionAt).toBe(GOVERNED_AT);
+    expect(evaluateRule(AMOUNT_RULE, ev).result).toBe('pass');
+  });
+
+  it('falls back to transition-to-Approved actor', () => {
+    const ev = buildEvidence(ISSUE, HISTORY_APPROVED, [], GROUPS, GOVERNED);
+    expect(ev.approvals).toEqual([
+      { accountId: DANA, displayName: 'Dana', groups: GROUPS[DANA], at: '2026-07-10T09:00:00Z', decision: 'approved' },
+    ]);
+    expect(evaluateRule(AMOUNT_RULE, ev).result).toBe('pass');
+  });
+
+  it('marks approval after governed transition as late', () => {
+    const history = [
+      h('10001', 'Waiting', '2026-07-10T08:00:00Z', REQUESTER_ID),
+      h('10003', 'Paid', GOVERNED_AT, 'acc-payer'),
+      h('10002', 'Approved', '2026-07-10T13:00:00Z', ERIN, 'Erin'),
+    ];
+    const ev = buildEvidence(ISSUE, history, [], GROUPS, GOVERNED);
+    expect(ev.approvals).toHaveLength(1);
+    expect(ev.approvals[0].late).toBe(true);
+    expect(ev.transitionAt).toBe(GOVERNED_AT);
+    expect(evaluateRule(AMOUNT_RULE, ev).result).toBe('block');
+    // an explicit "now" overrides the history
+    const live = buildEvidence(ISSUE, history, [], GROUPS, { toStatusId: '10003', at: '2026-07-10T14:00:00Z' });
+    expect(live.approvals[0].late).toBeUndefined();
+    // never entered the governed status and no explicit time
+    expect(buildEvidence(ISSUE, [], [], GROUPS, GOVERNED).transitionAt).toBe('');
+  });
+
+  it('withdrawn/declined approvals excluded', () => {
+    const jsm = [
+      { ...JSM[0] },
+      { accountId: DANA, displayName: 'Dana', decision: 'declined' as const, at: '2026-07-10T10:00:00Z' },
+    ];
+    const viaJsm = buildEvidence(ISSUE, HISTORY_APPROVED, jsm, GROUPS, GOVERNED);
+    expect(evaluateRule(AMOUNT_RULE, viaJsm).result).toBe('block');
+
+    const history = [
+      h('10002', 'Approved', '2026-07-10T09:00:00Z', DANA, 'Dana'),
+      h('10001', 'Waiting for approval', '2026-07-10T10:00:00Z', 'acc-someone'),
+      h('10003', 'Paid', GOVERNED_AT, 'acc-payer'),
+    ];
+    const viaFallback = buildEvidence(ISSUE, history, [], GROUPS, GOVERNED);
+    expect(viaFallback.approvals.map((a) => [a.accountId, a.decision])).toEqual([
+      [DANA, 'approved'],
+      [DANA, 'declined'],
+    ]);
+    expect(evaluateRule(AMOUNT_RULE, viaFallback).result).toBe('block');
+  });
+});
