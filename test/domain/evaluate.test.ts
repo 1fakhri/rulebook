@@ -84,6 +84,16 @@ describe('evaluateRule', () => {
       const r = evaluateRule(rule, evidence({ fields: { customfield_amount: 'abc', customfield_tier: 'Standard' } }));
       expect(r).toMatchObject({ result: 'indeterminate', reason: 'Refund amount is not a number', missing: 'Refund amount' });
     });
+    it('a definitely-false condition wins over a missing field (not_applicable)', () => {
+      const r2: Rule = { ...rule, exceptions: [], conditions: [...rule.conditions, { fieldId: 'region', fieldName: 'Region', op: '=', value: 'EU' }] };
+      const r = evaluateRule(r2, evidence({ fields: { customfield_amount: THRESHOLD - 1 } }));
+      expect(r.result).toBe('not_applicable');
+    });
+    it('a definitely-true condition with a missing field is indeterminate', () => {
+      const r2: Rule = { ...rule, exceptions: [], conditions: [...rule.conditions, { fieldId: 'region', fieldName: 'Region', op: '=', value: 'EU' }] };
+      const r = evaluateRule(r2, evidence({ fields: { customfield_amount: THRESHOLD + 1 } }));
+      expect(r).toMatchObject({ result: 'indeterminate', missing: 'Region' });
+    });
     it('numeric string amount is parsed', () => {
       const r = evaluateRule(rule, evidence({ fields: { customfield_amount: '750', customfield_tier: 'Standard' } }));
       expect(r.result).toBe('block');

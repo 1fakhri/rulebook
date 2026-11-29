@@ -98,16 +98,20 @@ function exceptionMatches(c: Condition, fields: Record<string, unknown>): boolea
 }
 
 export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
-  for (const c of rule.conditions) {
-    const unknown = indeterminate(c, ev.fields);
-    if (unknown) return unknown;
-  }
-  const unmet = rule.conditions.find((c) => !matchesValues(c, valuesOf(ev.fields, c.fieldId)));
+  // Pass 1: a condition with usable values that is definitely unmet makes the rule inapplicable.
+  const unmet = rule.conditions.find(
+    (c) => !indeterminate(c, ev.fields) && !matchesValues(c, valuesOf(ev.fields, c.fieldId)),
+  );
   if (unmet) {
     return {
       result: 'not_applicable',
       reason: `The rule does not apply because the condition "${describe(unmet)}" is not met.`,
     };
+  }
+  // Pass 2: otherwise an unusable condition field means we cannot tell.
+  for (const c of rule.conditions) {
+    const unknown = indeterminate(c, ev.fields);
+    if (unknown) return unknown;
   }
   const exempt = rule.exceptions.find((c) => exceptionMatches(c, ev.fields));
   if (exempt) {
