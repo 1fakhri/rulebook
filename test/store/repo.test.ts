@@ -209,14 +209,14 @@ describe('fix round 1 semantics (MemoryRepo; SqlRepo shares the helpers and mirr
 });
 
 describe('migrations', () => {
-  it('are a list of CREATE TABLE statements covering all 6 tables', () => {
+  it('are a list of CREATE TABLE statements covering all 7 tables', () => {
     const tables = MIGRATIONS.map((m) => {
       const match = /^CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*)\)$/.exec(m.statement.trim());
       expect(match, m.name).not.toBeNull();
       expect(m.statement.includes(';'), m.name).toBe(false);
       return match![1];
     });
-    expect(tables.sort()).toEqual(['decisions', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
+    expect(tables.sort()).toEqual(['decisions', 'limits', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
   });
 });

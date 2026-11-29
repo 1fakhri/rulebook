@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { LIMIT_MESSAGE, LimitError, createLimiter, type RefusedBeforeCostlyStep } from '../../src/security/limits';
+import { MemoryRepo } from '../../src/store/memoryRepo';
+import { windowStartIso } from '../../src/store/repo';
+
+const T0 = new Date('2026-03-01T10:05:00.000Z');
+const setup = () => {
+  let now = T0;
+  const repo = new MemoryRepo();
+  const { guarded } = createLimiter(repo, () => now);
+  return { repo, guarded, setNow: (d: Date) => { now = d; } };
+};
+const ok = async () => 'done';
+const refused = async (): Promise<RefusedBeforeCostlyStep> => ({ refusedBeforeCostlyStep: true });
+const k = (user: string, install = 'inst') => ({ user, install });
+
+describe('limiter', () => {
+  it('replay limited to 6/user/hour and 20/install/hour', async () => {
+    const { guarded } = setup();
+    for (let i = 0; i < 6; i++) expect(await guarded(k('u1'), 'replay', ok)).toBe('done');
+    await expect(guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
+    // other users in the same installation: 14 more allowed (6 used so far), then the install cap hits
+    let n = 6;
+    for (const u of ['u2', 'u3', 'u4']) {
+      for (let i = 0; i < 6 && n < 20; i++, n++) expect(await guarded(k(u), 'replay', ok)).toBe('done');
+    }
+    expect(n).toBe(20);
+    await expect(guarded(k('u4'), 'replay', ok)).rejects.toThrow(LIMIT_MESSAGE);
+    // a different installation is unaffected
+    expect(await guarded(k('u5', 'other'), 'replay', ok)).toBe('done');
+  });
+
+  it('refund only when refused before queue push', async () => {
+    const { guarded } = setup();
+    // refused-before-push results never consume the quota
+    for (let i = 0; i < 10; i++) expect(await guarded(k('u1'), 'replay', refused)).toEqual({ refusedBeforeCostlyStep: true });
+    for (let i = 0; i < 6; i++) await guarded(k('u1'), 'replay', ok);
+    await expect(guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
+    // a thrown error after the costly step still counts
+    const s = setup();
+    for (let i = 0; i < 6; i++) await expect(s.guarded(k('u1'), 'replay', async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    await expect(s.guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
+  });
+
+  it('draft is 30/user/hour', async () => {
+    const { guarded } = setup();
+    for (let i = 0; i < 30; i++) await guarded(k('u1'), 'draft', ok);
+    await expect(guarded(k('u1'), 'draft', ok)).rejects.toThrow(LimitError);
+    expect(await guarded(k('u2'), 'draft', ok)).toBe('done');
+  });
+
+  it('sample is once per installation per 10 minutes', async () => {
+    const { guarded, setNow } = setup(); // 10:05 -> window 10:00-10:10
+    await guarded(k('u1'), 'sample', ok);
+    await expect(guarded(k('u2'), 'sample', ok)).rejects.toThrow(LimitError);
+    expect(await guarded(k('u2', 'other'), 'sample', ok)).toBe('done');
+    setNow(new Date('2026-03-01T10:10:00.000Z'));
+    expect(await guarded(k('u2'), 'sample', ok)).toBe('done');
+  });
+
+  it('window rollover resets the counters', async () => {
+    const { guarded, setNow } = setup();
+    for (let i = 0; i < 6; i++) await guarded(k('u1'), 'replay', ok);
+    await expect(guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
+    setNow(new Date('2026-03-01T11:00:00.000Z'));
+    expect(await guarded(k('u1'), 'replay', ok)).toBe('done');
+  });
+
+  it('refund never goes below zero and never into a different window', async () => {
+    const { repo, guarded, setNow } = setup();
+    // refund on an empty row stays at zero: next reserve returns 1
+    await repo.refundLimit('b', 'w1');
+    expect(await repo.reserveLimit('b', 'w1')).toBe(1);
+    await repo.refundLimit('b', 'w1');
+    await repo.refundLimit('b', 'w1');
+    expect(await repo.reserveLimit('b', 'w1')).toBe(1);
+    // a run that spans the window boundary refunds the window it reserved in
+    const w1 = windowStartIso(T0, 3600);
+    const later = new Date('2026-03-01T11:00:01.000Z');
+    await guarded(k('u1'), 'draft', async () => {
+      setNow(later); // clock moves into the next hour mid-run
+      return { refusedBeforeCostlyStep: true } as const;
+    });
+    expect(await repo.reserveLimit('draft:user:u1', w1)).toBe(1); // refunded in the old window
+    expect(await repo.reserveLimit('draft:user:u1', windowStartIso(later, 3600))).toBe(1); // new window untouched
+  });
+
+  it('a refusal by the second bucket refunds the first', async () => {
+    const { repo, guarded } = setup();
+    // fill the installation bucket with other users (6 + 6 + 6 + 2 = 20)
+    for (const [u, n] of [['a', 6], ['b', 6], ['c', 6], ['d', 2]] as const) for (let i = 0; i < n; i++) await guarded(k(u), 'replay', ok);
+    await expect(guarded(k('fresh'), 'replay', ok)).rejects.toThrow(LimitError);
+    const w = windowStartIso(T0, 3600);
+    // fresh's user point was handed back: next reserve is its first
+    expect(await repo.reserveLimit('replay:user:fresh', w)).toBe(1);
+    // and the install bucket stayed at its cap (refused point returned): next reserve is 21 exactly
+    expect(await repo.reserveLimit('replay:install:inst', w)).toBe(21);
+  });
+});

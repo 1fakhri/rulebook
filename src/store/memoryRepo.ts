@@ -15,6 +15,7 @@ export class MemoryRepo implements Repo {
   private decisions: StoredDecision[] = [];
   private replays = new Map<string, Replay>();
   private samples: SampleSetup[] = [];
+  private limits = new Map<string, number>();
   constructor(private now: Clock = () => new Date()) {}
 
   async upsertPolicy(p: Policy) {
@@ -131,5 +132,16 @@ export class MemoryRepo implements Repo {
       if (r.createdAt < cut) { this.replays.delete(id); n++; }
     }
     return n;
+  }
+  async reserveLimit(bucket: string, windowStart: string) {
+    const k = `${bucket}|${windowStart}`;
+    const n = (this.limits.get(k) ?? 0) + 1;
+    this.limits.set(k, n);
+    return n;
+  }
+  async refundLimit(bucket: string, windowStart: string) {
+    const k = `${bucket}|${windowStart}`;
+    const n = this.limits.get(k);
+    if (n !== undefined) this.limits.set(k, Math.max(n - 1, 0));
   }
 }

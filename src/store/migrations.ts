@@ -94,4 +94,14 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   UNIQUE KEY uq_sample_project (project_key)
 )`,
   },
+  {
+    // Attempt limiter counters: fixed windows, one row per (bucket, window). See src/security/limits.ts.
+    name: 'v007_limits',
+    statement: `CREATE TABLE IF NOT EXISTS limits (
+  bucket VARCHAR(255) NOT NULL,
+  window_start VARCHAR(32) NOT NULL,
+  \`count\` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, window_start)
+)`,
+  },
 ];

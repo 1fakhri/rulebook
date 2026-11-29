@@ -109,6 +109,13 @@ export interface Repo {
   getSample(projectKey?: string): Promise<SampleSetup | null>;
   /** Deletes replays older than N days; returns the number deleted. Decisions are never purged. */
   purgeReplays(olderThanDays?: number): Promise<number>;
+  /**
+   * Limiter counter: adds 1 to the (bucket, windowStart) counter (creating it at 1) and returns the new count.
+   * The caller compares it with its limit and refunds its own point when over.
+   */
+  reserveLimit(bucket: string, windowStart: string): Promise<number>;
+  /** Subtracts 1 from the (bucket, windowStart) counter only, never below 0. A missing row is a no-op. */
+  refundLimit(bucket: string, windowStart: string): Promise<void>;
 }
 
 export type Clock = () => Date;
@@ -130,6 +137,12 @@ export const MAX_DECISIONS_LIMIT = 500;
 export const normalizeLimit = (limit?: number): number => {
   if (limit === undefined || !Number.isFinite(limit) || limit < 1) return MAX_DECISIONS_LIMIT;
   return Math.min(Math.trunc(limit), MAX_DECISIONS_LIMIT);
+};
+
+/** Start (ISO string) of the fixed window of `windowSeconds` that contains `now`; windows are aligned to the epoch. */
+export const windowStartIso = (now: Date, windowSeconds: number): string => {
+  const ms = windowSeconds * 1000;
+  return new Date(Math.floor(now.getTime() / ms) * ms).toISOString();
 };
 
 export const ruleKey = (policyId: string, version: number, id: string): string => `${policyId}|${version}|${id}`;

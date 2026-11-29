@@ -260,4 +260,17 @@ export class SqlRepo implements Repo {
       .execute()) as { rows: { affectedRows?: number } };
     return Number(res.rows?.affectedRows ?? 0);
   }
+
+  async reserveLimit(bucket: string, windowStart: string) {
+    await q(
+      'INSERT INTO limits (bucket, window_start, `count`) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE `count` = `count` + 1',
+      bucket, windowStart,
+    );
+    const rows = await q('SELECT `count` AS c FROM limits WHERE bucket = ? AND window_start = ?', bucket, windowStart);
+    return Number(rows[0]?.c ?? 1);
+  }
+
+  async refundLimit(bucket: string, windowStart: string) {
+    await q('UPDATE limits SET `count` = GREATEST(`count` - 1, 0) WHERE bucket = ? AND window_start = ?', bucket, windowStart);
+  }
 }
