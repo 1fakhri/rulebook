@@ -24,13 +24,8 @@ const NUM = '(\\d{1,3}(?:,\\d{3})+|\\d+)(\\.\\d+)?';
 const AMOUNT = `\\$\\s*${NUM}(?:(k|m|b)\\b|\\s+(thousand|million|billion)\\b)?`;
 const MULT: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, b: 1e9, billion: 1e9 };
 const FILLER = new Set(['a', 'an', 'the', 'all', 'any', 'must', 'will', 'first', 'of']);
-const SUBJECT_STOP = new Set([
-  'in', 'to', 'by', 'from', 'on', 'with', 'at', 'via', 'per', 'made', 'paid', 'issued', 'submitted', 'requested',
-  'for', 'during', 'within', 'outside', 'between', 'and', 'or', 'where', 'when', 'if', 'is', 'are',
-]);
-const REQUEST_NOUNS = new Set([
-  'refund', 'request', 'expense', 'invoice', 'payment', 'purchase', 'order', 'claim', 'reimbursement', 'payout', 'transaction',
-]);
+const SUBJECT_GENERIC = new Set(['all', 'any', 'every', 'a', 'an', 'the', 'that', 'requests', 'claims']);
+const REQUEST_NOUNS = new Set(['refund', 'request', 'expense', 'invoice', 'payment', 'claim', 'reimbursement']);
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, both: 2 };
 const STOP = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and']);
 const SYNONYMS: Record<string, string> = {
@@ -129,7 +124,7 @@ function findTransition(
   transitions: TransitionCatalog,
 ): { t?: TransitionCatalog[number]; leftover?: string[]; reason?: string } {
   let toks = words(phraseText);
-  if (toks[0] === 'the') toks = toks.slice(1);
+  if (['the', 'a', 'an'].includes(toks[0])) toks = toks.slice(1);
   if (!toks.length) return { reason: 'nothing follows "before", so the step this applies to is unclear' };
   const full = transitions.filter((t) => {
     const tw = words(t.name);
@@ -194,7 +189,7 @@ export function parseSentence(
   spans.push({ start: am.index!, end: am.index! + am[0].length });
   let phrase = words(am[1]);
   let minCount: number | undefined;
-  if (phrase.length > 1 && (/^\d+$/.test(phrase[0]) || phrase[0] in NUMBER_WORDS)) {
+  if (phrase.length > 1 && (/^\d+$/.test(phrase[0]) || Object.hasOwn(NUMBER_WORDS, phrase[0]))) {
     minCount = parseCount(phrase[0]);
     if (minCount === undefined) return human(`approver count "${phrase[0]}" is outside 1 to 5`);
     phrase = phrase.slice(1);
@@ -241,10 +236,6 @@ export function parseSentence(
   stray.push(...words(raw.slice(cursor)).filter((w) => !FILLER.has(w)));
   if (stray.length) return human(`unrecognized words: ${quoteList(stray)}`);
   const subject = words(subjectText).filter((w) => !FILLER.has(w));
-  const badSubject = subject.filter((w) => SUBJECT_STOP.has(w));
-  if (badSubject.length || subject.length > 3) {
-    return human(`unrecognized words in the subject: ${quoteList(badSubject.length ? badSubject : subject)}`);
-  }
 
   // 6. Field: a number field whose whole-word name appears in the subject, else "Amount" for request-like subjects.
   const numbers = fields.filter((f) => f.type === 'number');
@@ -259,6 +250,11 @@ export function parseSentence(
   } else {
     return human(`no field named "${subject.join(' ') || 'amount'}" in this project`);
   }
+
+  // 7. Subject whitelist: request nouns, the chosen field's own name, generic tokens. Any scope-narrowing modifier -> human.
+  const allowed = new Set([...SUBJECT_GENERIC, ...words(field.name)]);
+  const modifiers = subject.filter((w) => !allowed.has(w) && !allowed.has(w.replace(/s$/, '')) && !REQUEST_NOUNS.has(w.replace(/s$/, '')));
+  if (modifiers.length) return human(`the subject narrows the rule with words that are not understood: ${quoteList(modifiers)}`);
 
   return {
     rule: {

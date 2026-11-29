@@ -152,7 +152,8 @@ describe('parseSentence', () => {
         { id: 'd', name: 'Discount', type: 'number' },
       ];
       const p = (t: string, ff = f) => parseSentence(sent(t), ff, transitions, opts);
-      expect(p(`Manager refunds over $500 ${P}.`).rule?.conditions[0].fieldId).toBe('b');
+      expect(p(`Manager refunds over $500 ${P}.`).needsHuman).toMatch(/manager/);
+      expect(p(`Refunds over $500 ${P}.`).rule?.conditions[0].fieldId).toBe('b');
       expect(p(`Discounts over $500 ${P}.`).rule?.conditions[0].fieldId).toBe('d');
       expect(p(`Discounts over $500 ${P}.`, f.slice(0, 2)).needsHuman).toMatch(/no field named/);
       expect(p(`Bonuses over $500 ${P}.`).needsHuman).toMatch(/no field named/);
@@ -189,6 +190,18 @@ describe('parseSentence', () => {
       ];
       const r = parseSentence(sent('Refunds over $500 need Finance approval before closing.'), fields, t2, opts);
       expect(r.rule?.scope.transitionId).toBe('6');
+    });
+
+    it('round 2: subject may not narrow scope', () => {
+      for (const subj of ['Refunds EMEA', 'VIP refunds', 'Enterprise refunds', 'Large EMEA refunds']) {
+        expect(parse(`${subj} over $500 ${P}.`).needsHuman, subj).toMatch(/not understood/);
+      }
+      expect(ok(`All refund requests over $500 ${P}.`).conditions[0].fieldId).toBe('customfield_1');
+      expect(ok(`Every expense over $500 ${P}.`.replace('Every expense', 'Every refund')).conditions[0].value).toBe(500);
+    });
+
+    it('round 2: article after before', () => {
+      expect(ok('Refunds over $500 need Finance approval before a payment.').scope.transitionId).toBe('31');
     });
 
     it('minor: leading word boundary on comparators', () => {
