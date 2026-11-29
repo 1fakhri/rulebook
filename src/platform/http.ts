@@ -1,4 +1,7 @@
 import api from '@forge/api';
+import { iso } from '../domain/time';
+
+export { iso };
 
 export type As = 'user' | 'app';
 
@@ -28,13 +31,6 @@ export function confluence(as: As, path: Route): Promise<Res> {
 export async function okJson<T>(res: Res, what: string): Promise<T> {
   if (!res.ok) throw new PlatformError(res.status, what);
   return (await res.json()) as T;
-}
-
-/** Normalise any timestamp (including the Jira +0000 form) to ISO-8601 UTC; unparseable gives ''. */
-export function iso(x: unknown): string {
-  if (typeof x !== 'string' && typeof x !== 'number') return '';
-  const t = new Date(x).getTime();
-  return Number.isNaN(t) ? '' : new Date(t).toISOString();
 }
 
 export function truncated(what: string): PlatformError {

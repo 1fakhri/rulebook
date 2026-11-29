@@ -1,6 +1,7 @@
 import type { Evidence } from './rules';
 import type { HistoryEntry, JiraIssue } from '../platform/jira';
-import type { JsmApproval } from '../platform/jsm';
+import type { JsmApprovals } from '../platform/jsm';
+import { iso } from './time';
 
 export type EvidenceApproval = Evidence['approvals'][number] & { late?: boolean };
 export type BuiltEvidence = Omit<Evidence, 'approvals'> & { approvals: EvidenceApproval[] };
@@ -11,6 +12,13 @@ export type BuiltEvidence = Omit<Evidence, 'approvals'> & { approvals: EvidenceA
  * passes "now" because the transition is in progress), otherwise the time of the FIRST history entry into
  * `toStatusId`. If neither exists, transitionAt is '' and the caller must treat the issue as not yet transitioned.
  */
+export class EvidenceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EvidenceError';
+  }
+}
+
 export type Governed = { toStatusId: string; at?: string };
 
 /**
@@ -57,12 +65,15 @@ function fallbackApprovals(
 export function buildEvidence(
   issue: JiraIssue,
   history: HistoryEntry[],
-  approvals: JsmApproval[],
+  jsm: JsmApprovals,
   groupsByUser: Record<string, string[]>,
   governed: Governed,
 ): BuiltEvidence {
-  let transitionAt = governed.at ?? '';
-  if (!governed.at) {
+  let transitionAt = '';
+  if (governed.at !== undefined) {
+    transitionAt = iso(governed.at);
+    if (transitionAt === '') throw new EvidenceError('governed.at is not a valid timestamp');
+  } else {
     const first = history
       .filter((h) => h.to === governed.toStatusId && h.at !== '')
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
@@ -72,10 +83,10 @@ export function buildEvidence(
   const reporter = issue.fields.reporter?.accountId ?? '';
   const creator = issue.fields.creator?.accountId ?? '';
 
-  // Any JSM approval object (even pending) means JSM is authoritative: never fall back to history.
+  // Presence of any JSM approval object (even empty or pending) means JSM is authoritative: never fall back to history.
   const base: EvidenceApproval[] =
-    approvals.length > 0
-      ? approvals.flatMap((a) =>
+    jsm.present
+      ? jsm.entries.flatMap((a) =>
           a.decision === 'pending'
             ? []
             : [

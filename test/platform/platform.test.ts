@@ -12,6 +12,10 @@ import { getIssue, getTransitionsHistory, getUserGroups } from '../../src/platfo
 import { getApprovals } from '../../src/platform/jsm';
 import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
+import { buildEvidence } from '../../src/domain/evidence';
+import { evaluateRule } from '../../src/domain/evaluate';
+import { AMOUNT_RULE } from '../fixtures/policies';
+import { DANA, GOVERNED, GROUPS, HISTORY_APPROVED, ISSUE } from '../fixtures/evidence';
 
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 const fail = (status: number) => ({ ok: false, status, json: async () => ({ secret: 'body' }) });
@@ -94,14 +98,14 @@ describe('jsm wrapper', () => {
         ],
       }),
     );
-    const r = await getApprovals('A-1');
+    const r = (await getApprovals('A-1')).entries;
     expect(urlOf(requestJira)).toContain('/rest/servicedeskapi/request/A-1/approval');
     expect(r).toEqual([
       { accountId: 'a', displayName: 'A', decision: 'approved', at: '2026-11-30T10:00:00.000Z' },
       { accountId: 'b', displayName: '', decision: 'pending', at: '2026-11-30T10:00:00.000Z' },
     ]);
     requestJira.mockResolvedValueOnce(fail(404));
-    expect(await getApprovals('A-1')).toEqual([]);
+    expect(await getApprovals('A-1')).toEqual({ present: false, entries: [] });
   });
 
   it('403 and 500 throw instead of falling back', async () => {
@@ -115,13 +119,13 @@ describe('jsm wrapper', () => {
 
   it('missing completedDate gives empty at', async () => {
     requestJira.mockResolvedValueOnce(ok(approvalPage(true, 'a', 'approved', '')));
-    expect((await getApprovals('A-1'))[0].at).toBe('');
+    expect((await getApprovals('A-1')).entries[0].at).toBe('');
   });
 
   it('paginates, a later-page error throws, and the page cap throws TRUNCATED', async () => {
     requestJira.mockResolvedValueOnce(ok(approvalPage(false, 'a')));
     requestJira.mockResolvedValueOnce(ok(approvalPage(true, 'b')));
-    const r = await getApprovals('A-1');
+    const r = (await getApprovals('A-1')).entries;
     expect(r.map((x) => x.accountId)).toEqual(['a', 'b']);
     expect(urlOf(requestJira, 1)).toContain('start=1');
 
@@ -136,6 +140,61 @@ describe('jsm wrapper', () => {
     expect(err).toBeInstanceOf(PlatformError);
     expect(err.code).toBe('TRUNCATED');
     expect(requestJira).toHaveBeenCalledTimes(10);
+  });
+});
+
+describe('jsm presence and veto', () => {
+  it('an approval object with no approvers is still present', async () => {
+    requestJira.mockResolvedValueOnce(ok({ isLastPage: true, values: [{ approvers: [] }] }));
+    expect(await getApprovals('A-1')).toEqual({ present: true, entries: [] });
+  });
+
+  it('a decline (undated, or without accountId, or finalDecision) vetoes approvals on the same object only', async () => {
+    requestJira.mockResolvedValueOnce(
+      ok({
+        isLastPage: true,
+        values: [
+          {
+            approvers: [
+              { approver: { accountId: 'a' }, approverDecision: 'approved' },
+              { approver: { accountId: 'b' }, approverDecision: 'declined' },
+            ],
+          },
+          { approvers: [{ approver: { accountId: 'c' }, approverDecision: 'approved' }, { approverDecision: 'declined' }] },
+          { finalDecision: 'declined', approvers: [{ approver: { accountId: 'd' }, approverDecision: 'approved' }] },
+          { completedDate: { iso8601: '2026-11-30T10:00:00Z' }, approvers: [{ approver: { accountId: 'e' }, approverDecision: 'approved' }] },
+        ],
+      }),
+    );
+    const { entries } = await getApprovals('A-1');
+    expect(entries.map((e) => [e.accountId, e.decision])).toEqual([
+      ['b', 'declined'],
+      ['e', 'approved'],
+    ]);
+  });
+});
+
+describe('getApprovals -> buildEvidence -> evaluateRule', () => {
+  const decided = (approvers: unknown[]) => ok({ isLastPage: true, values: [{ completedDate: { iso8601: '2026-07-10T09:00:00Z' }, approvers }] });
+  const run = async () => evaluateRule(AMOUNT_RULE, buildEvidence(ISSUE, HISTORY_APPROVED, await getApprovals('PAY-1'), GROUPS, GOVERNED)).result;
+
+  it('baseline approval passes', async () => {
+    requestJira.mockResolvedValueOnce(decided([{ approver: { accountId: DANA }, approverDecision: 'approved' }]));
+    expect(await run()).toBe('pass');
+  });
+
+  it('undated or unidentified decline on the same object blocks', async () => {
+    requestJira.mockResolvedValueOnce(
+      ok({ isLastPage: true, values: [{ approvers: [{ approver: { accountId: DANA }, approverDecision: 'approved' }, { approver: { accountId: 'acc-erin' }, approverDecision: 'declined' }] }] }),
+    );
+    expect(await run()).toBe('block');
+    requestJira.mockResolvedValueOnce(decided([{ approver: { accountId: DANA }, approverDecision: 'approved' }, { approverDecision: 'declined' }]));
+    expect(await run()).toBe('block');
+  });
+
+  it('empty approval object blocks despite history', async () => {
+    requestJira.mockResolvedValueOnce(ok({ isLastPage: true, values: [{ approvers: [] }] }));
+    expect(await run()).toBe('block');
   });
 });
 

@@ -34,3 +34,7 @@ export const HISTORY_APPROVED: HistoryEntry[] = [
 export const JSM: JsmApproval[] = [
   { accountId: DANA, displayName: 'Dana', decision: 'approved', at: '2026-07-10T09:30:00Z' },
 ];
+
+import type { JsmApprovals } from '../../src/platform/jsm';
+export const J = (entries: JsmApproval[]): JsmApprovals => ({ present: entries.length > 0, entries });
+export const NO_JSM: JsmApprovals = { present: false, entries: [] };
