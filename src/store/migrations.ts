@@ -1,0 +1,97 @@
+// Forge SQL schema. Each installation has its own database (Forge SQL is per-installation),
+// so no table carries an installation column.
+// Timestamps are ISO-8601 strings in VARCHAR(32): sortable lexicographically, no timezone surprises.
+// Additions beyond the spec data model: decisions.policy_id (filter decisions by policy) and
+// sample_setups (server-side record of what "Set up sample" created).
+export const MIGRATIONS: { name: string; statement: string }[] = [
+  {
+    name: 'v001_policies',
+    statement: `CREATE TABLE IF NOT EXISTS policies (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  page_id VARCHAR(64) NOT NULL,
+  space_key VARCHAR(64) NOT NULL,
+  title VARCHAR(512) NOT NULL,
+  current_version INT NOT NULL DEFAULT 0,
+  owner_account_id VARCHAR(128) NOT NULL,
+  created_at VARCHAR(32) NOT NULL,
+  UNIQUE KEY uq_policies_page (page_id)
+)`,
+  },
+  {
+    name: 'v002_policy_versions',
+    statement: `CREATE TABLE IF NOT EXISTS policy_versions (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  policy_id VARCHAR(64) NOT NULL,
+  version INT NOT NULL,
+  page_version INT NOT NULL,
+  sentences_json LONGTEXT NOT NULL,
+  published_at VARCHAR(32) NOT NULL,
+  UNIQUE KEY uq_policy_versions (policy_id, version),
+  KEY ix_policy_versions_page (policy_id, page_version)
+)`,
+  },
+  {
+    name: 'v003_rules',
+    statement: `CREATE TABLE IF NOT EXISTS rules (
+  id VARCHAR(64) NOT NULL,
+  version INT NOT NULL,
+  policy_id VARCHAR(64) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  sentence_ids LONGTEXT NOT NULL,
+  scope_json LONGTEXT NOT NULL,
+  conditions_json LONGTEXT NOT NULL,
+  exceptions_json LONGTEXT NOT NULL,
+  requirement_json LONGTEXT NOT NULL,
+  created_by VARCHAR(128) NULL,
+  approved_by VARCHAR(128) NULL,
+  approved_at VARCHAR(32) NULL,
+  PRIMARY KEY (id, version),
+  KEY ix_rules_policy_status (policy_id, status)
+)`,
+  },
+  {
+    name: 'v004_decisions',
+    statement: `CREATE TABLE IF NOT EXISTS decisions (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  issue_key VARCHAR(64) NOT NULL,
+  policy_id VARCHAR(64) NULL,
+  rule_id VARCHAR(64) NULL,
+  rule_version INT NULL,
+  policy_version INT NULL,
+  result VARCHAR(16) NOT NULL,
+  reason TEXT NOT NULL,
+  evidence_json LONGTEXT NOT NULL,
+  actor_account_id VARCHAR(128) NULL,
+  at VARCHAR(32) NOT NULL,
+  KEY ix_decisions_issue (issue_key, at),
+  KEY ix_decisions_policy_result (policy_id, result, at)
+)`,
+  },
+  {
+    name: 'v005_replays',
+    statement: `CREATE TABLE IF NOT EXISTS replays (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  policy_id VARCHAR(64) NOT NULL,
+  from_version INT NOT NULL,
+  draft_hash VARCHAR(128) NOT NULL,
+  window_start VARCHAR(32) NOT NULL,
+  window_end VARCHAR(32) NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  progress INT NOT NULL DEFAULT 0,
+  result_json LONGTEXT NULL,
+  created_at VARCHAR(32) NOT NULL,
+  KEY ix_replays_created (created_at)
+)`,
+  },
+  {
+    name: 'v006_sample_setups',
+    statement: `CREATE TABLE IF NOT EXISTS sample_setups (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  project_key VARCHAR(64) NOT NULL,
+  page_id VARCHAR(64) NOT NULL,
+  created_at VARCHAR(32) NOT NULL,
+  details_json LONGTEXT NULL,
+  KEY ix_sample_project (project_key, created_at)
+)`,
+  },
+];
