@@ -50,12 +50,17 @@ describe('SqlRepo validator lookups', () => {
       { ...ruleRow('c', 'OPS'), requirement_json: 'null' },
       { ...ruleRow('d', 'ENG'), scope_json: '{oops' },
     ];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const out = await new SqlRepo().listActiveRulesForProject('ENG');
     expect(out.rules.map((r) => r.id)).toEqual(['a']);
     expect(out.invalid).toEqual([
       { id: 'b', policyId: 'p1', version: 1, projectKey: 'ENG' },
       { id: 'd', policyId: 'p1', version: 1 },
     ]);
+    // Only the row whose project can't be read is warned about, by id, with no content.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0].join(' ')).toBe('rules: invalid active rule row with unreadable project: id=d version=1');
+    warn.mockRestore();
   });
 
   it('ensureSchema runs the migrations once per process after a success, and retries after a failure', async () => {

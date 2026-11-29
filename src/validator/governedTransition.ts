@@ -163,7 +163,7 @@ async function messageFor(o: Outcome, deps: ValidatorDeps, more: number): Promis
     case 'cause':
       return `${head} can't be checked: ${o.cause}. Ask a Jira admin.${tail}`;
     case 'unreadable':
-      return `${head} can't be checked because ${field} has a value Rulebook can't read. Save the issue and retry.${tail}`;
+      return `${head} can't be checked because ${field} has a value Rulebook can't read. Set ${field} on the issue, then retry.${tail}`;
     case 'nan':
       return `${head} can't be checked because ${field} is not a number. Fix it and retry.${tail}`;
     case 'empty':
@@ -291,8 +291,9 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
         const reason = cond ? `${cond.fieldName} has a value Rulebook can't read` : r.reason;
         return set(rule, { result: 'indeterminate', reason, kind, missing: r.missing });
       }
-      // An exception that can't be read can't be ruled out: can't check rather than ignore it.
-      const exc = r.result === 'not_applicable' ? undefined : rule.exceptions.find((c) => unreadable.has(c.fieldId));
+      // A blocking rule whose exception can't be read: the exception can't be ruled out, so can't check.
+      // Only a block can be turned around by an exception; a pass or not_applicable stands.
+      const exc = r.result === 'block' ? rule.exceptions.find((c) => unreadable.has(c.fieldId)) : undefined;
       if (exc) {
         return set(rule, { result: 'indeterminate', reason: `${exc.fieldName} has a value Rulebook can't read`, kind: 'unreadable', missing: exc.fieldName });
       }

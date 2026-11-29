@@ -33,7 +33,7 @@ const blockMessage = (r: Rule) =>
 const indeterminateMessage = (fieldName: string) =>
   `${head} can't be checked because ${fieldName} is empty. Fill it in and retry.`;
 const unreadableMessage = (fieldName: string) =>
-  `${head} can't be checked because ${fieldName} has a value Rulebook can't read. Save the issue and retry.`;
+  `${head} can't be checked because ${fieldName} has a value Rulebook can't read. Set ${fieldName} on the issue, then retry.`;
 const adminMessage = (reason: string) => `${head} can't be checked: ${reason}. Ask a Jira admin.`;
 
 const issue = (fields: Record<string, unknown> = {}): JiraIssue => ({
@@ -317,6 +317,21 @@ describe('validator on the governed transition', () => {
     const out = await validateTransition(payload({ modifiedFields: { customfield_tier: { id: '10020' } } }), deps);
     expect(out).toEqual({ result: false, errorMessage: blockMessage(TIER_RULE) });
     expect((await decisions())[0].evidence.fieldValues).toEqual({ customfield_tier: 'Standard' });
+  });
+
+  it('an unreadable exception value does not refuse an approved (passing) transition', async () => {
+    // RULE has the exception "Customer tier = Enterprise"; the screen sends an id-only tier we can't read.
+    const { deps, decisions } = await setup({ jsm: approved });
+    const out = await validateTransition(payload({ modifiedFields: { customfield_tier: { id: '10099' } } }), deps);
+    expect(out).toEqual({ result: true });
+    expect(await decisions()).toEqual([expect.objectContaining({ result: 'pass', ruleId: RULE.id })]);
+  });
+
+  it("an unreadable exception value on a blocking rule refuses as can't-be-checked", async () => {
+    const { deps, decisions } = await setup({ jsm: none });
+    const out = await validateTransition(payload({ modifiedFields: { customfield_tier: { id: '10099' } } }), deps);
+    expect(out).toEqual({ result: false, errorMessage: unreadableMessage('Customer tier') });
+    expect(await decisions()).toEqual([expect.objectContaining({ result: 'indeterminate', ruleId: RULE.id })]);
   });
 
   it("an id-only modifiedFields value that differs from the stored option refuses as can't-be-checked", async () => {

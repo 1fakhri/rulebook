@@ -86,3 +86,19 @@ export async function getRequestTypeFieldId(): Promise<string | undefined> {
   const body = await okJson<{ id: string; schema?: { custom?: string } }[]>(res, 'getRequestTypeFieldId');
   return body.find((f) => f.schema?.custom === 'com.atlassian.servicedesk:vp-origin')?.id;
 }
+
+let requestTypeFieldId: Promise<string | undefined> | null = null;
+/** getRequestTypeFieldId memoized per process (warm container); a failure clears the memo so the next call retries. */
+export function getRequestTypeFieldIdCached(): Promise<string | undefined> {
+  if (!requestTypeFieldId) {
+    requestTypeFieldId = getRequestTypeFieldId().catch((e) => {
+      requestTypeFieldId = null;
+      throw e;
+    });
+  }
+  return requestTypeFieldId;
+}
+/** Test hook. */
+export function resetRequestTypeFieldIdCache(): void {
+  requestTypeFieldId = null;
+}

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Rule } from '../../src/domain/rules';
 import { MIGRATIONS } from '../../src/store/migrations';
 import { MemoryRepo } from '../../src/store/memoryRepo';
@@ -248,9 +248,12 @@ describe('validator lookups (Task 7)', () => {
     expect(out.rules.map((r) => r.id)).toEqual(['ok']);
     expect(out.invalid).toEqual([{ id: 'bad', policyId: 'p1', version: 1, projectKey: 'ENG' }]);
     repo.corruptRule('ok', 1, '{not json');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const again = await repo.listActiveRulesForProject('ENG');
     expect(again.rules).toEqual([]);
     expect(again.invalid).toContainEqual({ id: 'ok', policyId: '', version: 1 });
+    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual(['rules: invalid active rule row with unreadable project: id=ok version=1']);
+    warn.mockRestore();
     expect(await repo.countActiveRules()).toBe(2);
   });
 

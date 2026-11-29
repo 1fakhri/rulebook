@@ -3,7 +3,7 @@ import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
-  rawProjectKey,
+  rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
@@ -183,6 +183,7 @@ export class SqlRepo implements Repo {
       const pk = rawProjectKey(r.scope_json);
       if (pk !== undefined && pk !== projectKey) continue;
       const base = { id: String(r.id), policyId: String(r.policy_id ?? ''), version: Number(r.version) };
+      if (pk === undefined) warnUnreadableProject(base.id, base.version);
       invalid.push(pk === undefined ? base : { ...base, projectKey: pk });
     }
     return { rules, invalid };

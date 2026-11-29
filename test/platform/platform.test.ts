@@ -8,7 +8,9 @@ vi.mock('@forge/api', () => {
   return { default: { asUser: () => client, asApp: () => client }, route };
 });
 
-import { getIssue, getRequestTypeFieldId, getTransitionsHistory, getUserGroups } from '../../src/platform/jira';
+import {
+  getIssue, getRequestTypeFieldId, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups, resetRequestTypeFieldIdCache,
+} from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
 import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
@@ -93,6 +95,16 @@ describe('jira wrappers', () => {
     expect(urlOf(requestJira)).toBe('/rest/api/3/field');
     requestJira.mockResolvedValueOnce(ok([{ id: 'summary' }]));
     expect(await getRequestTypeFieldId()).toBeUndefined();
+  });
+
+  it('getRequestTypeFieldIdCached calls Jira once per process after a success, and retries after a failure', async () => {
+    resetRequestTypeFieldIdCache();
+    requestJira.mockResolvedValueOnce(fail(500));
+    await expect(getRequestTypeFieldIdCached()).rejects.toBeInstanceOf(PlatformError);
+    requestJira.mockResolvedValueOnce(ok([{ id: 'customfield_10010', schema: { custom: 'com.atlassian.servicedesk:vp-origin' } }]));
+    expect(await getRequestTypeFieldIdCached()).toBe('customfield_10010');
+    expect(await getRequestTypeFieldIdCached()).toBe('customfield_10010');
+    expect(requestJira).toHaveBeenCalledTimes(2);
   });
 });
 

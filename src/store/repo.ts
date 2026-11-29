@@ -171,6 +171,11 @@ export function rawProjectKey(scope: unknown): string | undefined {
   }
 }
 
+/** Server-side note for an invalid active rule row whose project can't be read (id and version only, no content). */
+export function warnUnreadableProject(id: string, version: number): void {
+  console.warn(`rules: invalid active rule row with unreadable project: id=${id} version=${version}`);
+}
+
 export const ruleKey = (policyId: string, version: number, id: string): string => `${policyId}|${version}|${id}`;
 
 /** Throws if saving `incoming` on top of `existingKeys` leaves any (policy, version) with more than 50 rules. */

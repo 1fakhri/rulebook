@@ -1,7 +1,7 @@
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
-  rawProjectKey,
+  rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
@@ -90,6 +90,7 @@ export class MemoryRepo implements Repo {
       const pk = rawProjectKey(raw?.scope);
       if (pk !== undefined && pk !== projectKey) continue;
       const policyId = typeof raw?.policyId === 'string' ? raw.policyId : '';
+      if (pk === undefined) warnUnreadableProject(id, version);
       invalid.push(pk === undefined ? { id, policyId, version } : { id, policyId, version, projectKey: pk });
     }
     rules.sort((a, b) => cmp(a.policyId, b.policyId) || a.version - b.version || cmp(a.id, b.id));
