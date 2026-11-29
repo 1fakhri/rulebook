@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMIT_MESSAGE, LimitError, createLimiter, type RefusedBeforeCostlyStep } from '../../src/security/limits';
+import { LIMIT_MESSAGE, LimitError, REFUSED, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
 
@@ -11,8 +11,8 @@ const setup = () => {
   return { repo, guarded, setNow: (d: Date) => { now = d; } };
 };
 const ok = async () => 'done';
-const refused = async (): Promise<RefusedBeforeCostlyStep> => ({ refusedBeforeCostlyStep: true });
-const k = (user: string, install = 'inst') => ({ user, install });
+const refused = async () => REFUSED;
+const k = (user: string) => ({ user });
 
 describe('limiter', () => {
   it('replay limited to 6/user/hour and 20/install/hour', async () => {
@@ -26,14 +26,12 @@ describe('limiter', () => {
     }
     expect(n).toBe(20);
     await expect(guarded(k('u4'), 'replay', ok)).rejects.toThrow(LIMIT_MESSAGE);
-    // a different installation is unaffected
-    expect(await guarded(k('u5', 'other'), 'replay', ok)).toBe('done');
   });
 
   it('refund only when refused before queue push', async () => {
     const { guarded } = setup();
     // refused-before-push results never consume the quota
-    for (let i = 0; i < 10; i++) expect(await guarded(k('u1'), 'replay', refused)).toEqual({ refusedBeforeCostlyStep: true });
+    for (let i = 0; i < 10; i++) expect(await guarded(k('u1'), 'replay', refused)).toBe(REFUSED);
     for (let i = 0; i < 6; i++) await guarded(k('u1'), 'replay', ok);
     await expect(guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
     // a thrown error after the costly step still counts
@@ -53,7 +51,6 @@ describe('limiter', () => {
     const { guarded, setNow } = setup(); // 10:05 -> window 10:00-10:10
     await guarded(k('u1'), 'sample', ok);
     await expect(guarded(k('u2'), 'sample', ok)).rejects.toThrow(LimitError);
-    expect(await guarded(k('u2', 'other'), 'sample', ok)).toBe('done');
     setNow(new Date('2026-03-01T10:10:00.000Z'));
     expect(await guarded(k('u2'), 'sample', ok)).toBe('done');
   });
@@ -79,7 +76,7 @@ describe('limiter', () => {
     const later = new Date('2026-03-01T11:00:01.000Z');
     await guarded(k('u1'), 'draft', async () => {
       setNow(later); // clock moves into the next hour mid-run
-      return { refusedBeforeCostlyStep: true } as const;
+      return REFUSED;
     });
     expect(await repo.reserveLimit('draft:user:u1', w1)).toBe(1); // refunded in the old window
     expect(await repo.reserveLimit('draft:user:u1', windowStartIso(later, 3600))).toBe(1); // new window untouched
@@ -94,6 +91,24 @@ describe('limiter', () => {
     // fresh's user point was handed back: next reserve is its first
     expect(await repo.reserveLimit('replay:user:fresh', w)).toBe(1);
     // and the install bucket stayed at its cap (refused point returned): next reserve is 21 exactly
-    expect(await repo.reserveLimit('replay:install:inst', w)).toBe(21);
+    expect(await repo.reserveLimit('replay:install:install', w)).toBe(21);
+  });
+
+  it('a plain object shaped like the old refund signal is not refunded and passes through', async () => {
+    const { guarded } = setup();
+    const forged = { refusedBeforeCostlyStep: true };
+    for (let i = 0; i < 6; i++) expect(await guarded(k('u1'), 'replay', async () => forged)).toBe(forged);
+    await expect(guarded(k('u1'), 'replay', ok)).rejects.toThrow(LimitError);
+  });
+
+  it('fails closed and gives back earlier points when a reserve throws', async () => {
+    const repo = new MemoryRepo();
+    const real = repo.reserveLimit.bind(repo);
+    repo.reserveLimit = async (b, w) => { if (b.startsWith('replay:install')) throw new Error('db down'); return real(b, w); };
+    const { guarded } = createLimiter(repo, () => T0);
+    let ran = false;
+    await expect(guarded(k('u1'), 'replay', async () => { ran = true; return 'x'; })).rejects.toThrow('db down');
+    expect(ran).toBe(false);
+    expect(await repo.reserveLimit('replay:user:u1', windowStartIso(T0, 3600))).toBe(1);
   });
 });

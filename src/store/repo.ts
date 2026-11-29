@@ -123,7 +123,7 @@ export const DEFAULT_REPLAY_RETENTION_DAYS = 14;
 export const newId = (): string => globalThis.crypto.randomUUID();
 export const cutoffIso = (now: Date, days: number): string => new Date(now.getTime() - days * 86_400_000).toISOString();
 
-export type StoreErrorCode = 'POLICY_CONFLICT' | 'RULE_CAP' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_STAGED';
+export type StoreErrorCode = 'POLICY_CONFLICT' | 'RULE_CAP' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_STAGED' | 'LIMIT_STATE';
 export class StoreError extends Error {
   constructor(public readonly code: StoreErrorCode, message: string) {
     super(message);

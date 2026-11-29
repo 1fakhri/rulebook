@@ -267,7 +267,10 @@ export class SqlRepo implements Repo {
       bucket, windowStart,
     );
     const rows = await q('SELECT `count` AS c FROM limits WHERE bucket = ? AND window_start = ?', bucket, windowStart);
-    return Number(rows[0]?.c ?? 1);
+    const n = Number(rows[0]?.c);
+    // fail closed: a missing row or unreadable count must not read as "under the limit"
+    if (rows.length === 0 || !Number.isFinite(n) || n < 1) throw new StoreError('LIMIT_STATE', 'Limit counter unavailable');
+    return n;
   }
 
   async refundLimit(bucket: string, windowStart: string) {

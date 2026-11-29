@@ -43,7 +43,7 @@ describe('authz', () => {
     const repo = new MemoryRepo();
     const now = new Date('2026-03-01T10:00:00.000Z');
     const { guarded } = createLimiter(repo, () => now);
-    await guarded({ user: caller.accountId, install: caller.installId }, 'draft', async () => 'x');
+    await guarded({ user: caller.accountId }, 'draft', async () => 'x');
     const w = windowStartIso(now, 3600);
     expect(await repo.reserveLimit('draft:user:real', w)).toBe(2);
     expect(await repo.reserveLimit('draft:user:evil', w)).toBe(1);
@@ -51,6 +51,16 @@ describe('authz', () => {
     respond = () => ops(['update', 'page']);
     await assertCanEditPage(caller.accountId, req.payload.pageId);
     expect(asUserArgs).toEqual([[]]);
+  });
+
+  it('resolver and Rovo contexts for one installation share the install bucket', async () => {
+    const repo = new MemoryRepo();
+    const now = new Date('2026-03-01T10:00:00.000Z');
+    const { guarded } = createLimiter(repo, () => now);
+    const resolverCtx = callerFrom({ accountId: 'a', installContext: 'ari:cloud:jira::site/1' });
+    const rovoCtx = callerFrom({ accountId: 'b', cloudId: 'site-1' });
+    await guarded({ user: resolverCtx.accountId }, 'sample', async () => 'x');
+    await expect(guarded({ user: rovoCtx.accountId }, 'sample', async () => 'x')).rejects.toThrow('Too many tries. Wait a moment and retry.');
   });
 
   it('callerFrom rejects anonymous contexts and falls back for install id', () => {

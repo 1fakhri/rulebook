@@ -7,11 +7,11 @@ import { windowStartIso, type Clock, type Repo } from '../store/repo';
  *
  * - Reserve first: the point is taken before the costly step, never check-then-act.
  * - Over the limit: our own point is given back and a LimitError (generic copy) is thrown.
- * - Refund: only when `run` returns `{ refusedBeforeCostlyStep: true }` (refused before the costly step, e.g.
+ * - Refund: only when `run` returns the `REFUSED` sentinel (refused before the costly step, e.g.
  *   before the queue push). It hits the same window row the reserve used, never below zero. Once the costly
  *   step ran, the attempt counts whatever the outcome; a thrown error counts too.
  *
- * API: `guarded(key, kind, run)` where `run: () => Promise<T | { refusedBeforeCostlyStep: true }>`; the value
+ * API: `guarded(key, kind, run)` where `run: () => Promise<T | typeof REFUSED>`; the value
  * `run` returns is passed through unchanged. `createLimiter(repo, clock)` is the injectable form for tests.
  *
  * Limits: replay 6/user/hour AND 20/install/hour; draft 30/user/hour; sample 1/install/10 minutes.
@@ -27,10 +27,18 @@ export class LimitError extends Error {
 }
 
 export type LimitKind = 'replay' | 'draft' | 'sample';
-export type LimitKey = { user: string; install: string };
-/** What `run` returns to say it refused before doing the costly step; the points are refunded. */
-export type RefusedBeforeCostlyStep = { refusedBeforeCostlyStep: true };
-export type GuardResult<T> = T | RefusedBeforeCostlyStep;
+/**
+ * Forge SQL is per installation, so the installation bucket key is the constant INSTALL_KEY: every context shape
+ * (resolver, Rovo action, ...) lands in the same bucket whatever install id fields it carries.
+ */
+export const INSTALL_KEY = 'install';
+export type LimitKey = { user: string };
+/**
+ * What `run` returns to say it refused before doing the costly step; the points are refunded. Unforgeable: it is
+ * compared by identity, so data flowing through `run` (parsed model output, JSON) can never match it.
+ */
+export const REFUSED: unique symbol = Symbol('rulebook.refused');
+export type GuardResult<T> = T | typeof REFUSED;
 
 type Bucket = { scope: 'user' | 'install'; limit: number };
 type Spec = { windowSeconds: number; buckets: Bucket[] };
@@ -40,8 +48,7 @@ export const LIMITS: Record<LimitKind, Spec> = {
   sample: { windowSeconds: 600, buckets: [{ scope: 'install', limit: 1 }] },
 };
 
-const isRefused = (r: unknown): r is RefusedBeforeCostlyStep =>
-  typeof r === 'object' && r !== null && (r as RefusedBeforeCostlyStep).refusedBeforeCostlyStep === true;
+const isRefused = (r: unknown): r is typeof REFUSED => r === REFUSED;
 
 export function createLimiter(repo: Repo, clock: Clock = () => new Date()) {
   async function guarded<T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>): Promise<GuardResult<T>> {
@@ -49,8 +56,15 @@ export function createLimiter(repo: Repo, clock: Clock = () => new Date()) {
     const ws = windowStartIso(clock(), spec.windowSeconds);
     const taken: string[] = [];
     for (const b of spec.buckets) {
-      const bucket = `${kind}:${b.scope}:${b.scope === 'user' ? key.user : key.install}`;
-      const count = await repo.reserveLimit(bucket, ws);
+      const bucket = `${kind}:${b.scope}:${b.scope === 'user' ? key.user : INSTALL_KEY}`;
+      let count: number;
+      try {
+        count = await repo.reserveLimit(bucket, ws);
+      } catch (e) {
+        // fail closed: no usable counter means no run; give back what this call already took
+        for (const t of taken) await repo.refundLimit(t, ws).catch(() => {});
+        throw e;
+      }
       if (count > b.limit) {
         await repo.refundLimit(bucket, ws); // our own point
         for (const t of taken) await repo.refundLimit(t, ws); // and the earlier bucket's

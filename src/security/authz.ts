@@ -36,8 +36,9 @@ export type Caller = { accountId: string; installId: string };
 
 /**
  * Extracts the caller from a Forge resolver / Rovo context. Throws AuthzError when accountId is missing
- * (anonymous). installId is `installContext`, falling back to `cloudId`, then `installation.id`; Forge SQL is
- * per installation anyway, so a missing id just means one shared 'unknown' bucket, never a skipped limit.
+ * (anonymous). installId (`installContext`, then `cloudId`, then `installation.id`) is for logging only: the
+ * limiter's installation bucket is a constant, because Forge SQL is per installation and the id fields differ
+ * between resolver and Rovo contexts.
  */
 export function callerFrom(context: Record<string, any> | undefined | null): Caller {
   const accountId = context?.accountId;
