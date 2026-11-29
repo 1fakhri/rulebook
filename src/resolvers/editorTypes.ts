@@ -1,0 +1,90 @@
+/**
+ * Wire types of the editor resolvers (src/resolvers/editor.ts), shared with the Custom UI (static/ui imports this
+ * file for types only). No imports: it must stay free of server-only modules.
+ */
+
+export type Op = '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in';
+export type ConditionView = { fieldId: string; fieldName: string; op: Op; value: number | string | string[] };
+
+/** A sentence a rule cites. `n` is its 1-based number on the current page (null when it's no longer there). */
+export type CiteView = { sentenceId: string; n: number | null; text: string; changed: boolean };
+
+export type RuleView = {
+  id: string;
+  version: number;
+  status: 'draft' | 'staged' | 'active';
+  sentenceIds: string[];
+  cites: CiteView[];
+  scope: { projectKey: string; issueTypeOrRequestType?: string; transitionId: string; transitionName: string; toStatusId: string };
+  conditions: ConditionView[];
+  exceptions: ConditionView[];
+  requirement: { group: string; minCount: number };
+  approvedAt?: string;
+};
+
+/** A sentence of the current page. `diff` compares it with the version the latest rules were drafted from. */
+export type SentenceView = {
+  id: string;
+  n: number;
+  text: string;
+  diff: 'same' | 'changed' | 'added' | 'moved' | 'new';
+  /** The drafted version's text, when `diff` is 'changed'. */
+  before?: string;
+};
+
+export type Catalogs = {
+  fields: { id: string; name: string; type: 'number' | 'option' | 'text' }[];
+  transitions: { id: string; name: string; toStatusId: string }[];
+  issueTypes: string[];
+  groups: string[];
+};
+
+export type PolicyState = {
+  pageId: string;
+  title: string;
+  pageVersion: number;
+  policy: null | {
+    id: string;
+    projectKey?: string;
+    /** Highest drafted policy version (0 when none). */
+    latestVersion: number;
+    /** Version of the rules in force, or null when none are active. */
+    activeVersion: number | null;
+    /** When the rules in force went live (ISO), or null. */
+    activeSince: string | null;
+    /** Who drafted the latest version. */
+    source?: 'rovo' | 'fallback';
+    /** When the latest version was drafted (ISO). */
+    draftedAt?: string;
+  };
+  rules: { draft: RuleView[]; staged: RuleView[]; active: RuleView[] };
+  /** Items of the latest version that need a person (page-sourced text: render as plain text only). */
+  needsHuman: string[];
+  sentences: SentenceView[];
+  /** Sentences of the drafted version that are gone from the current page. */
+  removedSentences: { id: string; text: string }[];
+  coverage: { mapped: number; total: number; needsHuman: number; text: string };
+  /** The current page differs from the version the latest rules were drafted from. */
+  pageChanged: boolean;
+  /** Drafted or staged rules exist that differ from the rules in force (and some rules are in force). */
+  draftPending: boolean;
+  /** Caller can edit the page and administer the linked project (or, when unlinked, edit the page). */
+  canEdit: boolean;
+  /** Catalogs for the inline editors: only for a project admin of the linked project, else null (read-only). */
+  catalogs: Catalogs | null;
+};
+
+export type AdminProject = { key: string; name: string };
+
+export type RulePatch = {
+  scope?: { transitionId?: string; issueTypeOrRequestType?: string };
+  conditions?: { fieldId: string; op: Op; value: number | string | string[] }[];
+  exceptions?: { fieldId: string; op: Op; value: number | string | string[] }[];
+  requirement?: { group?: string; minCount?: number };
+};
+
+export type FieldError = { path: string; message: string };
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[] };
+
+export type ApproveResult = { staged: number; activated: number; activatesOnPublish: boolean };
+export type DraftResult = { saved: number; needsHuman: number; policyVersion?: number; message: string };

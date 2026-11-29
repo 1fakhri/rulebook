@@ -5,17 +5,26 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "dev:harness": "vite --config dev/vite.config.ts"
   },
   "dependencies": {
+    "@atlaskit/button": "^25.8.3",
+    "@atlaskit/flag": "^19.0.7",
+    "@atlaskit/heading": "^8.0.0",
+    "@atlaskit/icon": "^38.2.0",
+    "@atlaskit/lozenge": "^17.0.11",
+    "@atlaskit/section-message": "^10.3.0",
+    "@atlaskit/select": "^23.3.2",
+    "@atlaskit/textfield": "^11.0.1",
     "@atlaskit/tokens": "^20.15.0",
     "@forge/bridge": "^7.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "^7.0.2",
     "vite": "^6.4.6"

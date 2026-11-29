@@ -222,7 +222,7 @@ describe('migrations', () => {
     // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
     expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
     const alters = MIGRATIONS.slice(7);
-    expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human']);
+    expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source']);
     for (const m of alters) {
       expect(m.statement).toMatch(/^ALTER TABLE \w+ ADD COLUMN \w+ [A-Z]+(\(\d+\))? NULL$/);
     }
@@ -253,6 +253,33 @@ describe('policy project link and version bookkeeping (Task 8)', () => {
     const repo = new MemoryRepo();
     await repo.saveVersion({ ...pv(1, 1), needsHuman: ['"Use judgment." relies on judgment.'] });
     expect((await repo.getVersion('p1', 1))!.needsHuman).toEqual(['"Use judgment." relies on judgment.']);
+  });
+});
+
+describe('editor bookkeeping (Task 9)', () => {
+  it('stageRules stages only the named drafts of that policy version and stamps the approver', async () => {
+    const repo = new MemoryRepo(() => new Date('2026-02-01T00:00:00.000Z'));
+    await repo.saveVersion(pv(1, 5));
+    await repo.saveVersion(pv(2, 6));
+    await repo.saveRules([
+      rule('a', 2, 'draft'), rule('b', 2, 'draft'), rule('c', 2, 'active'), rule('d', 1, 'draft'),
+      { ...rule('e', 2, 'draft'), policyId: 'p2' },
+    ]);
+    expect(await repo.stageRules('p1', 2, ['a', 'c', 'd', 'e', 'missing'], 'acc-lead')).toBe(1);
+    expect((await repo.listRules('p1', 'staged')).map((r) => [r.id, r.approvedBy])).toEqual([['a', 'acc-lead']]);
+    expect((await repo.listRules('p1', 'draft')).map((r) => r.id).sort()).toEqual(['b', 'd']);
+    expect((await repo.listRules('p2', 'draft')).map((r) => r.id)).toEqual(['e']);
+    expect(await repo.stageRules('p1', 2, [])).toBe(0);
+    // Activation without an approver keeps the one stamped at staging.
+    await repo.activateStaged('p1', 6);
+    const active = await repo.listRules('p1', 'active');
+    expect(active.map((r) => [r.id, r.approvedBy])).toEqual([['a', 'acc-lead']]);
+  });
+
+  it('source round-trips with the version', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion({ ...pv(1, 1), source: 'fallback' });
+    expect((await repo.getVersion('p1', 1))!.source).toBe('fallback');
   });
 });
 

@@ -21,6 +21,8 @@ export type PolicyVersion = {
   publishedAt: string;
   /** Sentences or drafted rules that need a person to read them (v009). */
   needsHuman?: string[];
+  /** Who drafted this version: the Rovo agent or Rulebook's own parser without Rovo (v010; absent on older rows). */
+  source?: 'rovo' | 'fallback';
 };
 
 export type RuleStatus = 'draft' | 'staged' | 'active' | 'retired';
@@ -117,9 +119,16 @@ export interface Repo {
   countActiveRules(): Promise<number>;
   /**
    * Retire the policy's active rules and promote the staged rules of the policy version published
-   * from `pageVersion` to active, stamping approved_at/approved_by. Throws if nothing is staged
+   * from `pageVersion` to active, stamping approved_at and approved_by (an undefined approvedBy keeps the
+   * approver stamped at staging). Throws if nothing is staged
    * (so a no-op can never retire the live rules).
    */
+  /**
+   * Draft -> staged for the given rule ids of one policy version (only rows that are drafts of exactly that policy
+   * and version change; anything else is left alone). Stamps approved_by when given (approved_at is set on
+   * activation). Returns the number of rules staged.
+   */
+  stageRules(policyId: string, version: number, ruleIds: string[], approvedBy?: string): Promise<number>;
   activateStaged(policyId: string, pageVersion: number, approvedBy?: string): Promise<{ activated: number; retired: number }>;
   logDecision(d: Decision): Promise<string>;
   listDecisions(filter?: DecisionFilter): Promise<StoredDecision[]>;

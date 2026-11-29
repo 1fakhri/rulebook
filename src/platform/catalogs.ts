@@ -180,3 +180,20 @@ export async function getSpaceKey(spaceId: string, as: As = 'user'): Promise<str
   const body = await okJson<{ key?: string }>(await confluence(as, route`/wiki/api/v2/spaces/${spaceId}`), 'getSpaceKey');
   return typeof body.key === 'string' ? body.key : '';
 }
+
+export const MAX_ADMIN_PROJECTS = 50;
+
+/**
+ * Projects the caller can administer: `GET /rest/api/3/project/search?action=edit` as the caller ("edit" returns
+ * projects where the caller has Administer projects or Administer Jira). One page, at most 50.
+ */
+export async function getAdminProjects(): Promise<{ key: string; name: string }[]> {
+  const body = await okJson<{ values?: { key?: unknown; name?: unknown }[] }>(
+    await jira('user', route`/rest/api/3/project/search?action=edit&maxResults=${String(MAX_ADMIN_PROJECTS)}&orderBy=name`),
+    'getAdminProjects',
+  );
+  return (body.values ?? [])
+    .filter((p): p is { key: string; name: string } => typeof p.key === 'string' && /^[A-Z][A-Z0-9_]{1,9}$/.test(p.key) && typeof p.name === 'string')
+    .map((p) => ({ key: p.key, name: p.name }))
+    .slice(0, MAX_ADMIN_PROJECTS);
+}

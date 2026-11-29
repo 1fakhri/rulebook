@@ -1,9 +1,12 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
-import { getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
+import { getAdminProjects, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
 import { canViewPage, getPageStorage } from './platform/confluence';
 import { getIssue, getIssueProjectKey, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
 import { getApprovals } from './platform/jsm';
+import {
+  approveRules, draftWithoutRovo, editorResolver, getPolicyState, listAdminProjects, removeRule, updateRule, type EditorDeps,
+} from './resolvers/editor';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from './security/authz';
 import { guarded } from './security/limits';
@@ -22,7 +25,6 @@ resolver.define('health', async (req) => {
   return { ok: true, rulesActive: await new SqlRepo().countActiveRules() };
 });
 
-export const handler = resolver.getDefinitions();
 
 /** Relative URL of the Jira global page (`/jira/apps/<appId>/<environmentId>`), or undefined outside Forge. */
 export function homeUrl(): string | undefined {
@@ -75,6 +77,17 @@ const rovoDeps = (): RovoDeps => ({
   },
   now: () => new Date(),
 });
+
+/** Editor and byline resolvers (src/resolvers/editor.ts): same production wiring, plus the admin project picker. */
+const editorDeps = (): EditorDeps => ({ ...rovoDeps(), listAdminProjects: getAdminProjects });
+resolver.define('getPolicyState', editorResolver(getPolicyState, editorDeps));
+resolver.define('listAdminProjects', editorResolver(listAdminProjects, editorDeps));
+resolver.define('updateRule', editorResolver(updateRule, editorDeps));
+resolver.define('removeRule', editorResolver(removeRule, editorDeps));
+resolver.define('approveRules', editorResolver(approveRules, editorDeps));
+resolver.define('draftWithoutRovo', editorResolver(draftWithoutRovo, editorDeps));
+
+export const handler = resolver.getDefinitions();
 
 /** Rovo `action` functions (manifest keys rovo-read-policy-page, rovo-save-draft-rules, rovo-check-policy). */
 export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);

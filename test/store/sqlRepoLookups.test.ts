@@ -142,7 +142,8 @@ describe('SqlRepo validator lookups', () => {
   it('saveVersion writes needs_human_json; getVersion maps it; latestVersion reads MAX(version)', async () => {
     await new SqlRepo().saveVersion({ id: 'v1', policyId: 'p1', version: 2, pageVersion: 7, sentences: [], publishedAt: 't', needsHuman: ['x'] });
     expect(executed[0].query).toContain('needs_human_json = VALUES(needs_human_json)');
-    expect(executed[0].params.at(-1)).toBe('["x"]');
+    expect(executed[0].params.at(-2)).toBe('["x"]');
+    expect(executed[0].params.at(-1)).toBeNull(); // no source given
     selectRows = [{ id: 'v1', policy_id: 'p1', version: 2, page_version: 7, sentences_json: '[]', published_at: 't', needs_human_json: '["x"]' }];
     expect((await new SqlRepo().getVersion('p1', 2))!.needsHuman).toEqual(['x']);
     selectRows = [{ v: '3' }];
@@ -150,6 +151,29 @@ describe('SqlRepo validator lookups', () => {
     selectRows = [{ v: null }];
     expect(await new SqlRepo().latestVersion('p1')).toBe(0);
     expect(executed.at(-1)!.query).toBe('SELECT MAX(version) AS v FROM policy_versions WHERE policy_id = ?');
+  });
+
+  it('saveVersion writes source; getVersion maps a known source only', async () => {
+    await new SqlRepo().saveVersion({ id: 'v1', policyId: 'p1', version: 2, pageVersion: 7, sentences: [], publishedAt: 't', source: 'fallback' });
+    expect(executed[0].query).toContain('source = VALUES(source)');
+    expect(executed[0].params.at(-1)).toBe('fallback');
+    const base = { id: 'v1', policy_id: 'p1', version: 2, page_version: 7, sentences_json: '[]', published_at: 't' };
+    selectRows = [{ ...base, source: 'fallback' }];
+    expect((await new SqlRepo().getVersion('p1', 2))!.source).toBe('fallback');
+    selectRows = [{ ...base, source: 'weird' }];
+    expect((await new SqlRepo().getVersion('p1', 2))!.source).toBeUndefined();
+  });
+
+  it('stageRules is one UPDATE of drafts of that policy version by id, stamping approved_by', async () => {
+    affected = 2;
+    expect(await new SqlRepo().stageRules('p1', 3, ['a', 'b', 'a'], 'acc')).toBe(2);
+    expect(executed).toHaveLength(1);
+    expect(executed[0].query).toMatch(/UPDATE rules SET status = 'staged', approved_by = COALESCE\(\?, approved_by\)/);
+    expect(executed[0].query).toContain("WHERE policy_id = ? AND version = ? AND status = 'draft' AND id IN (?, ?)");
+    expect(executed[0].params).toEqual(['acc', 'p1', 3, 'a', 'b']);
+    executed.length = 0;
+    expect(await new SqlRepo().stageRules('p1', 3, [])).toBe(0);
+    expect(executed).toHaveLength(0);
   });
 
   it('getVersion maps the row (sentences parsed) or returns null', async () => {

@@ -115,4 +115,9 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v009_version_needs_human',
     statement: 'ALTER TABLE policy_versions ADD COLUMN needs_human_json LONGTEXT NULL',
   },
+  {
+    // Who drafted a policy version: 'rovo' or 'fallback' (Rulebook's own parser, "Drafted without Rovo").
+    name: 'v010_version_source',
+    statement: 'ALTER TABLE policy_versions ADD COLUMN source VARCHAR(16) NULL',
+  },
 ];

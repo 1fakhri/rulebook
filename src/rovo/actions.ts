@@ -1,5 +1,6 @@
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
-import { RuleSchema, MAX_RULE_BYTES, type Condition, type Rule } from '../domain/rules';
+import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
+import { UNKNOWN_SENTENCE_MESSAGE, buildRule, type Catalogs } from '../rules/builder';
 import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
@@ -27,7 +28,7 @@ import { checkIssueAgainstRules, type CheckDeps, type Outcome } from '../validat
 
 export const POLICY_LINK_MESSAGE = 'This policy is linked to another project.';
 export const PAGE_TOO_LONG_MESSAGE = 'This page is too long for Rulebook (limit 200 sentences).';
-export const UNKNOWN_SENTENCE_MESSAGE = "Rule cites a sentence that isn't on the page.";
+export { UNKNOWN_SENTENCE_MESSAGE };
 /** What a governing policy is called when the caller can't view its page: no title, no sentence text. */
 export const HIDDEN_POLICY = 'A Rulebook policy';
 export const GENERIC_MESSAGE = "Rulebook couldn't do that right now. Try again in a moment.";
@@ -38,7 +39,6 @@ const MAX_NEEDS_HUMAN = 100;
 const MAX_NEEDS_HUMAN_CHARS = 1000;
 /** Raw cap for the needsHuman input, checked before parsing (100 items x 1000 chars, plus JSON overhead). */
 export const MAX_NEEDS_HUMAN_INPUT_BYTES = 110_000;
-const MAX_APPROVER_COUNT = 20;
 
 /** A refusal whose message is safe to show the user as is. */
 export class RovoInputError extends Error {
@@ -86,7 +86,7 @@ export type RovoDeps = {
 };
 
 type Ctx = Record<string, any> | undefined | null;
-type Input = Record<string, unknown> | undefined | null;
+export type Input = Record<string, unknown> | undefined | null;
 
 /** The invoking user, from the Forge invocation context only (see the module comment). */
 export function rovoCaller(context: unknown): Caller {
@@ -95,18 +95,18 @@ export function rovoCaller(context: unknown): Caller {
   return callerFrom({ accountId, installContext: c.installContext, cloudId: c.cloudId, installation: c.installation });
 }
 
-const PAGE_ID = /^\d{1,20}$/;
-const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
+export const PAGE_ID = /^\d{1,20}$/;
+export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
 
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 
-function pageIdOf(input: Input): string {
+export function pageIdOf(input: Input): string {
   const id = text(input?.pageId);
   if (!PAGE_ID.test(id)) throw new RovoInputError('Give the Confluence page id (the number in the page URL).');
   return id;
 }
-function projectKeyOf(input: Input): string {
+export function projectKeyOf(input: Input): string {
   const key = text(input?.projectKey).toUpperCase();
   if (!PROJECT_KEY.test(key)) throw new RovoInputError('Give the key of the Jira project this policy governs (for example RFS).');
   return key;
@@ -118,7 +118,7 @@ function issueKeyOf(input: Input): string {
 }
 
 /** A page the caller can't read looks like any other refusal; other platform errors propagate. */
-async function readPage(deps: RovoDeps, pageId: string): Promise<{ page: PageStorage; sentences: Sentence[] }> {
+export async function readPage(deps: RovoDeps, pageId: string): Promise<{ page: PageStorage; sentences: Sentence[] }> {
   let page: PageStorage;
   try {
     page = await deps.getPage(pageId);
@@ -144,7 +144,7 @@ async function upsertLinked(repo: Repo, p: Policy): Promise<Policy> {
   }
 }
 
-async function assertLink(deps: RovoDeps, pageId: string, projectKey: string): Promise<Policy | null> {
+export async function assertLink(deps: RovoDeps, pageId: string, projectKey: string): Promise<Policy | null> {
   const existing = await deps.repo.getPolicyByPage(pageId);
   if (existing?.projectKey && existing.projectKey !== projectKey) throw new PolicyLinkError();
   return existing;
@@ -224,107 +224,6 @@ function parseNeedsHuman(raw: unknown): string[] {
 }
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
-const quote = (s: string) => `"${s.length > 300 ? `${s.slice(0, 297)}...` : s}"`;
-const NUMERIC_OPS = ['>', '>=', '<', '<='];
-
-type Catalogs = {
-  sentences: Map<string, Sentence>;
-  fields: FieldCatalog;
-  transitions: TransitionCatalog;
-  issueTypes: string[];
-  groups: string[];
-};
-type Built = { rule: Rule; problems?: undefined } | { rule?: undefined; problems: string[] };
-
-/**
- * One candidate → a full draft Rule, with every server-owned field filled or overridden from the catalogs:
- * id, policyId, version, status, scope.projectKey/transitionName/toStatusId and condition fieldNames.
- */
-function buildRule(c: unknown, n: number, cat: Catalogs, base: { policyId: string; version: number; projectKey: string }): Built {
-  if (!isObj(c)) return { problems: [`Rule ${n} is not a rule object.`] };
-  const ids: unknown[] = Array.isArray(c.sentenceIds) ? c.sentenceIds : [];
-  if (ids.length === 0) return { problems: [`Rule ${n} doesn't cite a sentence from the page.`] };
-  if (!ids.every((id) => typeof id === 'string' && cat.sentences.has(id))) return { problems: [UNKNOWN_SENTENCE_MESSAGE] };
-  const sentenceIds = [...new Set(ids as string[])];
-  const label = quote(cat.sentences.get(sentenceIds[0])!.text);
-  const problems: string[] = [];
-
-  const scopeIn = isObj(c.scope) ? c.scope : {};
-  const transitionId = text(scopeIn.transitionId ?? c.transitionId);
-  const matches = cat.transitions.filter((t) => t.id === transitionId);
-  const destinations = [...new Set(matches.map((t) => t.toStatusId))];
-  if (!transitionId) problems.push('no transition was given');
-  else if (matches.length === 0) problems.push(`transition ${transitionId} isn't in project ${base.projectKey}'s workflow`);
-  else if (destinations.length > 1) problems.push(`transition ${transitionId} leads to different statuses in different workflows`);
-  const typeIn = text(scopeIn.issueTypeOrRequestType);
-  const issueType = typeIn ? cat.issueTypes.find((t) => t.toLowerCase() === typeIn.toLowerCase()) : undefined;
-  if (typeIn && !issueType) problems.push(`${quote(typeIn)} isn't an issue type or request type of project ${base.projectKey}`);
-
-  const conditionsOf = (list: unknown, what: string): Condition[] => {
-    if (list === undefined || list === null) return [];
-    if (!Array.isArray(list)) {
-      problems.push(`the ${what} are not a list`);
-      return [];
-    }
-    const out: Condition[] = [];
-    for (const raw of list) {
-      if (!isObj(raw)) {
-        problems.push(`a ${what.replace(/s$/, '')} is not an object`);
-        continue;
-      }
-      const fieldId = text(raw.fieldId);
-      const field = cat.fields.find((f) => f.id === fieldId);
-      if (!field) {
-        problems.push(`field ${fieldId || '(none)'} isn't one of this project's fields`);
-        continue;
-      }
-      if (NUMERIC_OPS.includes(raw.op) && field.type !== 'number') {
-        problems.push(`${field.name} is not a number field, so "${raw.op}" can't be used`);
-        continue;
-      }
-      out.push({ fieldId: field.id, fieldName: field.name, op: raw.op, value: raw.value } as Condition);
-    }
-    return out;
-  };
-  const conditions = conditionsOf(c.conditions, 'conditions');
-  const exceptions = conditionsOf(c.exceptions, 'exceptions');
-
-  const req = isObj(c.requirement) ? c.requirement : {};
-  const groupIn = text(req.group);
-  const group = cat.groups.find((g) => g.toLowerCase() === groupIn.toLowerCase());
-  if (!group) problems.push(`group ${groupIn ? quote(groupIn) : '(none)'} isn't a Jira group`);
-  const minCount = req.minCount === undefined ? 1 : Number(req.minCount);
-  if (!Number.isInteger(minCount) || minCount < 1 || minCount > MAX_APPROVER_COUNT) {
-    problems.push(`approver count ${String(req.minCount)} is not between 1 and ${MAX_APPROVER_COUNT}`);
-  }
-  if (req.type !== undefined && req.type !== 'approval') problems.push('only approval requirements are supported');
-  if (req.timing !== undefined && req.timing !== 'before_transition') problems.push('approvals must come before the transition');
-
-  if (problems.length) return { problems: [`${label}: ${problems.join('; ')}.`] };
-  const t = matches[0];
-  const parsed = RuleSchema.safeParse({
-    id: newId(),
-    policyId: base.policyId,
-    version: base.version,
-    status: 'draft',
-    sentenceIds,
-    scope: {
-      projectKey: base.projectKey,
-      ...(issueType ? { issueTypeOrRequestType: issueType } : {}),
-      transitionId: t.id,
-      transitionName: t.name,
-      toStatusId: t.toStatusId,
-    },
-    conditions,
-    exceptions,
-    requirement: { type: 'approval', group, minCount, timing: 'before_transition' },
-  });
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { problems: [`${label}: the drafted rule isn't valid (${issue?.message ?? 'invalid'}).`] };
-  }
-  return { rule: parsed.data };
-}
 
 export async function saveDraftRules(input: Input, context: unknown, deps: RovoDeps): Promise<SaveDraftRulesResult> {
   const caller = rovoCaller(context);
@@ -337,7 +236,27 @@ export async function saveDraftRules(input: Input, context: unknown, deps: RovoD
   await deps.assertProjectAdmin(caller.accountId, projectKey);
   await deps.prepare?.();
   await assertLink(deps, pageId, projectKey);
+  return draftFromPage(deps, caller, pageId, projectKey, 'rovo', () => ({ candidates, needsHuman: agentItems }));
+}
 
+/** Where a draft version came from: the Rovo agent, or Rulebook's own strict sentence parser (no Rovo). */
+export type DraftSource = 'rovo' | 'fallback';
+export type DraftCandidates = { candidates: unknown[]; needsHuman: string[] };
+
+/**
+ * The one save path for drafted rules (Rovo save-draft-rules and the editor's draft-without-Rovo). The caller has
+ * already passed authz (assertCanEditPage + assertProjectAdmin), run prepare and checked the project link. Inside the
+ * draft limiter: reads the page as the caller, reads the catalogs, asks `draft` for candidates, builds every one
+ * through the shared builder (problems go to needsHuman), and saves a new policy version labelled with `source`.
+ */
+export async function draftFromPage(
+  deps: RovoDeps,
+  caller: Caller,
+  pageId: string,
+  projectKey: string,
+  source: DraftSource,
+  draft: (sentences: Sentence[], cat: Catalogs) => DraftCandidates,
+): Promise<SaveDraftRulesResult> {
   const pageError: { e?: Error } = {};
   const result = await deps.guarded({ user: caller.accountId }, 'draft', async (): Promise<GuardResult<SaveDraftRulesResult>> => {
     let read: Awaited<ReturnType<typeof readPage>>;
@@ -358,13 +277,14 @@ export async function saveDraftRules(input: Input, context: unknown, deps: RovoD
     const policyId = existing?.id ?? newId();
     const version = (existing ? await deps.repo.latestVersion(policyId) : 0) + 1;
     const cat: Catalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+    const drafted = draft(sentences, cat);
 
     const rules: Rule[] = [];
-    const needsHuman = [...agentItems];
-    candidates.forEach((c, i) => {
+    const needsHuman = [...drafted.needsHuman];
+    drafted.candidates.forEach((c, i) => {
       const built = buildRule(c, i + 1, cat, { policyId, version, projectKey });
       if (built.rule) rules.push(built.rule);
-      else needsHuman.push(...built.problems);
+      else needsHuman.push(built.summary);
     });
     if (rules.length === 0 && needsHuman.length === 0) {
       return { saved: 0, needsHuman, message: 'Nothing to save: no rules and nothing that needs a human.' };
@@ -384,7 +304,7 @@ export async function saveDraftRules(input: Input, context: unknown, deps: RovoD
       projectKey,
     });
     await deps.repo.saveVersion({
-      id: newId(), policyId: policy.id, version, pageVersion: page.version.number, sentences, publishedAt: now, needsHuman,
+      id: newId(), policyId: policy.id, version, pageVersion: page.version.number, sentences, publishedAt: now, needsHuman, source,
     });
     if (rules.length) await deps.repo.saveRules(rules, { createdBy: caller.accountId });
     const n = rules.length;

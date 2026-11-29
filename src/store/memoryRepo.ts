@@ -122,6 +122,23 @@ export class MemoryRepo implements Repo {
     if (!e) throw new StoreError('NOT_FOUND', `Rule ${id}@${version} not found`);
     this.rules.set(`${id}@${version}`, { ...e, json });
   }
+  async stageRules(policyId: string, version: number, ruleIds: string[], approvedBy?: string) {
+    const ids = new Set(ruleIds);
+    let n = 0;
+    for (const [k, e] of this.rules) {
+      let r: Rule;
+      try {
+        r = JSON.parse(e.json) as Rule;
+      } catch {
+        continue; // unreadable row: never staged
+      }
+      if (r.policyId !== policyId || r.version !== version || r.status !== 'draft' || !ids.has(r.id)) continue;
+      this.rules.set(k, { ...e, json: JSON.stringify({ ...r, status: 'staged' }), approvedBy: approvedBy ?? e.approvedBy });
+      n++;
+    }
+    return n;
+  }
+
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
     const pv = this.versions
       .filter((v) => v.policyId === policyId && v.pageVersion === pageVersion)
@@ -136,7 +153,7 @@ export class MemoryRepo implements Repo {
     const at = this.now().toISOString();
     for (const x of active) this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
     for (const x of staged) {
-      this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'active' }), approvedAt: at, approvedBy });
+      this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'active' }), approvedAt: at, approvedBy: approvedBy ?? x.e.approvedBy });
     }
     return { activated: staged.length, retired: active.length };
   }

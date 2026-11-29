@@ -1,0 +1,373 @@
+import { parseSentence } from '../domain/parseFallback';
+import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
+import { matchSentences, type Sentence } from '../domain/sentences';
+import { buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
+import {
+  PageTooLongError, PolicyLinkError, RovoInputError, assertLink, draftFromPage, pageIdOf, projectKeyOf, readPage,
+  type Input, type RovoDeps,
+} from '../rovo/actions';
+import { AuthzError, callerFrom, type Caller } from '../security/authz';
+import { LimitError } from '../security/limits';
+import { StoreError, type Policy, type StoredRule } from '../store/repo';
+import type {
+  AdminProject, ApproveResult, CiteView, DraftResult, FieldError, PolicyState, Result, RuleView, SentenceView,
+} from './editorTypes';
+
+/**
+ * Resolvers of the Confluence byline panel and the rule editor (Custom UI, `invoke(name, payload)`).
+ *
+ * Identity is `req.context.accountId` only (callerFrom). Every id in the payload is re-checked server-side: the page
+ * is read as the caller, rules are looked up only among the rules of that page's policy (no IDOR), and every
+ * mutation runs assertCanEditPage + assertProjectAdmin first. Edits and drafts go through the shared rule builder
+ * (src/rules/builder.ts) and the shared draft save path (draftFromPage), so validation lives in one place.
+ */
+
+export type EditorDeps = RovoDeps & {
+  /** Projects the caller can administer (as the caller, at most 50). */
+  listAdminProjects(): Promise<AdminProject[]>;
+};
+
+/** A refusal whose message is safe to show as is. */
+export class EditorInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EditorInputError';
+  }
+}
+/** A rule edit the builder refused: carries field-level problems for inline errors. */
+export class RuleEditError extends Error {
+  constructor(public readonly problems: BuildProblem[]) {
+    super(`This rule can't be saved: ${problems.map((p) => p.message).join('; ')}.`);
+    this.name = 'RuleEditError';
+  }
+}
+
+const RULE_ID = /^[A-Za-z0-9-]{1,64}$/;
+export const MAX_APPROVE = 50;
+const MAX_PATCH_BYTES = MAX_RULE_BYTES;
+/** Sentences that read like a requirement: the only ones draft-without-Rovo lists as needing a human. */
+const NORMATIVE = /\b(must|shall|requires?|required|needs?|approv\w*|only|before|after|never|prohibited|may not)\b/i;
+
+const ruleIdOf = (v: unknown): string => {
+  if (typeof v !== 'string' || !RULE_ID.test(v)) throw new AuthzError();
+  return v;
+};
+
+async function canDo(p: Promise<void>): Promise<boolean> {
+  try {
+    await p;
+    return true;
+  } catch (e) {
+    if (e instanceof AuthzError) return false;
+    throw e;
+  }
+}
+
+const asSentences = (list: unknown[]): Sentence[] =>
+  list.filter((s): s is Sentence => !!s && typeof s === 'object' && typeof (s as Sentence).id === 'string' && typeof (s as Sentence).text === 'string');
+
+const stripMeta = ({ createdBy: _c, approvedBy: _b, approvedAt: _a, ...rule }: StoredRule): Rule => rule;
+
+// ---------------------------------------------------------------------------------------------------------------
+// getPolicyState
+
+/** Current-page numbering for a rule's cited sentences (following "changed" sentences to their new text). */
+function citesOf(rule: StoredRule, current: Map<string, Sentence>, renamed: Map<string, string>, drafted: Map<string, Sentence>): CiteView[] {
+  return rule.sentenceIds.map((id) => {
+    const now = current.get(id);
+    if (now) return { sentenceId: id, n: now.index + 1, text: now.text, changed: false };
+    const nextId = renamed.get(id);
+    const next = nextId ? current.get(nextId) : undefined;
+    if (next) return { sentenceId: id, n: next.index + 1, text: drafted.get(id)?.text ?? next.text, changed: true };
+    return { sentenceId: id, n: null, text: drafted.get(id)?.text ?? '', changed: true };
+  });
+}
+
+function ruleView(r: StoredRule, cites: CiteView[]): RuleView {
+  return {
+    id: r.id,
+    version: r.version,
+    status: r.status as RuleView['status'],
+    sentenceIds: r.sentenceIds,
+    cites,
+    scope: r.scope,
+    conditions: r.conditions,
+    exceptions: r.exceptions,
+    requirement: { group: r.requirement.group, minCount: r.requirement.minCount },
+    ...(r.approvedAt ? { approvedAt: r.approvedAt } : {}),
+  };
+}
+
+export function coverageText(mapped: number, total: number, needsHuman: number): string {
+  const base = `${mapped} of ${total} sentence${total === 1 ? '' : 's'} mapped`;
+  return needsHuman ? `${base} · ${needsHuman} need${needsHuman === 1 ? 's' : ''} a human` : base;
+}
+
+export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
+  const caller = callerFrom(context as Record<string, any>);
+  const pageId = pageIdOf(input);
+  const { page, sentences } = await readPage(deps, pageId); // as the caller: no view, no state
+  await deps.prepare?.();
+  const policy = await deps.repo.getPolicyByPage(pageId);
+  const canEditPage = await canDo(deps.assertCanEditPage(caller.accountId, pageId));
+  const admin = policy?.projectKey && canEditPage ? await canDo(deps.assertProjectAdmin(caller.accountId, policy.projectKey)) : false;
+
+  const current = new Map(sentences.map((s) => [s.id, s]));
+  const empty = { draft: [] as RuleView[], staged: [] as RuleView[], active: [] as RuleView[] };
+  const plain: SentenceView[] = sentences.map((s) => ({ id: s.id, n: s.index + 1, text: s.text, diff: 'new' }));
+  if (!policy) {
+    return {
+      pageId, title: page.title, pageVersion: page.version.number, policy: null, rules: empty, needsHuman: [], sentences: plain,
+      removedSentences: [], coverage: { mapped: 0, total: sentences.length, needsHuman: 0, text: coverageText(0, sentences.length, 0) },
+      pageChanged: false, draftPending: false, canEdit: canEditPage, catalogs: null,
+    };
+  }
+
+  const latest = await deps.repo.latestVersion(policy.id);
+  const version = latest ? await deps.repo.getVersion(policy.id, latest) : null;
+  const drafted = asSentences(version?.sentences ?? []);
+  const draftedById = new Map(drafted.map((s) => [s.id, s]));
+  const all = await deps.repo.listRules(policy.id);
+  const active = all.filter((r) => r.status === 'active');
+  const draft = all.filter((r) => r.status === 'draft' && r.version === latest);
+  const staged = all.filter((r) => r.status === 'staged' && r.version === latest);
+  const activeVersion = active.length ? Math.max(...active.map((r) => r.version)) : null;
+  const approvedAts = active.filter((r) => r.version === activeVersion && r.approvedAt).map((r) => r.approvedAt!).sort();
+
+  // Sentence diff: the drafted version against the current page.
+  const diffs = version ? matchSentences(drafted, sentences) : [];
+  const renamed = new Map<string, string>();
+  const byNext = new Map<string, (typeof diffs)[number]>();
+  for (const d of diffs) {
+    if (d.nextId) byNext.set(d.nextId, d);
+    if (d.kind === 'changed' && d.prevId && d.nextId) renamed.set(d.prevId, d.nextId);
+  }
+  const views: SentenceView[] = version
+    ? sentences.map((s) => {
+      const d = byNext.get(s.id);
+      const kind = d?.kind ?? 'added';
+      return { id: s.id, n: s.index + 1, text: s.text, diff: kind === 'removed' ? 'added' : kind, ...(kind === 'changed' ? { before: d?.before } : {}) };
+    })
+    : plain;
+  const removedSentences = diffs.filter((d) => d.kind === 'removed').map((d) => ({ id: d.prevId!, text: d.before ?? '' }));
+  const pageChanged = diffs.some((d) => d.kind !== 'same');
+
+  const view = (r: StoredRule) => ruleView(r, citesOf(r, current, renamed, draftedById));
+  const rules = { draft: draft.map(view), staged: staged.map(view), active: active.map(view) };
+  const mappedIds = new Set<string>();
+  for (const r of [...rules.draft, ...rules.staged, ...rules.active]) {
+    for (const c of r.cites) if (c.n !== null) mappedIds.add(sentences[c.n - 1].id);
+  }
+  const needsHuman = version?.needsHuman ?? [];
+  const draftPending = active.length > 0 && (draft.length > 0 || staged.length > 0);
+
+  let catalogs: PolicyState['catalogs'] = null;
+  if (admin && policy.projectKey) {
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(policy.projectKey), deps.getIssueTypes(policy.projectKey), deps.getGroups(),
+    ]);
+    catalogs = { fields, transitions, issueTypes, groups };
+  }
+
+  return {
+    pageId,
+    title: page.title,
+    pageVersion: page.version.number,
+    policy: {
+      id: policy.id,
+      ...(policy.projectKey ? { projectKey: policy.projectKey } : {}),
+      latestVersion: latest,
+      activeVersion,
+      activeSince: approvedAts[0] ?? null,
+      ...(version?.source ? { source: version.source } : {}),
+      ...(version?.publishedAt ? { draftedAt: version.publishedAt } : {}),
+    },
+    rules,
+    needsHuman,
+    sentences: views,
+    removedSentences,
+    coverage: {
+      mapped: mappedIds.size, total: sentences.length, needsHuman: needsHuman.length,
+      text: coverageText(mappedIds.size, sentences.length, needsHuman.length),
+    },
+    pageChanged,
+    draftPending,
+    // Unlinked: page editors may pick a project (the picker lists only projects they administer).
+    canEdit: policy.projectKey ? canEditPage && admin : canEditPage,
+    catalogs,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// listAdminProjects
+
+export async function listAdminProjects(_input: Input, context: unknown, deps: EditorDeps): Promise<AdminProject[]> {
+  callerFrom(context as Record<string, any>);
+  return (await deps.listAdminProjects()).slice(0, 50);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mutations: shared checks
+
+type Owned = { caller: Caller; pageId: string; policy: Policy & { projectKey: string }; latest: number };
+
+/** Page editor + admin of the page policy's linked project. Unknown or unlinked policy is a plain refusal. */
+async function ownedPolicy(input: Input, context: unknown, deps: EditorDeps): Promise<Owned> {
+  const caller = callerFrom(context as Record<string, any>);
+  const pageId = pageIdOf(input);
+  await deps.assertCanEditPage(caller.accountId, pageId);
+  await deps.prepare?.();
+  const policy = await deps.repo.getPolicyByPage(pageId);
+  if (!policy?.projectKey) throw new AuthzError();
+  await deps.assertProjectAdmin(caller.accountId, policy.projectKey);
+  const latest = await deps.repo.latestVersion(policy.id);
+  return { caller, pageId, policy: policy as Owned['policy'], latest };
+}
+
+/** A draft rule of the latest version of this page's policy. Rules are only ever looked up within that policy. */
+async function ownedDraft(o: Owned, ruleId: string, deps: EditorDeps): Promise<StoredRule> {
+  const rules = (await deps.repo.listRules(o.policy.id)).filter((r) => r.id === ruleId);
+  if (rules.length === 0) throw new AuthzError(); // another policy's rule, or none: same refusal
+  const draft = rules.find((r) => r.status === 'draft' && r.version === o.latest);
+  if (!draft) throw new EditorInputError('Only draft rules of the latest version can be changed. Reload to see the current rules.');
+  return draft;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// updateRule
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Merges the editable parts of a patch onto the rule's candidate form. sentenceIds and everything server-owned stay. */
+export function applyPatch(rule: StoredRule, patch: unknown): Record<string, any> {
+  if (!isObj(patch)) throw new EditorInputError('Nothing to change.');
+  if (Buffer.byteLength(JSON.stringify(patch), 'utf8') > MAX_PATCH_BYTES) throw new EditorInputError('This change is too large.');
+  const c: Record<string, any> = candidateOf(rule);
+  if (isObj(patch.scope)) {
+    if (patch.scope.transitionId !== undefined) c.scope.transitionId = patch.scope.transitionId;
+    if (patch.scope.issueTypeOrRequestType !== undefined) {
+      if (patch.scope.issueTypeOrRequestType === '' || patch.scope.issueTypeOrRequestType === null) delete c.scope.issueTypeOrRequestType;
+      else c.scope.issueTypeOrRequestType = patch.scope.issueTypeOrRequestType;
+    }
+  }
+  if (patch.conditions !== undefined) c.conditions = patch.conditions;
+  if (patch.exceptions !== undefined) c.exceptions = patch.exceptions;
+  if (isObj(patch.requirement)) {
+    if (patch.requirement.group !== undefined) c.requirement.group = patch.requirement.group;
+    if (patch.requirement.minCount !== undefined) c.requirement.minCount = patch.requirement.minCount;
+  }
+  return c;
+}
+
+export async function updateRule(input: Input, context: unknown, deps: EditorDeps): Promise<RuleView> {
+  const ruleId = ruleIdOf(input?.ruleId);
+  const o = await ownedPolicy(input, context, deps);
+  const rule = await ownedDraft(o, ruleId, deps);
+  const candidate = applyPatch(rule, input?.patch);
+  const version = await deps.repo.getVersion(o.policy.id, rule.version);
+  const sentences = asSentences(version?.sentences ?? []);
+  const [fields, transitions, issueTypes, groups] = await Promise.all([
+    deps.getFields(), deps.getTransitions(o.policy.projectKey), deps.getIssueTypes(o.policy.projectKey), deps.getGroups(),
+  ]);
+  const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+  const built = buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id });
+  if (!built.rule) throw new RuleEditError(built.problems);
+  await deps.repo.saveRules([built.rule]);
+  const byId = new Map(sentences.map((s) => [s.id, s]));
+  const cites = built.rule.sentenceIds.map((id) => ({ sentenceId: id, n: (byId.get(id)?.index ?? -1) + 1 || null, text: byId.get(id)?.text ?? '', changed: false }));
+  return ruleView({ ...built.rule, createdBy: rule.createdBy }, cites);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// removeRule
+
+export async function removeRule(input: Input, context: unknown, deps: EditorDeps): Promise<{ removed: string }> {
+  const ruleId = ruleIdOf(input?.ruleId);
+  const o = await ownedPolicy(input, context, deps);
+  const rule = await ownedDraft(o, ruleId, deps);
+  await deps.repo.saveRules([{ ...stripMeta(rule), status: 'retired' }]);
+  return { removed: rule.id };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// approveRules
+
+export async function approveRules(input: Input, context: unknown, deps: EditorDeps): Promise<ApproveResult> {
+  const projectKey = projectKeyOf(input);
+  const raw = input?.ruleIds;
+  if (!Array.isArray(raw) || raw.length === 0) throw new EditorInputError('Choose at least one rule to approve.');
+  if (raw.length > MAX_APPROVE) throw new EditorInputError(`At most ${MAX_APPROVE} rules can be approved at once.`);
+  const ruleIds = [...new Set(raw.map(ruleIdOf))];
+  const o = await ownedPolicy(input, context, deps);
+  if (o.policy.projectKey !== projectKey) throw new PolicyLinkError();
+  const all = await deps.repo.listRules(o.policy.id);
+  for (const id of ruleIds) {
+    const mine = all.filter((r) => r.id === id);
+    if (mine.length === 0) throw new AuthzError();
+    if (!mine.some((r) => r.status === 'draft' && r.version === o.latest)) {
+      throw new EditorInputError('Only draft rules of the latest version can be approved. Reload to see the current rules.');
+    }
+  }
+  const hadActive = all.some((r) => r.status === 'active');
+  const staged = await deps.repo.stageRules(o.policy.id, o.latest, ruleIds, o.caller.accountId);
+  if (hadActive) return { staged, activated: 0, activatesOnPublish: true };
+  // First version: it goes live on approval.
+  const version = await deps.repo.getVersion(o.policy.id, o.latest);
+  if (!version) throw new StoreError('NOT_FOUND', 'Policy version not found');
+  const { activated } = await deps.repo.activateStaged(o.policy.id, version.pageVersion, o.caller.accountId);
+  return { staged, activated, activatesOnPublish: false };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// draftWithoutRovo
+
+/** Rulebook's strict sentence parser over every sentence; requirement-like sentences it can't map need a human. */
+export function fallbackCandidates(sentences: Sentence[], cat: BuildCatalogs, projectKey: string) {
+  const candidates: unknown[] = [];
+  const needsHuman: string[] = [];
+  for (const s of sentences) {
+    const parsed = parseSentence(s, cat.fields, cat.transitions, { groups: cat.groups, projectKey });
+    if (parsed.rule) candidates.push(candidateOf(parsed.rule));
+    else if (parsed.needsHuman && NORMATIVE.test(s.text)) needsHuman.push(`${quote(s.text)}: ${parsed.needsHuman}.`);
+  }
+  return { candidates, needsHuman };
+}
+
+export async function draftWithoutRovo(input: Input, context: unknown, deps: EditorDeps): Promise<DraftResult> {
+  const caller = callerFrom(context as Record<string, any>);
+  const pageId = pageIdOf(input);
+  const projectKey = projectKeyOf(input);
+  await deps.assertCanEditPage(caller.accountId, pageId);
+  await deps.assertProjectAdmin(caller.accountId, projectKey);
+  await deps.prepare?.();
+  await assertLink(deps, pageId, projectKey);
+  const out = await draftFromPage(deps, caller, pageId, projectKey, 'fallback', (sentences, cat) => fallbackCandidates(sentences, cat, projectKey));
+  return { saved: out.saved, needsHuman: out.needsHuman.length, policyVersion: out.policyVersion, message: out.message };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Resolver wrapper
+
+const SAFE = [AuthzError, LimitError, RovoInputError, PolicyLinkError, PageTooLongError, EditorInputError];
+export const EDITOR_GENERIC = "Rulebook couldn't do that right now. Try again in a moment.";
+
+/** `(req) => Result<T>`: typed refusals keep their plain message; field problems come back as fieldErrors. */
+export function editorResolver<T>(
+  fn: (input: Input, context: unknown, deps: EditorDeps) => Promise<T>,
+  depsFactory: () => EditorDeps,
+): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
+  return async (req) => {
+    try {
+      const data = await fn((req?.payload ?? {}) as Input, req?.context, depsFactory());
+      return { ok: true, data };
+    } catch (e) {
+      if (e instanceof RuleEditError) {
+        return { ok: false, error: e.message, fieldErrors: e.problems.map((p): FieldError => ({ path: p.path, message: p.message })) };
+      }
+      if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
+      if (e instanceof StoreError && e.code === 'RULE_CAP') return { ok: false, error: e.message };
+      console.error(`editor resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      return { ok: false, error: EDITOR_GENERIC };
+    }
+  };
+}

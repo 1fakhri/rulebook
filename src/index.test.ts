@@ -42,4 +42,13 @@ describe('index wiring', () => {
     await import('./index');
     await expect(Promise.resolve(defined.get('health')!({ context: {} }))).rejects.toThrow();
   });
+
+  it('registers the editor resolvers; an anonymous caller gets the plain refusal', async () => {
+    await import('./index');
+    for (const name of ['getPolicyState', 'listAdminProjects', 'updateRule', 'removeRule', 'approveRules', 'draftWithoutRovo']) {
+      expect(defined.has(name), name).toBe(true);
+      expect(await defined.get(name)!({ payload: { pageId: '1', projectKey: 'PAY', ruleId: 'r1', ruleIds: ['r1'] }, context: {} }))
+        .toEqual({ ok: false, error: "You don't have permission for this." });
+    }
+  });
 });

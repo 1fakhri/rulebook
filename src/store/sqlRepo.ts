@@ -141,17 +141,18 @@ export class SqlRepo implements Repo {
       id: r.id, policyId: r.policy_id, version: Number(r.version), pageVersion: Number(r.page_version),
       sentences: parse(r.sentences_json) ?? [], publishedAt: r.published_at,
       ...(r.needs_human_json != null ? { needsHuman: parse(r.needs_human_json) ?? [] } : {}),
+      ...(r.source === 'rovo' || r.source === 'fallback' ? { source: r.source as 'rovo' | 'fallback' } : {}),
     };
   }
 
   async saveVersion(v: PolicyVersion) {
     await q(
-      `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at, needs_human_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at, needs_human_json, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE page_version = VALUES(page_version), sentences_json = VALUES(sentences_json),
-         published_at = VALUES(published_at), needs_human_json = VALUES(needs_human_json)`,
+         published_at = VALUES(published_at), needs_human_json = VALUES(needs_human_json), source = VALUES(source)`,
       v.id, v.policyId, v.version, v.pageVersion, JSON.stringify(v.sentences), v.publishedAt,
-      v.needsHuman === undefined ? null : JSON.stringify(v.needsHuman),
+      v.needsHuman === undefined ? null : JSON.stringify(v.needsHuman), nn(v.source),
     );
   }
 
@@ -235,6 +236,16 @@ export class SqlRepo implements Repo {
    * Returned counts come from the pre-update COUNTs (affectedRows would only give the sum, and MySQL
    * does not count unchanged rows); the highest policy version for the page_version is used, as in MemoryRepo.
    */
+  async stageRules(policyId: string, version: number, ruleIds: string[], approvedBy?: string) {
+    const ids = [...new Set(ruleIds)];
+    if (ids.length === 0) return 0;
+    return exec(
+      `UPDATE rules SET status = 'staged', approved_by = COALESCE(?, approved_by)
+       WHERE policy_id = ? AND version = ? AND status = 'draft' AND id IN (${ids.map(() => '?').join(', ')})`,
+      nn(approvedBy), policyId, version, ...ids,
+    );
+  }
+
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
     const pv = await q('SELECT version FROM policy_versions WHERE policy_id = ? AND page_version = ? ORDER BY version DESC LIMIT 1', policyId, pageVersion);
     if (!pv[0]) throw new StoreError('NOT_FOUND', `No policy version for policy ${policyId} page version ${pageVersion}`);
@@ -246,7 +257,7 @@ export class SqlRepo implements Repo {
     await q(
       `UPDATE rules SET
          approved_at = CASE WHEN status = 'staged' THEN ? ELSE approved_at END,
-         approved_by = CASE WHEN status = 'staged' THEN ? ELSE approved_by END,
+         approved_by = CASE WHEN status = 'staged' THEN COALESCE(?, approved_by) ELSE approved_by END,
          status = CASE WHEN status = 'staged' THEN 'active' ELSE 'retired' END
        WHERE policy_id = ? AND (status = 'active' OR (status = 'staged' AND version = ?))`,
       this.now().toISOString(), nn(approvedBy), policyId, version,
