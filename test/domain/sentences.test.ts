@@ -36,6 +36,28 @@ describe('splitSentences', () => {
   });
 });
 
+describe('splitSentences abbreviations and numbers', () => {
+  const one = (t: string) => expect(plainOf(`<p>${t}</p>`)).toEqual([t]);
+  it('does not split on common abbreviations', () => {
+    one('Refunds need sign-off, e.g. Finance, before payment.');
+    one('Escalate to the owner, i.e. the CFO, immediately.');
+    one('Refunds of approx. $500 need approval.');
+    one('Acme Inc. policy applies to all refunds.');
+    one('Limits are higher vs. last year.');
+  });
+  it('keeps money and percentages intact', () => {
+    one('Refunds above $1,500.00 need approval.');
+    one('A fee of 5.5% applies to late refunds.');
+  });
+  it('does not emit a standalone list marker', () => {
+    const texts = plainOf('<p>1. Refunds above $500 need approval. 2. Enterprise is exempt.</p>');
+    expect(texts).toEqual(['1. Refunds above $500 need approval.', '2. Enterprise is exempt.']);
+  });
+  it('still splits real sentence ends', () => {
+    expect(plainOf('<p>Approve it. Then pay it.</p>')).toEqual(['Approve it.', 'Then pay it.']);
+  });
+});
+
 describe('matchSentences', () => {
   it('matchSentences marks $500→$300 as changed, reorder as moved, split as removed+added', () => {
     const s = (xs: string[]) => splitSentences(xs.map((x) => `<p>${x}</p>`).join(''));

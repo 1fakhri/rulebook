@@ -45,6 +45,33 @@ export function sentenceId(text: string): string {
   return createHash('sha1').update(normalizeSentence(text)).digest('hex').slice(0, 10);
 }
 
+const ABBREVIATIONS = new Set([
+  'e.g', 'i.e', 'approx', 'inc', 'ltd', 'co', 'corp', 'vs', 'mr', 'mrs', 'ms', 'dr', 'st', 'est', 'dept', 'incl', 'cf', 'fig',
+]);
+const LONE_MARKER = /^(\d{1,3}|[a-z])[.)]$/i;
+
+/**
+ * Split one line after . ! ? followed by whitespace. "$1,500.00" and "5.5%" never split (no whitespace
+ * after the dot); known abbreviations ("e.g.", "approx.") and lone list markers ("1.") do not end a sentence.
+ */
+function splitLine(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  const re = /[.!?]+["')\]]*\s+/g;
+  for (let m = re.exec(line); m; m = re.exec(line)) {
+    const seg = line.slice(start, m.index + m[0].trimEnd().length);
+    if (m[0][0] === '.') {
+      const token = (seg.match(/(\S+)$/)?.[1] ?? '').toLowerCase().replace(/^[("']+/, '');
+      if (ABBREVIATIONS.has(token.replace(/\.+$/, ''))) continue;
+      if (LONE_MARKER.test(seg.trim())) continue;
+    }
+    parts.push(seg);
+    start = m.index + m[0].length;
+  }
+  parts.push(line.slice(start));
+  return parts;
+}
+
 export function splitSentences(storageXhtml: string): Sentence[] {
   if (Buffer.byteLength(storageXhtml, 'utf8') > MAX_BODY_BYTES) {
     throw new PolicyTooLargeError('bytes', `Policy page body exceeds ${MAX_BODY_BYTES / 1024} KB`);
@@ -57,8 +84,7 @@ export function splitSentences(storageXhtml: string): Sentence[] {
   );
   const out: Sentence[] = [];
   for (const line of plain.split('\n')) {
-    // Split after . ! ? only when followed by whitespace, so "$1.5k" and "3.14" stay intact.
-    for (const part of line.split(/(?<=[.!?])\s+/)) {
+    for (const part of splitLine(line)) {
       const text = part.replace(/\s+/g, ' ').trim();
       if (!/[\p{L}\p{N}]/u.test(text)) continue;
       out.push({ id: sentenceId(text), index: out.length, text });

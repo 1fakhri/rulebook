@@ -4,6 +4,10 @@ export const MAX_RULE_BYTES = 8 * 1024;
 
 export const OPS = ['>', '>=', '<', '<=', '=', '!=', 'in'] as const;
 
+const NUMERIC_OPS: string[] = ['>', '>=', '<', '<='];
+const isNumeric = (v: unknown): boolean =>
+  (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+
 export const ConditionSchema = z
   .object({
     fieldId: z.string().min(1),
@@ -11,7 +15,17 @@ export const ConditionSchema = z
     op: z.enum(OPS),
     value: z.union([z.number(), z.string(), z.array(z.string())]),
   })
-  .refine((c) => c.op !== 'in' || Array.isArray(c.value), { message: "op 'in' requires an array value" });
+  .superRefine((c, ctx) => {
+    const bad = (message: string) => ctx.addIssue({ code: 'custom', message, path: ['value'] });
+    if (NUMERIC_OPS.includes(c.op)) {
+      if (!isNumeric(c.value)) bad(`op '${c.op}' requires a number`);
+    } else if (c.op === 'in') {
+      if (!Array.isArray(c.value) || c.value.length === 0) bad("op 'in' requires a non-empty array");
+    } else if (Array.isArray(c.value)) {
+      bad(`op '${c.op}' requires a single value, not an array`);
+    }
+  })
+  .transform((c) => (NUMERIC_OPS.includes(c.op) ? { ...c, value: Number(c.value) } : c));
 
 export const RuleSchema = z
   .object({

@@ -1,6 +1,6 @@
 import type { Condition, Evidence, Rule } from './rules';
 
-export type EvalResult = { result: 'pass' | 'block' | 'not_applicable'; reason: string; missing?: string };
+export type EvalResult = { result: 'pass' | 'block' | 'not_applicable' | 'indeterminate'; reason: string; missing?: string };
 
 const OP_TEXT: Record<Condition['op'], string> = {
   '>': 'is above',
@@ -19,18 +19,42 @@ function describe(c: Condition): string {
 
 function scalarEq(a: unknown, b: unknown): boolean {
   if (typeof b === 'number' || typeof a === 'number') {
-    const na = Number(a);
-    const nb = Number(b);
-    return Number.isFinite(na) && Number.isFinite(nb) && na === nb;
+    const na = toNumber(a);
+    const nb = toNumber(b);
+    return na !== undefined && nb !== undefined && na === nb;
   }
   return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 }
 
-/** A missing or empty field never matches a condition (including '!='). */
-function matches(c: Condition, fields: Record<string, unknown>): boolean {
-  const raw = fields[c.fieldId];
-  if (raw === undefined || raw === null || raw === '') return false;
-  const vals: unknown[] = Array.isArray(raw) ? raw : [raw];
+function toNumber(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/** Jira option/user/object values to scalars: {value} -> value, {name} -> name, {accountId} -> accountId. */
+function toScalar(v: unknown): unknown {
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    if (o.value !== undefined) return o.value;
+    if (o.name !== undefined) return o.name;
+    if (o.accountId !== undefined) return o.accountId;
+  }
+  return v;
+}
+
+/** Normalized values of a field; empty array when missing or empty. */
+function valuesOf(fields: Record<string, unknown>, fieldId: string): unknown[] {
+  const raw = fields[fieldId];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list.map(toScalar).filter((v) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === ''));
+}
+
+/** Condition outcome for a field that has values. */
+function matchesValues(c: Condition, vals: unknown[]): boolean {
   switch (c.op) {
     case 'in': {
       const set = Array.isArray(c.value) ? c.value : [String(c.value)];
@@ -42,26 +66,50 @@ function matches(c: Condition, fields: Record<string, unknown>): boolean {
       return !vals.some((v) => scalarEq(v, c.value));
     default: {
       if (Array.isArray(c.value)) return false;
-      const target = Number(c.value);
-      if (!Number.isFinite(target)) return false;
+      const target = toNumber(c.value);
+      if (target === undefined) return false;
       return vals.some((v) => {
-        const n = Number(v);
-        if (!Number.isFinite(n)) return false;
+        const n = toNumber(v);
+        if (n === undefined) return false;
         return c.op === '>' ? n > target : c.op === '>=' ? n >= target : c.op === '<' ? n < target : n <= target;
       });
     }
   }
 }
 
+const NUMERIC = ['>', '>=', '<', '<='];
+
+/** Why a condition cannot be evaluated against the evidence, if so. */
+function indeterminate(c: Condition, fields: Record<string, unknown>): EvalResult | undefined {
+  const vals = valuesOf(fields, c.fieldId);
+  if (vals.length === 0) {
+    return { result: 'indeterminate', reason: `${c.fieldName} is empty`, missing: c.fieldName };
+  }
+  if (NUMERIC.includes(c.op) && !vals.some((v) => toNumber(v) !== undefined)) {
+    return { result: 'indeterminate', reason: `${c.fieldName} is not a number`, missing: c.fieldName };
+  }
+  return undefined;
+}
+
+/** Exceptions: a missing or unusable field simply does not exempt. */
+function exceptionMatches(c: Condition, fields: Record<string, unknown>): boolean {
+  const vals = valuesOf(fields, c.fieldId);
+  return vals.length > 0 && matchesValues(c, vals);
+}
+
 export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
-  const unmet = rule.conditions.find((c) => !matches(c, ev.fields));
+  for (const c of rule.conditions) {
+    const unknown = indeterminate(c, ev.fields);
+    if (unknown) return unknown;
+  }
+  const unmet = rule.conditions.find((c) => !matchesValues(c, valuesOf(ev.fields, c.fieldId)));
   if (unmet) {
     return {
       result: 'not_applicable',
       reason: `The rule does not apply because the condition "${describe(unmet)}" is not met.`,
     };
   }
-  const exempt = rule.exceptions.find((c) => matches(c, ev.fields));
+  const exempt = rule.exceptions.find((c) => exceptionMatches(c, ev.fields));
   if (exempt) {
     return {
       result: 'not_applicable',
@@ -73,13 +121,19 @@ export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
   const cond = rule.conditions.length ? rule.conditions.map(describe).join(' and ') : 'this rule always applies';
   const at = Date.parse(ev.transitionAt);
   const wanted = group.toLowerCase();
-  const counted = new Set<string>();
+  // Per approver, only the latest decision at or before the transition counts.
+  const latest = new Map<string, { t: number; a: Evidence['approvals'][number] }>();
   for (const a of ev.approvals) {
+    const t = Date.parse(a.at);
+    if (!Number.isFinite(t) || !Number.isFinite(at) || t > at) continue;
+    const cur = latest.get(a.accountId);
+    if (!cur || t >= cur.t) latest.set(a.accountId, { t, a });
+  }
+  const counted = new Set<string>();
+  for (const { a } of latest.values()) {
     if (a.decision !== 'approved') continue;
     if (a.accountId === ev.requesterAccountId) continue;
     if (!a.groups.some((g) => g.toLowerCase() === wanted)) continue;
-    const t = Date.parse(a.at);
-    if (!Number.isFinite(t) || !Number.isFinite(at) || t > at) continue;
     counted.add(a.accountId);
   }
   const need = `${minCount} ${group} approval${minCount > 1 ? 's' : ''} before ${rule.scope.transitionName}`;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateRule } from '../../src/domain/evaluate';
+import type { Rule } from '../../src/domain/rules';
 import { AMOUNT_RULE, REQUESTER, THRESHOLD, TRANSITION_AT, evidence, financeApproval } from '../fixtures/policies';
 
 const rule = AMOUNT_RULE;
@@ -54,5 +55,79 @@ describe('evaluateRule', () => {
     expect(one.result).toBe('block');
     const both = evaluateRule(two, evidence({ approvals: [financeApproval(), financeApproval({ accountId: 'acc-eve' })] }));
     expect(both.result).toBe('pass');
+  });
+
+  describe('latest decision per approver', () => {
+    const before = (min: number) => new Date(Date.parse(TRANSITION_AT) - min * 60_000).toISOString();
+    it('approve then decline before transition is not counted', () => {
+      const r = evaluateRule(rule, evidence({ approvals: [financeApproval({ at: before(30) }), financeApproval({ at: before(10), decision: 'declined' })] }));
+      expect(r.result).toBe('block');
+    });
+    it('decline then approve before transition is counted', () => {
+      const r = evaluateRule(rule, evidence({ approvals: [financeApproval({ at: before(30), decision: 'declined' }), financeApproval({ at: before(10) })] }));
+      expect(r.result).toBe('pass');
+    });
+    it('approve before + decline after transition is counted', () => {
+      const r = evaluateRule(rule, evidence({ approvals: [financeApproval({ at: before(10) }), financeApproval({ at: after, decision: 'declined' })] }));
+      expect(r.result).toBe('pass');
+    });
+  });
+
+  describe('indeterminate fields', () => {
+    it('empty amount is indeterminate', () => {
+      for (const amount of [undefined, null, '', '  ']) {
+        const r = evaluateRule(rule, evidence({ fields: { customfield_amount: amount, customfield_tier: 'Standard' } }));
+        expect(r).toMatchObject({ result: 'indeterminate', reason: 'Refund amount is empty', missing: 'Refund amount' });
+      }
+    });
+    it('non-numeric amount with > is indeterminate', () => {
+      const r = evaluateRule(rule, evidence({ fields: { customfield_amount: 'abc', customfield_tier: 'Standard' } }));
+      expect(r).toMatchObject({ result: 'indeterminate', reason: 'Refund amount is not a number', missing: 'Refund amount' });
+    });
+    it('numeric string amount is parsed', () => {
+      const r = evaluateRule(rule, evidence({ fields: { customfield_amount: '750', customfield_tier: 'Standard' } }));
+      expect(r.result).toBe('block');
+    });
+    it('a missing exception field does not exempt', () => {
+      const r = evaluateRule(rule, evidence({ fields: { customfield_amount: 750 } }));
+      expect(r.result).toBe('block');
+    });
+    it('Jira option object {value} matches the Enterprise exception', () => {
+      const r = evaluateRule(rule, evidence({ fields: { customfield_amount: 750, customfield_tier: { value: 'Enterprise', id: '1' } } }));
+      expect(r.result).toBe('not_applicable');
+    });
+  });
+
+  describe('operators', () => {
+    const cond = (over: object) => ({ fieldId: 'f', fieldName: 'Region', op: '=' as const, value: 'EU', ...over });
+    const withConds = (conditions: Rule['conditions']): Rule => ({ ...rule, conditions, exceptions: [] });
+    const ev = (fields: Record<string, unknown>) => evidence({ fields });
+
+    it('conditions are AND-ed', () => {
+      const r2 = withConds([cond({}), { fieldId: 'amt', fieldName: 'Amount', op: '>', value: 100 }]);
+      expect(evaluateRule(r2, ev({ f: 'EU', amt: 150 })).result).toBe('block');
+      expect(evaluateRule(r2, ev({ f: 'EU', amt: 50 })).result).toBe('not_applicable');
+      expect(evaluateRule(r2, ev({ f: 'US', amt: 150 })).result).toBe('not_applicable');
+    });
+    it('in op matches scalars (case-insensitive), option objects and arrays', () => {
+      const r2 = withConds([cond({ op: 'in', value: ['EU', 'UK'] })]);
+      expect(evaluateRule(r2, ev({ f: 'uk' })).result).toBe('block');
+      expect(evaluateRule(r2, ev({ f: { value: 'EU' } })).result).toBe('block');
+      expect(evaluateRule(r2, ev({ f: [{ value: 'US' }, { value: 'UK' }] })).result).toBe('block');
+      expect(evaluateRule(r2, ev({ f: 'US' })).result).toBe('not_applicable');
+    });
+    it('!=, >=, <, <= behave', () => {
+      expect(evaluateRule(withConds([cond({ op: '!=' })]), ev({ f: 'US' })).result).toBe('block');
+      expect(evaluateRule(withConds([cond({ op: '!=' })]), ev({ f: 'EU' })).result).toBe('not_applicable');
+      const n = (op: '>=' | '<' | '<=') => withConds([{ fieldId: 'a', fieldName: 'Amount', op, value: 10 }]);
+      expect(evaluateRule(n('>='), ev({ a: 10 })).result).toBe('block');
+      expect(evaluateRule(n('<'), ev({ a: 10 })).result).toBe('not_applicable');
+      expect(evaluateRule(n('<='), ev({ a: 10 })).result).toBe('block');
+    });
+    it('group match is case-insensitive', () => {
+      const upper = { ...rule, requirement: { ...rule.requirement, group: 'FINANCE' } };
+      expect(evaluateRule(upper, evidence({ approvals: [financeApproval({ groups: ['Finance'] })] })).result).toBe('pass');
+      expect(evaluateRule(rule, evidence({ approvals: [financeApproval({ groups: ['FiNaNcE'] })] })).result).toBe('pass');
+    });
   });
 });
