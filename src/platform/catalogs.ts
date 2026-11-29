@@ -1,19 +1,19 @@
 import { route } from '@forge/api';
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
-import { confluence, jira, okJson, truncated, type As } from './http';
+import { confluence, jira, jiraPost, okJson, truncated, type As } from './http';
 
 /**
  * Catalogs the Rovo agent may draft from (it must never invent a field, transition or group):
  * - fields: `GET /rest/api/3/field` (read:jira-work), as the caller.
- * - transitions: `GET /rest/api/3/workflows/search?projectId=…&expand=values.transitions` (read:workflow:jira).
- *   It needs Administer Jira (or Administer projects on that project), so it runs as the app; the caller is
- *   checked separately (assertProjectAdmin) before any catalog is read.
+ * - transitions: bulk `POST /rest/api/3/workflows` by (project, issue type) pairs, filtered to this project's
+ *   workflows (see getTransitionCatalog). It needs Administer Jira (or Administer projects on that project), so
+ *   it runs as the app; the caller is checked separately (assertProjectAdmin) before any catalog is read.
+ * - issue types: the project's issue types plus its JSM request types, as the caller.
  * - groups: `GET /rest/api/3/groups/picker` (read:jira-user), as the app.
  */
 
 export const MAX_FIELDS = 200;
 export const MAX_GROUPS = 100;
-const MAX_WORKFLOW_PAGES = 10;
 
 type JiraField = { id?: string; name?: string; custom?: boolean; schema?: { type?: string; items?: string } };
 
@@ -40,45 +40,130 @@ export async function getFieldCatalog(as: As = 'user'): Promise<FieldCatalog> {
   return out.slice(0, MAX_FIELDS).map(({ id, name, type }) => ({ id, name, type }));
 }
 
-type WorkflowPage = {
-  isLast?: boolean;
-  statuses?: { id?: string; statusReference?: string }[];
-  values?: { transitions?: { id?: string; name?: string; type?: string; toStatusReference?: string }[] }[];
-};
+/** The project lookup returned no usable project id: nothing project-scoped can be read safely. */
+export class ProjectLookupError extends Error {
+  constructor() {
+    super('project lookup returned no project id');
+    this.name = 'ProjectLookupError';
+  }
+}
 
-/** The project's workflow transitions with destination status ids (initial "Create" transitions excluded). */
-export async function getTransitionCatalog(projectKey: string): Promise<TransitionCatalog> {
-  const project = await okJson<{ id?: string }>(
+export type ProjectInfo = { id: string; issueTypes: { id: string; name: string }[] };
+
+/** `GET /rest/api/3/project/{key}` as the caller: the project id (non-empty, numeric) and its issue types. */
+export async function getProjectInfo(projectKey: string): Promise<ProjectInfo> {
+  const body = await okJson<{ id?: unknown; issueTypes?: { id?: unknown; name?: unknown }[] }>(
     await jira('user', route`/rest/api/3/project/${projectKey}`),
     'getProject',
   );
-  const projectId = String(project.id ?? '');
+  const id = typeof body.id === 'string' ? body.id : typeof body.id === 'number' ? String(body.id) : '';
+  if (!/^\d+$/.test(id)) throw new ProjectLookupError();
+  const issueTypes = (Array.isArray(body.issueTypes) ? body.issueTypes : [])
+    .filter((t) => (typeof t.id === 'string' || typeof t.id === 'number') && typeof t.name === 'string' && t.name !== '')
+    .map((t) => ({ id: String(t.id), name: t.name as string }));
+  return { id, issueTypes };
+}
+
+type BulkWorkflows = {
+  statuses?: { id?: string; statusReference?: string }[];
+  workflows?: {
+    id?: string;
+    scope?: { type?: string; project?: { id?: string } };
+    transitions?: { id?: string; name?: string; type?: string; toStatusReference?: string }[];
+  }[];
+};
+
+const MAX_ISSUE_TYPE_PAIRS = 100;
+const MAX_PAGES = 10;
+
+/**
+ * Does the workflow's project usage list include `projectId`? (`GET /rest/api/3/workflow/{id}/projectUsages`,
+ * token-paginated.) A list too long to read to the end without a match counts as "no" (fail closed).
+ */
+async function workflowUsedBy(workflowId: string, projectId: string): Promise<boolean> {
+  let token = '';
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const path = token
+      ? route`/rest/api/3/workflow/${workflowId}/projectUsages?maxResults=200&nextPageToken=${token}`
+      : route`/rest/api/3/workflow/${workflowId}/projectUsages?maxResults=200`;
+    const body = await okJson<{ projects?: { values?: { id?: unknown }[]; nextPageToken?: string } }>(
+      await jira('app', path),
+      'getWorkflowProjectUsages',
+    );
+    if ((body.projects?.values ?? []).some((v) => String(v.id) === projectId)) return true;
+    token = body.projects?.nextPageToken ?? '';
+    if (!token) return false;
+  }
+  return false;
+}
+
+/**
+ * The project's workflow transitions with destination status ids (initial "Create" transitions excluded).
+ *
+ * Project-scoped by construction: bulk `POST /rest/api/3/workflows` with `projectAndIssueTypes` = this project
+ * x each of its issue types returns the workflows those pairs use (read:workflow:jira; needs admin, so as the
+ * app; the caller is checked first). Defence in depth, every returned workflow must also be this project's: a
+ * PROJECT-scoped workflow must name this project id, and a GLOBAL one must list it in its project usages
+ * (read:project:jira + read:workflow:jira). Anything else is dropped.
+ */
+export async function getTransitionCatalog(projectKey: string, project?: ProjectInfo): Promise<TransitionCatalog> {
+  const info = project ?? (await getProjectInfo(projectKey));
+  const pairs = info.issueTypes.slice(0, MAX_ISSUE_TYPE_PAIRS).map((t) => ({ projectId: info.id, issueTypeId: t.id }));
+  if (pairs.length === 0) return [];
+  const body = await okJson<BulkWorkflows>(
+    await jiraPost('app', route`/rest/api/3/workflows`, { projectAndIssueTypes: pairs }),
+    'getTransitionCatalog',
+  );
+  const statusId = new Map((body.statuses ?? []).map((s) => [s.statusReference ?? '', s.id ?? '']));
   const out: TransitionCatalog = [];
   const seen = new Set<string>();
-  let startAt = 0;
-  for (let page = 0; page < MAX_WORKFLOW_PAGES; page++) {
-    const res = await jira(
-      'app',
-      route`/rest/api/3/workflows/search?projectId=${projectId}&expand=values.transitions&startAt=${startAt}&maxResults=50`,
-    );
-    const body = await okJson<WorkflowPage>(res, 'getTransitionCatalog');
-    const statusId = new Map((body.statuses ?? []).map((s) => [s.statusReference ?? '', s.id ?? '']));
-    const values = body.values ?? [];
-    for (const wf of values) {
-      for (const t of wf.transitions ?? []) {
-        if (t.type === 'initial' || !t.id || !t.name || !t.toStatusReference) continue;
-        const toStatusId = statusId.get(t.toStatusReference) ?? '';
-        if (!toStatusId) continue;
-        const k = `${t.id}|${toStatusId}|${t.name}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        out.push({ id: String(t.id), name: t.name, toStatusId: String(toStatusId) });
-      }
+  for (const wf of body.workflows ?? []) {
+    const scopeType = String(wf.scope?.type ?? '').toUpperCase();
+    let ours = false;
+    if (scopeType === 'PROJECT') ours = String(wf.scope?.project?.id ?? '') === info.id;
+    else if (scopeType === 'GLOBAL' && typeof wf.id === 'string' && wf.id !== '') ours = await workflowUsedBy(wf.id, info.id);
+    if (!ours) continue;
+    for (const t of wf.transitions ?? []) {
+      if (String(t.type ?? '').toLowerCase() === 'initial' || !t.id || !t.name || !t.toStatusReference) continue;
+      const toStatusId = statusId.get(t.toStatusReference) ?? '';
+      if (!toStatusId) continue;
+      const k = `${t.id}|${toStatusId}|${t.name}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ id: String(t.id), name: t.name, toStatusId: String(toStatusId) });
     }
-    startAt += values.length;
-    if (body.isLast !== false || values.length === 0) return out;
   }
-  throw truncated('getTransitionCatalog');
+  return out;
+}
+
+/** JSM request type names of the project's service desk; [] when the project isn't a service desk (404). */
+export async function getRequestTypeNames(projectKey: string): Promise<string[]> {
+  const out: string[] = [];
+  let start = 0;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const res = await jira('user', route`/rest/servicedeskapi/servicedesk/projectKey:${projectKey}/requesttype?start=${start}&limit=50`);
+    if (res.status === 404 && page === 0) return [];
+    const body = await okJson<{ values?: { name?: unknown }[]; isLastPage?: boolean }>(res, 'getRequestTypeNames');
+    const values = body.values ?? [];
+    for (const v of values) if (typeof v.name === 'string' && v.name !== '') out.push(v.name);
+    start += values.length;
+    if (body.isLastPage !== false || values.length === 0) return out;
+  }
+  throw truncated('getRequestTypeNames');
+}
+
+/** Names a rule may use as `issueTypeOrRequestType`: the project's issue types, then its JSM request types. */
+export async function getIssueTypeCatalog(projectKey: string, project?: ProjectInfo): Promise<string[]> {
+  const info = project ?? (await getProjectInfo(projectKey));
+  const names = [...info.issueTypes.map((t) => t.name), ...(await getRequestTypeNames(projectKey))];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const n of names) {
+    if (seen.has(n.toLowerCase())) continue;
+    seen.add(n.toLowerCase());
+    out.push(n);
+  }
+  return out;
 }
 
 /** Group names visible to the app (at most 100). */

@@ -24,6 +24,15 @@ export function jira(as: As, path: Route): Promise<Res> {
   return (as === 'user' ? api.asUser() : api.asApp()).requestJira(path) as Promise<Res>;
 }
 
+/** POST a JSON body to Jira (read-style bulk endpoints such as `POST /rest/api/3/workflows`). */
+export function jiraPost(as: As, path: Route, body: unknown): Promise<Res> {
+  return (as === 'user' ? api.asUser() : api.asApp()).requestJira(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }) as Promise<Res>;
+}
+
 export function confluence(as: As, path: Route): Promise<Res> {
   return (as === 'user' ? api.asUser() : api.asApp()).requestConfluence(path) as Promise<Res>;
 }

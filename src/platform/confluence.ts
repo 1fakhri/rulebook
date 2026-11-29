@@ -42,3 +42,16 @@ export async function getPageVersions(pageId: string, as: As): Promise<PageVersi
   if (!done) throw truncated('getPageVersions');
   return out;
 }
+
+/**
+ * Can the caller view this page? `GET /wiki/api/v2/pages/{id}` (no body) as the caller. Fails closed: any
+ * non-2xx answer or request error is "no".
+ */
+export async function canViewPage(pageId: string, as: As = 'user'): Promise<boolean> {
+  try {
+    const res = await confluence(as, route`/wiki/api/v2/pages/${pageId}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

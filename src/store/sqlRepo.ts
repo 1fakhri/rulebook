@@ -35,6 +35,11 @@ async function q(query: string, ...params: unknown[]): Promise<Row[]> {
   const res = await sql.prepare<Row>(query).bindParams(...params).execute();
   return res.rows as Row[];
 }
+/** A write statement; returns the affected (changed) row count. */
+async function exec(query: string, ...params: unknown[]): Promise<number> {
+  const res = (await sql.prepare<any>(query).bindParams(...params).execute()) as { rows?: { affectedRows?: number } };
+  return Number(res.rows?.affectedRows ?? 0);
+}
 const parse = (s: unknown): any => (typeof s === 'string' ? JSON.parse(s) : s);
 const nn = (v: unknown) => (v === undefined ? null : v);
 
@@ -85,9 +90,22 @@ export class SqlRepo implements Repo {
   async upsertPolicy(p: Policy) {
     const byPage = await q('SELECT * FROM policies WHERE page_id = ? LIMIT 1', p.pageId);
     if (byPage[0]) {
+      const id = byPage[0].id;
+      if (p.projectKey !== undefined) {
+        // Atomic link: only an unlinked policy (or one already linked to this project) takes the project. MySQL
+        // counts changed rows only, so 0 rows is re-read to tell "already this project" from "another project".
+        const linked = await exec(
+          'UPDATE policies SET project_key = ? WHERE id = ? AND (project_key IS NULL OR project_key = ?)',
+          p.projectKey, id, p.projectKey,
+        );
+        if (linked === 0) {
+          const now = await q('SELECT project_key FROM policies WHERE id = ? LIMIT 1', id);
+          if (now[0]?.project_key !== p.projectKey) throw new StoreError('POLICY_LINKED', 'Policy is linked to another project');
+        }
+      }
       await q(
-        'UPDATE policies SET title = ?, space_key = ?, current_version = ?, owner_account_id = ?, project_key = COALESCE(?, project_key) WHERE id = ?',
-        p.title, p.spaceKey, p.currentVersion, p.ownerAccountId, nn(p.projectKey), byPage[0].id,
+        'UPDATE policies SET title = ?, space_key = ?, current_version = ?, owner_account_id = ? WHERE id = ?',
+        p.title, p.spaceKey, p.currentVersion, p.ownerAccountId, id,
       );
       const before = toPolicy(byPage[0]);
       return {

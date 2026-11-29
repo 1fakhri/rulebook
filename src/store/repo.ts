@@ -93,8 +93,9 @@ export type NewSample = Omit<SampleSetup, 'id' | 'createdAt'> & Partial<Pick<Sam
 export interface Repo {
   /**
    * page_id is the identity. If a policy exists for p.pageId its id and createdAt are kept and the mutable
-   * fields (title, spaceKey, currentVersion, ownerAccountId) are updated; projectKey is updated only when given
-   * (an undefined projectKey keeps the stored one). Throws StoreError POLICY_CONFLICT if p.id already belongs to a
+   * fields (title, spaceKey, currentVersion, ownerAccountId) are updated; projectKey links the policy to one project,
+   * atomically: an unlinked policy takes it, the same key is a no-op, a different key throws StoreError
+   * POLICY_LINKED (an undefined projectKey keeps the stored one). Throws StoreError POLICY_CONFLICT if p.id already belongs to a
    * different page. Returns the stored policy.
    */
   upsertPolicy(p: Policy): Promise<Policy>;
@@ -145,7 +146,7 @@ export const DEFAULT_REPLAY_RETENTION_DAYS = 14;
 export const newId = (): string => globalThis.crypto.randomUUID();
 export const cutoffIso = (now: Date, days: number): string => new Date(now.getTime() - days * 86_400_000).toISOString();
 
-export type StoreErrorCode = 'POLICY_CONFLICT' | 'RULE_CAP' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_STAGED' | 'LIMIT_STATE';
+export type StoreErrorCode = 'POLICY_LINKED' | 'POLICY_CONFLICT' | 'RULE_CAP' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_STAGED' | 'LIMIT_STATE';
 export class StoreError extends Error {
   constructor(public readonly code: StoreErrorCode, message: string) {
     super(message);

@@ -8,13 +8,13 @@ import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { JsmApprovals } from '../../src/platform/jsm';
 import {
-  PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
+  HIDDEN_POLICY, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
   checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
 } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
-import type { Policy } from '../../src/store/repo';
+import { StoreError, type Policy } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
 
 const NOW = '2026-07-10T12:00:00.000Z';
@@ -36,6 +36,7 @@ const TRANSITIONS: TransitionCatalog = [
   { id: '21', name: 'Approve', toStatusId: '10002' },
 ];
 const GROUPS = ['Finance', 'Legal'];
+const ISSUE_TYPES = ['Task', 'Refund', 'Refund request'];
 
 const page = (body = POLICY_XHTML, version = 7): PageStorage => ({
   id: PAGE_ID, title: 'Refund policy', spaceId: '65537', version: { number: version }, body: { storage: { value: body } },
@@ -74,6 +75,10 @@ type Opts = {
   canView?: boolean;
   issue?: JiraIssue;
   jsm?: JsmApprovals;
+  /** Can the caller view the policy page (check-policy title/text gating)? Default yes. */
+  canViewPolicy?: boolean;
+  /** Stored project of the issue, read as the caller (default: the fixture issue's project). */
+  issueProject?: string | (() => Promise<string>);
 };
 
 function setup(opts: Opts = {}) {
@@ -99,7 +104,13 @@ function setup(opts: Opts = {}) {
     getSpaceKey: async () => 'OPS',
     getFields: async () => FIELDS,
     getTransitions: async () => TRANSITIONS,
+    getIssueTypes: async () => ISSUE_TYPES,
     getGroups: async () => GROUPS,
+    canViewPage: async () => opts.canViewPolicy !== false,
+    getIssueProject: async () =>
+      typeof opts.issueProject === 'function'
+        ? opts.issueProject()
+        : (opts.issueProject ?? String(((opts.issue ?? issue()).fields.project as { key: string }).key)),
     check: {
       getIssue: async (_k, f) => pick(opts.issue ?? issue(), f),
       getTransitionsHistory: async () => [],
@@ -294,6 +305,7 @@ describe('readPolicyPage', () => {
     expect(out.fields).toEqual(FIELDS);
     expect(out.transitions).toEqual(TRANSITIONS);
     expect(out.groups).toEqual(GROUPS);
+    expect(out.issueTypes).toEqual(ISSUE_TYPES);
   });
 
   it('refuses non-admins before reading the page', async () => {
@@ -407,5 +419,138 @@ describe('rovoAction (Forge handler wrapper)', () => {
     expect(out).toEqual({ error: expect.stringContaining("couldn't") });
     expect(JSON.stringify(out)).not.toContain('secret');
     expect(err.mock.calls.flat().join(' ')).not.toContain('secret');
+  });
+});
+
+describe('fix round 1', () => {
+  it('rules must be a string; an oversized rules string is refused before parsing, authz or the limiter', async () => {
+    const { deps, authzCalls, guardedCalls } = setup();
+    await expect(
+      saveDraftRules({ pageId: PAGE_ID, projectKey: 'PAY', rules: [candidate()] as unknown as string }, CONTEXT, deps),
+    ).rejects.toThrow(RovoInputError);
+    const huge = `[${'"x",'.repeat(Math.ceil(MAX_RULES_INPUT_BYTES / 4))}"x"]`;
+    expect(Buffer.byteLength(huge)).toBeGreaterThan(MAX_RULES_INPUT_BYTES);
+    const parse = vi.spyOn(JSON, 'parse');
+    const err = await saveDraftRules({ pageId: PAGE_ID, projectKey: 'PAY', rules: huge }, CONTEXT, deps).catch((e) => e);
+    expect(err).toBeInstanceOf(RovoInputError);
+    expect(err.message).toMatch(/too large/);
+    expect(parse.mock.calls.some(([arg]) => arg === huge)).toBe(false);
+    parse.mockRestore();
+    expect(authzCalls).toEqual([]);
+    expect(guardedCalls).toEqual([]);
+  });
+
+  it('needsHuman must be a string; an oversized one is refused before parsing, authz or the limiter', async () => {
+    const { deps, authzCalls, guardedCalls } = setup();
+    await expect(save(deps, [candidate()], { needsHuman: ['a'] })).rejects.toThrow(RovoInputError);
+    const huge = JSON.stringify(Array.from({ length: 200 }, () => 'y'.repeat(600)));
+    expect(Buffer.byteLength(huge)).toBeGreaterThan(MAX_NEEDS_HUMAN_INPUT_BYTES);
+    const parse = vi.spyOn(JSON, 'parse');
+    const err = await save(deps, [candidate()], { needsHuman: huge }).catch((e) => e);
+    expect(err).toBeInstanceOf(RovoInputError);
+    expect(err.message).toMatch(/too large/);
+    expect(parse.mock.calls.some(([arg]) => arg === huge)).toBe(false);
+    parse.mockRestore();
+    expect(authzCalls).toEqual([]);
+    expect(guardedCalls).toEqual([]);
+  });
+
+  it('a later save by another editor keeps the original owner (createdBy is the new editor)', async () => {
+    const { repo, deps } = setup();
+    await save(deps, [candidate()]);
+    await save(deps, [candidate()], {}, { principal: { accountId: 'acc-other' } });
+    const policy = (await repo.getPolicyByPage(PAGE_ID))!;
+    expect(policy.ownerAccountId).toBe(LEAD);
+    expect((await repo.listRules(policy.id)).map((r) => r.createdBy)).toEqual([LEAD, 'acc-other']);
+  });
+
+  it('the project link is atomic: a stale pre-check still ends in the plain linked-elsewhere refusal', async () => {
+    const { repo, deps } = setup();
+    await save(deps, [candidate()], { projectKey: 'OPS' });
+    const real = repo.getPolicyByPage.bind(repo);
+    // Simulate the race: every read says "not linked yet", the store's atomic link refuses.
+    vi.spyOn(repo, 'getPolicyByPage').mockImplementation(async (id) => {
+      const p = await real(id);
+      return p ? { ...p, projectKey: undefined } : p;
+    });
+    const err = await save(deps, [candidate()]).catch((e) => e);
+    expect(err).toBeInstanceOf(PolicyLinkError);
+    expect(err.message).toBe(POLICY_LINK_MESSAGE);
+    expect((await real(PAGE_ID))!.projectKey).toBe('OPS');
+  });
+
+  it('MemoryRepo refuses relinking to another project with POLICY_LINKED and allows the same key', async () => {
+    const repo = new MemoryRepo();
+    const p = { id: 'p1', pageId: '1', spaceKey: 'S', title: 'T', currentVersion: 0, ownerAccountId: 'a', createdAt: 'c' };
+    await repo.upsertPolicy(p);
+    await repo.upsertPolicy({ ...p, projectKey: 'PAY' });
+    await repo.upsertPolicy({ ...p, projectKey: 'PAY', title: 'T2' });
+    const err = await repo.upsertPolicy({ ...p, projectKey: 'OPS' }).catch((e) => e);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err.code).toBe('POLICY_LINKED');
+    expect((await repo.getPolicyByPage('1'))!).toMatchObject({ projectKey: 'PAY', title: 'T2' });
+  });
+
+  it('issueTypeOrRequestType must be one of the project issue types or request types', async () => {
+    const { repo, deps } = setup();
+    const out = await save(deps, [
+      candidate({ scope: { transitionId: '31', issueTypeOrRequestType: 'refund REQUEST' } }),
+      candidate({ scope: { transitionId: '31', issueTypeOrRequestType: 'Invented type' } }),
+    ]);
+    expect(out.saved).toBe(1);
+    expect(out.needsHuman).toHaveLength(1);
+    expect(out.needsHuman[0]).toContain('Invented type');
+    expect(out.needsHuman[0]).toContain(REFUND.text);
+    expect((await storedRules(repo))[0].scope.issueTypeOrRequestType).toBe('Refund request');
+  });
+});
+
+describe('fix round 1: checkPolicy', () => {
+  const POLICY: Policy = {
+    id: AMOUNT_RULE.policyId, pageId: PAGE_ID, spaceKey: 'OPS', title: 'Refund policy', currentVersion: 3,
+    ownerAccountId: LEAD, createdAt: '2026-07-01T00:00:00.000Z', projectKey: 'PAY',
+  };
+  const RULE: Rule = { ...AMOUNT_RULE, version: 3, status: 'active', sentenceIds: [REFUND.id] };
+  const RULE2: Rule = { ...RULE, id: 'rule-refund-legal', requirement: { ...RULE.requirement, group: 'Legal' } };
+  const SECTION = SENTENCES.findIndex((s) => s.id === REFUND.id) + 1;
+
+  async function seeded(opts: Opts, rules: Rule[] = [RULE]) {
+    const s = setup(opts);
+    await s.repo.upsertPolicy(POLICY);
+    await s.repo.saveVersion({ id: 'pv3', policyId: POLICY.id, version: 3, pageVersion: 7, sentences: SENTENCES, publishedAt: NOW });
+    await s.repo.saveRules(rules);
+    return s;
+  }
+
+  it('shows the policy title and sentence only to callers who can view the policy page (checked once per page)', async () => {
+    const visible = await seeded({}, [RULE, RULE2]);
+    const views = vi.spyOn(visible.deps, 'canViewPage');
+    const a = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, visible.deps);
+    expect(a.governedBy.map((g) => [g.policy, g.sentence])).toEqual([
+      ['Refund policy', REFUND.text], ['Refund policy', REFUND.text],
+    ]);
+    expect(views).toHaveBeenCalledTimes(1);
+    expect(views).toHaveBeenCalledWith(PAGE_ID);
+
+    const hidden = await seeded({ canViewPolicy: false });
+    const b = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, hidden.deps);
+    expect(b.governedBy).toEqual([expect.objectContaining({ policy: HIDDEN_POLICY, citation: `v3 §${SECTION}`, sentence: '' })]);
+    expect(b.reason).toContain(`${HIDDEN_POLICY} v3 §${SECTION}`);
+    const all = JSON.stringify(b);
+    expect(all).not.toContain('Refund policy');
+    expect(all).not.toContain(REFUND.text);
+  });
+
+  it("uses the issue's stored project, not the key prefix", async () => {
+    const { deps, repo } = await seeded({ issueProject: 'OPS' });
+    const listed = vi.spyOn(repo, 'listActiveRulesForProject');
+    const out = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(listed).toHaveBeenCalledWith('OPS');
+    expect(out.governedBy).toEqual([]);
+  });
+
+  it('an issue whose project the caller cannot read is the generic refusal', async () => {
+    const { deps } = await seeded({ issueProject: async () => { throw new PlatformError(404, 'getIssueProjectKey'); } });
+    await expect(checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(AUTHZ_MESSAGE);
   });
 });

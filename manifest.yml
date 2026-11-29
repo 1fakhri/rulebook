@@ -56,7 +56,7 @@ modules:
       actionVerb: GET
       description: >-
         Reads a Confluence policy page for Rulebook. Call this first, before drafting any rule. Returns the page title,
-        its sentences (each with a stable id to cite), and the only fields, workflow transitions and Jira groups that
+        its sentences (each with a stable id to cite), and the only fields, transitions, issue types and groups that
         rules for this project may use.
       inputs:
         pageId:
@@ -138,6 +138,7 @@ permissions:
     - read:page:confluence
     - read:servicedesk-request
     - read:workflow:jira
+    - read:project:jira
     - read:space:confluence
 app:
   runtime:

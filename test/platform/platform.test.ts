@@ -9,12 +9,14 @@ vi.mock('@forge/api', () => {
 });
 
 import {
-  getIssue, getRequestTypeFieldId, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups, resetRequestTypeFieldIdCache,
+  getIssue, getIssueProjectKey, getRequestTypeFieldId, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups, resetRequestTypeFieldIdCache,
 } from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
-import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
+import { canViewPage, getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
-import { MAX_FIELDS, getFieldCatalog, getGroupNames, getSpaceKey, getTransitionCatalog } from '../../src/platform/catalogs';
+import {
+  MAX_FIELDS, ProjectLookupError, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
+} from '../../src/platform/catalogs';
 import { buildEvidence } from '../../src/domain/evidence';
 import { evaluateRule } from '../../src/domain/evaluate';
 import { AMOUNT_RULE } from '../fixtures/policies';
@@ -314,40 +316,98 @@ describe('catalogs (Task 8)', () => {
     expect(await getFieldCatalog('user')).toHaveLength(MAX_FIELDS);
   });
 
-  it('getTransitionCatalog resolves destination status ids, skips initial transitions and paginates', async () => {
+  const project = { id: '10042', key: 'RFS', issueTypes: [{ id: '1', name: 'Task' }, { id: '2', name: 'Refund' }] };
+  const bodyOf = (n: number) => JSON.parse(String((requestJira.mock.calls[n][1] as { body: string }).body));
+
+  it('getTransitionCatalog reads only this project: bulk POST by (project, issue type) pairs', async () => {
     requestJira
-      .mockResolvedValueOnce(ok({ id: '10042', key: 'RFS' }))
+      .mockResolvedValueOnce(ok(project))
       .mockResolvedValueOnce(ok({
-        isLast: false,
         statuses: [{ id: '10002', statusReference: 'ref-approved' }, { id: '10003', statusReference: 'ref-paid' }],
-        values: [{ transitions: [
-          { id: '1', name: 'Create', type: 'initial', toStatusReference: 'ref-approved' },
-          { id: '21', name: 'Approve', type: 'directed', toStatusReference: 'ref-approved' },
-          { id: '31', name: 'Pay refund', type: 'directed', toStatusReference: 'ref-paid' },
-        ] }],
-      }))
-      .mockResolvedValueOnce(ok({
-        isLast: true,
-        statuses: [{ id: '10003', statusReference: 'ref-paid-2' }],
-        values: [{ transitions: [
-          { id: '31', name: 'Pay refund', type: 'directed', toStatusReference: 'ref-paid-2' },
-          { id: '41', name: 'Broken', type: 'directed', toStatusReference: 'ref-unknown' },
-        ] }],
+        workflows: [{
+          id: 'wf-team', scope: { type: 'PROJECT', project: { id: '10042' } },
+          transitions: [
+            { id: '1', name: 'Create', type: 'INITIAL', toStatusReference: 'ref-approved' },
+            { id: '21', name: 'Approve', type: 'DIRECTED', toStatusReference: 'ref-approved' },
+            { id: '31', name: 'Pay refund', type: 'DIRECTED', toStatusReference: 'ref-paid' },
+            { id: '41', name: 'Broken', type: 'DIRECTED', toStatusReference: 'ref-unknown' },
+          ],
+        }],
       }));
     expect(await getTransitionCatalog('RFS')).toEqual([
       { id: '21', name: 'Approve', toStatusId: '10002' },
       { id: '31', name: 'Pay refund', toStatusId: '10003' },
     ]);
     expect(urlOf(requestJira, 0)).toBe('/rest/api/3/project/RFS');
-    expect(urlOf(requestJira, 1)).toBe('/rest/api/3/workflows/search?projectId=10042&expand=values.transitions&startAt=0&maxResults=50');
-    expect(urlOf(requestJira, 2)).toContain('startAt=1&');
+    expect(urlOf(requestJira, 1)).toBe('/rest/api/3/workflows');
+    expect((requestJira.mock.calls[1][1] as { method: string }).method).toBe('POST');
+    expect(bodyOf(1)).toEqual({ projectAndIssueTypes: [{ projectId: '10042', issueTypeId: '1' }, { projectId: '10042', issueTypeId: '2' }] });
   });
 
-  it('getTransitionCatalog fails with a typed error on a forbidden search', async () => {
-    requestJira.mockResolvedValueOnce(ok({ id: '10042' })).mockResolvedValueOnce(fail(403));
+  it("getTransitionCatalog excludes another project's workflow and global workflows this project doesn't use", async () => {
+    requestJira
+      .mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce(ok({
+        statuses: [{ id: '10003', statusReference: 'ref-paid' }, { id: '10009', statusReference: 'ref-other' }],
+        workflows: [
+          { id: 'wf-other-team', scope: { type: 'PROJECT', project: { id: '99999' } },
+            transitions: [{ id: '51', name: 'Other team step', type: 'DIRECTED', toStatusReference: 'ref-other' }] },
+          { id: 'wf-global-unused', scope: { type: 'GLOBAL' },
+            transitions: [{ id: '61', name: 'Unused global step', type: 'DIRECTED', toStatusReference: 'ref-other' }] },
+          { id: 'wf-global-ours', scope: { type: 'GLOBAL' },
+            transitions: [{ id: '31', name: 'Pay refund', type: 'DIRECTED', toStatusReference: 'ref-paid' }] },
+          { id: 'wf-no-scope', transitions: [{ id: '71', name: 'Unscoped', type: 'DIRECTED', toStatusReference: 'ref-other' }] },
+        ],
+      }))
+      // projectUsages of wf-global-unused: two pages, neither lists 10042
+      .mockResolvedValueOnce(ok({ projects: { values: [{ id: '10001' }], nextPageToken: 'n1' } }))
+      .mockResolvedValueOnce(ok({ projects: { values: [{ id: '10002' }] } }))
+      // projectUsages of wf-global-ours: second page lists 10042
+      .mockResolvedValueOnce(ok({ projects: { values: [{ id: '10001' }], nextPageToken: 'n2' } }))
+      .mockResolvedValueOnce(ok({ projects: { values: [{ id: 10042 }] } }));
+    expect(await getTransitionCatalog('RFS')).toEqual([{ id: '31', name: 'Pay refund', toStatusId: '10003' }]);
+    expect(urlOf(requestJira, 2)).toBe('/rest/api/3/workflow/wf-global-unused/projectUsages?maxResults=200');
+    expect(urlOf(requestJira, 3)).toBe('/rest/api/3/workflow/wf-global-unused/projectUsages?maxResults=200&nextPageToken=n1');
+    expect(urlOf(requestJira, 4)).toBe('/rest/api/3/workflow/wf-global-ours/projectUsages?maxResults=200');
+    expect(requestJira).toHaveBeenCalledTimes(6);
+  });
+
+  it('getTransitionCatalog refuses a project without a usable id and reads no workflow', async () => {
+    for (const bad of [{ key: 'RFS' }, { id: '' }, { id: null }, { id: 'abc' }]) {
+      requestJira.mockReset();
+      requestJira.mockResolvedValueOnce(ok({ ...bad, issueTypes: project.issueTypes }));
+      const err = await getTransitionCatalog('RFS').catch((e) => e);
+      expect(err).toBeInstanceOf(ProjectLookupError);
+      expect(requestJira).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('getTransitionCatalog fails with a typed error on a forbidden bulk read', async () => {
+    requestJira.mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(fail(403));
     const err = await getTransitionCatalog('RFS').catch((e) => e);
     expect(err).toBeInstanceOf(PlatformError);
     expect(err.status).toBe(403);
+  });
+
+  it('getIssueTypeCatalog: issue types then JSM request types, deduped; no service desk (404) gives issue types only', async () => {
+    requestJira
+      .mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce(ok({ values: [{ name: 'Refund request' }, { name: 'refund' }], isLastPage: true }));
+    expect(await getIssueTypeCatalog('RFS')).toEqual(['Task', 'Refund', 'Refund request']);
+    expect(urlOf(requestJira, 1)).toBe('/rest/servicedeskapi/servicedesk/projectKey:RFS/requesttype?start=0&limit=50');
+    requestJira.mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(fail(404));
+    expect(await getIssueTypeCatalog('RFS')).toEqual(['Task', 'Refund']);
+  });
+
+  it('canViewPage and getIssueProjectKey', async () => {
+    requestConfluence.mockResolvedValueOnce(ok({ id: '1' })).mockResolvedValueOnce(fail(404)).mockRejectedValueOnce(new Error('net'));
+    expect(await canViewPage('1')).toBe(true);
+    expect(await canViewPage('1')).toBe(false);
+    expect(await canViewPage('1')).toBe(false);
+    expect(urlOf(requestConfluence)).toBe('/wiki/api/v2/pages/1');
+    requestJira.mockResolvedValueOnce(ok({ fields: { project: { key: 'OPS' } } }));
+    expect(await getIssueProjectKey('PAY-1', 'user')).toBe('OPS');
+    expect(urlOf(requestJira)).toBe('/rest/api/3/issue/PAY-1?fields=project');
   });
 
   it('getGroupNames and getSpaceKey', async () => {

@@ -28,12 +28,16 @@ import { checkIssueAgainstRules, type CheckDeps, type Outcome } from '../validat
 export const POLICY_LINK_MESSAGE = 'This policy is linked to another project.';
 export const PAGE_TOO_LONG_MESSAGE = 'This page is too long for Rulebook (limit 200 sentences).';
 export const UNKNOWN_SENTENCE_MESSAGE = "Rule cites a sentence that isn't on the page.";
+/** What a governing policy is called when the caller can't view its page: no title, no sentence text. */
+export const HIDDEN_POLICY = 'A Rulebook policy';
 export const GENERIC_MESSAGE = "Rulebook couldn't do that right now. Try again in a moment.";
 
 export const MAX_DRAFT_RULES = 50;
 export const MAX_RULES_INPUT_BYTES = MAX_DRAFT_RULES * MAX_RULE_BYTES;
 const MAX_NEEDS_HUMAN = 100;
 const MAX_NEEDS_HUMAN_CHARS = 1000;
+/** Raw cap for the needsHuman input, checked before parsing (100 items x 1000 chars, plus JSON overhead). */
+export const MAX_NEEDS_HUMAN_INPUT_BYTES = 110_000;
 const MAX_APPROVER_COUNT = 20;
 
 /** A refusal whose message is safe to show the user as is. */
@@ -69,7 +73,13 @@ export type RovoDeps = {
   getSpaceKey(spaceId: string): Promise<string>;
   getFields(): Promise<FieldCatalog>;
   getTransitions(projectKey: string): Promise<TransitionCatalog>;
+  /** The project's issue type names plus its JSM request type names. */
+  getIssueTypes(projectKey: string): Promise<string[]>;
   getGroups(): Promise<string[]>;
+  /** Whether the caller can view a Confluence page (as the caller; false on any failure). */
+  canViewPage(pageId: string): Promise<boolean>;
+  /** The issue's stored project key, read as the caller. */
+  getIssueProject(issueKey: string): Promise<string>;
   /** Reads for the check-policy dry run (as the app, like the validator). */
   check: CheckDeps;
   now(): Date;
@@ -124,6 +134,16 @@ async function readPage(deps: RovoDeps, pageId: string): Promise<{ page: PageSto
   }
 }
 
+/** upsertPolicy whose atomic project link refusal (StoreError POLICY_LINKED) becomes the plain PolicyLinkError. */
+async function upsertLinked(repo: Repo, p: Policy): Promise<Policy> {
+  try {
+    return await repo.upsertPolicy(p);
+  } catch (e) {
+    if (e instanceof StoreError && e.code === 'POLICY_LINKED') throw new PolicyLinkError();
+    throw e;
+  }
+}
+
 async function assertLink(deps: RovoDeps, pageId: string, projectKey: string): Promise<Policy | null> {
   const existing = await deps.repo.getPolicyByPage(pageId);
   if (existing?.projectKey && existing.projectKey !== projectKey) throw new PolicyLinkError();
@@ -141,6 +161,8 @@ export type ReadPolicyPageResult = {
   sentences: Sentence[];
   fields: FieldCatalog;
   transitions: TransitionCatalog;
+  /** Issue type and JSM request type names a rule may be limited to. */
+  issueTypes: string[];
   groups: string[];
 };
 
@@ -152,8 +174,10 @@ export async function readPolicyPage(input: Input, context: unknown, deps: RovoD
   const { page, sentences } = await readPage(deps, pageId);
   await deps.prepare?.();
   await assertLink(deps, pageId, projectKey);
-  const [fields, transitions, groups] = await Promise.all([deps.getFields(), deps.getTransitions(projectKey), deps.getGroups()]);
-  return { pageId, projectKey, title: page.title, pageVersion: page.version.number, sentences, fields, transitions, groups };
+  const [fields, transitions, issueTypes, groups] = await Promise.all([
+    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+  ]);
+  return { pageId, projectKey, title: page.title, pageVersion: page.version.number, sentences, fields, transitions, issueTypes, groups };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -161,34 +185,39 @@ export async function readPolicyPage(input: Input, context: unknown, deps: RovoD
 
 export type SaveDraftRulesResult = { saved: number; needsHuman: string[]; policyVersion?: number; message: string };
 
+/** `rules` must be a string (the manifest input type); its raw size is capped before it is parsed. */
 function parseRules(raw: unknown): unknown[] {
-  const bad = () => new RovoInputError('The rules must be a JSON array of rule objects.');
-  let list: unknown = raw;
-  if (typeof raw === 'string') {
-    if (Buffer.byteLength(raw, 'utf8') > MAX_RULES_INPUT_BYTES) {
-      throw new RovoInputError(`The rules are too large (at most ${MAX_DRAFT_RULES} rules of 8 KB each).`);
-    }
-    try {
-      list = JSON.parse(raw);
-    } catch {
-      throw bad();
-    }
+  const bad = () => new RovoInputError('The rules must be a JSON array of rule objects, sent as a string.');
+  if (typeof raw !== 'string') throw bad();
+  if (Buffer.byteLength(raw, 'utf8') > MAX_RULES_INPUT_BYTES) {
+    throw new RovoInputError(`The rules are too large (at most ${MAX_DRAFT_RULES} rules of 8 KB each).`);
+  }
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    throw bad();
   }
   if (!Array.isArray(list)) throw bad();
   if (list.length > MAX_DRAFT_RULES) throw new RovoInputError(`At most ${MAX_DRAFT_RULES} rules can be saved at once.`);
   return list;
 }
 
-/** The agent's own "needs a human" items: a JSON array of strings, or one plain string. Capped. */
+/**
+ * The agent's own "needs a human" items: a string holding a JSON array of strings, or one plain string. The raw
+ * size is capped before parsing; then items are capped in number and length.
+ */
 function parseNeedsHuman(raw: unknown): string[] {
   if (raw === undefined || raw === null || raw === '') return [];
-  let list: unknown = raw;
-  if (typeof raw === 'string') {
-    try {
-      list = JSON.parse(raw);
-    } catch {
-      list = [raw];
-    }
+  if (typeof raw !== 'string') throw new RovoInputError('needsHuman must be a JSON array of strings, sent as a string.');
+  if (Buffer.byteLength(raw, 'utf8') > MAX_NEEDS_HUMAN_INPUT_BYTES) {
+    throw new RovoInputError(`The needs-a-human list is too large (at most ${MAX_NEEDS_HUMAN} items of ${MAX_NEEDS_HUMAN_CHARS} characters).`);
+  }
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    list = [raw];
   }
   const items = (Array.isArray(list) ? list : [list]).map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean);
   return items.slice(0, MAX_NEEDS_HUMAN).map((s) => s.slice(0, MAX_NEEDS_HUMAN_CHARS));
@@ -198,7 +227,13 @@ const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'obj
 const quote = (s: string) => `"${s.length > 300 ? `${s.slice(0, 297)}...` : s}"`;
 const NUMERIC_OPS = ['>', '>=', '<', '<='];
 
-type Catalogs = { sentences: Map<string, Sentence>; fields: FieldCatalog; transitions: TransitionCatalog; groups: string[] };
+type Catalogs = {
+  sentences: Map<string, Sentence>;
+  fields: FieldCatalog;
+  transitions: TransitionCatalog;
+  issueTypes: string[];
+  groups: string[];
+};
 type Built = { rule: Rule; problems?: undefined } | { rule?: undefined; problems: string[] };
 
 /**
@@ -222,6 +257,8 @@ function buildRule(c: unknown, n: number, cat: Catalogs, base: { policyId: strin
   else if (matches.length === 0) problems.push(`transition ${transitionId} isn't in project ${base.projectKey}'s workflow`);
   else if (destinations.length > 1) problems.push(`transition ${transitionId} leads to different statuses in different workflows`);
   const typeIn = text(scopeIn.issueTypeOrRequestType);
+  const issueType = typeIn ? cat.issueTypes.find((t) => t.toLowerCase() === typeIn.toLowerCase()) : undefined;
+  if (typeIn && !issueType) problems.push(`${quote(typeIn)} isn't an issue type or request type of project ${base.projectKey}`);
 
   const conditionsOf = (list: unknown, what: string): Condition[] => {
     if (list === undefined || list === null) return [];
@@ -273,7 +310,7 @@ function buildRule(c: unknown, n: number, cat: Catalogs, base: { policyId: strin
     sentenceIds,
     scope: {
       projectKey: base.projectKey,
-      ...(typeIn ? { issueTypeOrRequestType: typeIn.slice(0, 100) } : {}),
+      ...(issueType ? { issueTypeOrRequestType: issueType } : {}),
       transitionId: t.id,
       transitionName: t.name,
       toStatusId: t.toStatusId,
@@ -314,11 +351,13 @@ export async function saveDraftRules(input: Input, context: unknown, deps: RovoD
       throw e;
     }
     const { page, sentences } = read;
-    const [fields, transitions, groups] = await Promise.all([deps.getFields(), deps.getTransitions(projectKey), deps.getGroups()]);
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+    ]);
     const existing = await assertLink(deps, pageId, projectKey);
     const policyId = existing?.id ?? newId();
     const version = (existing ? await deps.repo.latestVersion(policyId) : 0) + 1;
-    const cat: Catalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, groups };
+    const cat: Catalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
 
     const rules: Rule[] = [];
     const needsHuman = [...agentItems];
@@ -334,13 +373,13 @@ export async function saveDraftRules(input: Input, context: unknown, deps: RovoD
     const now = deps.now().toISOString();
     let spaceKey = '';
     if (page.spaceId) spaceKey = await deps.getSpaceKey(page.spaceId).catch(() => '');
-    const policy = await deps.repo.upsertPolicy({
+    const policy = await upsertLinked(deps.repo, {
       id: policyId,
       pageId,
       spaceKey: spaceKey || existing?.spaceKey || '',
       title: page.title,
       currentVersion: existing?.currentVersion ?? 0,
-      ownerAccountId: caller.accountId,
+      ownerAccountId: existing?.ownerAccountId ?? caller.accountId,
       createdAt: existing?.createdAt ?? now,
       projectKey,
     });
@@ -392,7 +431,14 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
   await deps.assertCanViewIssue(caller.accountId, issueKey);
   await deps.prepare?.();
 
-  const projectKey = issueKey.slice(0, issueKey.lastIndexOf('-'));
+  let projectKey: string;
+  try {
+    projectKey = await deps.getIssueProject(issueKey);
+  } catch (e) {
+    if (e instanceof PlatformError && [401, 403, 404].includes(e.status)) throw new AuthzError();
+    throw e;
+  }
+  if (!PROJECT_KEY.test(projectKey)) throw new AuthzError();
   const [listed, decisions] = await Promise.all([
     deps.repo.listActiveRulesForProject(projectKey),
     deps.repo.listDecisions({ issueKey, limit: 1 }),
@@ -422,12 +468,26 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
   }
 
   // Citations: policy title and the cited sentence's number in that policy version.
-  const titles = new Map<string, string>();
+  // Title and sentence text only when the caller can view the policy page (cached per page for this call);
+  // otherwise the entry is "A Rulebook policy v<n> §<N>" with no title or text.
+  const titles = new Map<string, string | undefined>();
+  const viewable = new Map<string, boolean>();
+  const visibleTitle = async (policyId: string): Promise<string | undefined> => {
+    if (titles.has(policyId)) return titles.get(policyId);
+    const policy = await deps.repo.getPolicy(policyId);
+    let title: string | undefined;
+    if (policy) {
+      if (!viewable.has(policy.pageId)) viewable.set(policy.pageId, await deps.canViewPage(policy.pageId).catch(() => false));
+      title = viewable.get(policy.pageId) ? policy.title : undefined;
+    }
+    titles.set(policyId, title);
+    return title;
+  };
   const versions = new Map<string, unknown[]>();
   const governedBy: GovernedRule[] = [];
   for (const o of outcomes) {
     const rule = o.rule!;
-    if (!titles.has(rule.policyId)) titles.set(rule.policyId, (await deps.repo.getPolicy(rule.policyId))?.title ?? 'Rulebook policy');
+    const title = await visibleTitle(rule.policyId);
     const vk = `${rule.policyId}|${rule.version}`;
     if (!versions.has(vk)) versions.set(vk, (await deps.repo.getVersion(rule.policyId, rule.version))?.sentences ?? []);
     const sentences = versions.get(vk)!;
@@ -436,9 +496,9 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
     const { group, minCount } = rule.requirement;
     governedBy.push({
       ruleId: rule.id,
-      policy: titles.get(rule.policyId)!,
+      policy: title ?? HIDDEN_POLICY,
       citation: `v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`,
-      sentence: typeof cited === 'string' ? cited : '',
+      sentence: title !== undefined && typeof cited === 'string' ? cited : '',
       transition: rule.scope.transitionName,
       requires: `${minCount} ${group} approval${minCount > 1 ? 's' : ''} before ${rule.scope.transitionName}`,
       result: o.result,
@@ -447,7 +507,7 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
   }
 
   const refusing = governedBy.filter((g) => g.result === 'block' || g.result === 'indeterminate');
-  const where = (g: GovernedRule) => `${g.policy} ${g.citation}`;
+  const where = (g: GovernedRule) => `${g.policy} ${g.citation}${g.sentence ? ` ("${g.sentence}")` : ''}`;
   const unread = invalidCount ? ` ${invalidCount} rule${invalidCount === 1 ? '' : 's'} of this project couldn't be read; ask a Jira admin.` : '';
   let wouldPassNow: boolean | null;
   let reason: string;
@@ -455,7 +515,7 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
     wouldPassNow = false;
     const g = refusing[0];
     const more = refusing.length > 1 ? ` (and ${refusing.length - 1} more)` : '';
-    reason = `No. Rulebook would refuse ${g.transition} on ${issueKey} now. ${where(g)} ("${g.sentence}"): ${g.reason}${more}`;
+    reason = `No. Rulebook would refuse ${g.transition} on ${issueKey} now. ${where(g)}: ${g.reason}${more}`;
   } else if (failed) {
     wouldPassNow = null;
     reason = `Rulebook couldn't check ${issueKey} right now (Jira didn't answer). Try again in a moment.`;
@@ -469,7 +529,7 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
     const applies = governedBy.filter((g) => g.result === 'pass');
     const g = applies[0] ?? governedBy[0];
     reason = applies.length
-      ? `Yes. ${issueKey} meets every rule that applies. ${where(g)} ("${g.sentence}"): ${g.reason}`
+      ? `Yes. ${issueKey} meets every rule that applies. ${where(g)}: ${g.reason}`
       : `Yes. No rule applies to ${issueKey} right now. ${where(g)}: ${g.reason}`;
   }
   return { issueKey, governedBy, lastDecision, wouldPassNow, reason: reason + unread };

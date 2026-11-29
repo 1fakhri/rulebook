@@ -22,6 +22,9 @@ export class MemoryRepo implements Repo {
   async upsertPolicy(p: Policy) {
     const existing = [...this.policies.values()].find((x) => x.pageId === p.pageId);
     if (existing) {
+      if (p.projectKey !== undefined && existing.projectKey !== undefined && existing.projectKey !== p.projectKey) {
+        throw new StoreError('POLICY_LINKED', 'Policy is linked to another project');
+      }
       const updated: Policy = {
         ...existing, title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId,
         ...(p.projectKey !== undefined ? { projectKey: p.projectKey } : {}),

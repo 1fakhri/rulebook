@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const executed: { query: string; params: unknown[] }[] = [];
 let selectRows: unknown[] = [];
+let affected = 1;
 
 vi.mock('@forge/sql', () => ({
   migrationRunner: { enqueue: () => ({ run: async () => {} }) },
@@ -10,7 +11,7 @@ vi.mock('@forge/sql', () => ({
       bindParams: (...params: unknown[]) => ({
         execute: async () => {
           executed.push({ query, params });
-          return { rows: query.trim().startsWith('SELECT') ? selectRows : { affectedRows: 1 } };
+          return { rows: query.trim().startsWith('SELECT') ? selectRows : { affectedRows: affected } };
         },
       }),
     }),
@@ -30,6 +31,7 @@ const ruleRow = (id: string, projectKey: string, policyId = 'p1') => ({
 beforeEach(() => {
   executed.length = 0;
   selectRows = [];
+  affected = 1;
 });
 
 describe('SqlRepo validator lookups', () => {
@@ -94,7 +96,7 @@ describe('SqlRepo validator lookups', () => {
     expect(await new SqlRepo().getPolicy('x')).toBeNull();
   });
 
-  it('policies carry project_key: insert binds it, update keeps it when not given (COALESCE), rows map it', async () => {
+  it('policies carry project_key: insert binds it, an update without one leaves it alone, rows map it', async () => {
     const p = { id: 'p1', pageId: '1', spaceKey: 'S', title: 'T', currentVersion: 0, ownerAccountId: 'a', createdAt: 'c' };
     selectRows = [];
     await new SqlRepo().upsertPolicy({ ...p, projectKey: 'PAY' });
@@ -104,11 +106,37 @@ describe('SqlRepo validator lookups', () => {
     executed.length = 0;
     selectRows = [{ id: 'p1', page_id: '1', space_key: 'S', title: 'T', current_version: 0, owner_account_id: 'a', created_at: 'c', project_key: 'PAY' }];
     const out = await new SqlRepo().upsertPolicy({ ...p, title: 'T2' });
-    const update = executed.find((e) => e.query.startsWith('UPDATE policies'))!;
-    expect(update.query).toContain('project_key = COALESCE(?, project_key)');
-    expect(update.params).toEqual(['T2', 'S', 0, 'a', null, 'p1']);
+    const updates = executed.filter((e) => e.query.startsWith('UPDATE policies'));
+    expect(updates).toHaveLength(1); // no projectKey given: no link statement
+    expect(updates[0].query).not.toContain('project_key');
+    expect(updates[0].params).toEqual(['T2', 'S', 0, 'a', 'p1']);
     expect(out.projectKey).toBe('PAY');
     expect((await new SqlRepo().getPolicy('p1'))!.projectKey).toBe('PAY');
+  });
+
+  it('linking a project is one conditional UPDATE; 0 rows is re-read and refused only when linked elsewhere', async () => {
+    const p = { id: 'p1', pageId: '1', spaceKey: 'S', title: 'T', currentVersion: 0, ownerAccountId: 'a', createdAt: 'c' };
+    const row = (projectKey: string | null) => ({
+      id: 'p1', page_id: '1', space_key: 'S', title: 'T', current_version: 0, owner_account_id: 'a', created_at: 'c', project_key: projectKey,
+    });
+    selectRows = [row(null)];
+    await new SqlRepo().upsertPolicy({ ...p, projectKey: 'PAY' });
+    const link = executed.find((e) => e.query.includes('SET project_key'))!;
+    expect(link.query).toBe('UPDATE policies SET project_key = ? WHERE id = ? AND (project_key IS NULL OR project_key = ?)');
+    expect(link.params).toEqual(['PAY', 'p1', 'PAY']);
+
+    // Already linked to the same project: MySQL reports 0 changed rows; the re-read shows PAY, so it's fine.
+    executed.length = 0;
+    affected = 0;
+    selectRows = [row('PAY')];
+    await expect(new SqlRepo().upsertPolicy({ ...p, projectKey: 'PAY' })).resolves.toMatchObject({ projectKey: 'PAY' });
+
+    // Linked elsewhere (or lost the race): 0 rows and the re-read shows another project.
+    executed.length = 0;
+    selectRows = [row('OPS')];
+    const err = await new SqlRepo().upsertPolicy({ ...p, projectKey: 'PAY' }).catch((e) => e);
+    expect(err).toMatchObject({ name: 'StoreError', code: 'POLICY_LINKED' });
+    expect(executed.some((e) => e.query.startsWith('UPDATE policies SET title'))).toBe(false); // nothing else written
   });
 
   it('saveVersion writes needs_human_json; getVersion maps it; latestVersion reads MAX(version)', async () => {

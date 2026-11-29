@@ -1,8 +1,8 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
-import { getFieldCatalog, getGroupNames, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
-import { getPageStorage } from './platform/confluence';
-import { getIssue, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
+import { getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
+import { canViewPage, getPageStorage } from './platform/confluence';
+import { getIssue, getIssueProjectKey, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from './security/authz';
@@ -61,8 +61,11 @@ const rovoDeps = (): RovoDeps => ({
   getPage: (pageId) => getPageStorage(pageId, { as: 'user' }),
   getSpaceKey: (spaceId) => getSpaceKey(spaceId, 'user'),
   getFields: () => getFieldCatalog('user'),
-  getTransitions: getTransitionCatalog,
+  getTransitions: (projectKey) => getTransitionCatalog(projectKey),
+  getIssueTypes: (projectKey) => getIssueTypeCatalog(projectKey),
   getGroups: getGroupNames,
+  canViewPage: (pageId) => canViewPage(pageId, 'user'),
+  getIssueProject: (issueKey) => getIssueProjectKey(issueKey, 'user'),
   check: {
     getIssue: (key, fields) => getIssue(key, 'app', fields),
     getTransitionsHistory,

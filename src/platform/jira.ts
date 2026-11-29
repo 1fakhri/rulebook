@@ -102,3 +102,11 @@ export function getRequestTypeFieldIdCached(): Promise<string | undefined> {
 export function resetRequestTypeFieldIdCache(): void {
   requestTypeFieldId = null;
 }
+
+/** Project key of an issue as stored (`?fields=project`), or '' when missing. */
+export async function getIssueProjectKey(key: string, as: As): Promise<string> {
+  const res = await jira(as, route`/rest/api/3/issue/${key}?fields=project`);
+  const body = await okJson<{ fields?: { project?: { key?: unknown } } }>(res, 'getIssueProjectKey');
+  const k = body.fields?.project?.key;
+  return typeof k === 'string' ? k : '';
+}
