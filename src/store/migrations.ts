@@ -91,7 +91,7 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   page_id VARCHAR(64) NOT NULL,
   created_at VARCHAR(32) NOT NULL,
   details_json LONGTEXT NULL,
-  KEY ix_sample_project (project_key, created_at)
+  UNIQUE KEY uq_sample_project (project_key)
 )`,
   },
 ];

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Rule } from '../../src/domain/rules';
 import { MIGRATIONS } from '../../src/store/migrations';
 import { MemoryRepo } from '../../src/store/memoryRepo';
-import type { PolicyVersion } from '../../src/store/repo';
+import { StoreError, normalizeLimit, type PolicyVersion } from '../../src/store/repo';
+import { toRule } from '../../src/store/sqlRepo';
 
 const rule = (id: string, version: number, status: Rule['status']): Rule => ({
   id, policyId: 'p1', version, status, sentenceIds: ['s1'],
@@ -80,6 +81,130 @@ describe('repo (MemoryRepo)', () => {
     await repo.upsertPolicy(p);
     await repo.upsertPolicy({ ...p, title: 'T2' });
     expect((await repo.getPolicyByPage('123'))?.title).toBe('T2');
+  });
+});
+
+describe('fix round 1 semantics (MemoryRepo; SqlRepo shares the helpers and mirrors the statements)', () => {
+  const policy = { id: 'p1', pageId: '123', spaceKey: 'S', title: 'T', currentVersion: 1, ownerAccountId: 'a', createdAt: 'c1' };
+
+  it('upsertPolicy keys on page_id: keeps id and created_at, updates mutable fields, returns stored policy', async () => {
+    const repo = new MemoryRepo();
+    await repo.upsertPolicy(policy);
+    const out = await repo.upsertPolicy({ ...policy, id: 'other', title: 'T2', spaceKey: 'S2', currentVersion: 4, ownerAccountId: 'b', createdAt: 'c2' });
+    expect(out).toEqual({ id: 'p1', pageId: '123', spaceKey: 'S2', title: 'T2', currentVersion: 4, ownerAccountId: 'b', createdAt: 'c1' });
+    expect(await repo.getPolicyByPage('123')).toEqual(out);
+  });
+
+  it('upsertPolicy throws POLICY_CONFLICT when the id belongs to a different page', async () => {
+    const repo = new MemoryRepo();
+    await repo.upsertPolicy(policy);
+    const err = await repo.upsertPolicy({ ...policy, pageId: '999' }).catch((e) => e);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err.code).toBe('POLICY_CONFLICT');
+  });
+
+  it('updateReplay on a missing id throws NOT_FOUND', async () => {
+    const repo = new MemoryRepo();
+    await expect(repo.updateReplay('nope', { status: 'done' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('normalizeLimit: default and max 500, below 1 or NaN falls back to 500', () => {
+    expect(normalizeLimit()).toBe(500);
+    expect(normalizeLimit(0)).toBe(500);
+    expect(normalizeLimit(-5)).toBe(500);
+    expect(normalizeLimit(Number.NaN)).toBe(500);
+    expect(normalizeLimit(10)).toBe(10);
+    expect(normalizeLimit(9999)).toBe(500);
+  });
+
+  it('listDecisions orders by at desc then id desc and applies the limit', async () => {
+    const repo = new MemoryRepo();
+    const base = { issueKey: 'ENG-1', reason: 'r', evidence: {}, result: 'pass' as const };
+    await repo.logDecision({ ...base, id: 'a', at: '2026-01-01T00:00:00.000Z' });
+    await repo.logDecision({ ...base, id: 'c', at: '2026-01-01T00:00:00.000Z' });
+    await repo.logDecision({ ...base, id: 'b', at: '2026-01-01T00:00:00.000Z' });
+    await repo.logDecision({ ...base, id: 'z', at: '2025-01-01T00:00:00.000Z' });
+    expect((await repo.listDecisions()).map((d) => d.id)).toEqual(['c', 'b', 'a', 'z']);
+    expect((await repo.listDecisions({ limit: 2 })).map((d) => d.id)).toEqual(['c', 'b']);
+    expect(await repo.listDecisions({ limit: 0 })).toHaveLength(4);
+  });
+
+  it('logDecision with a duplicate id throws DUPLICATE', async () => {
+    const repo = new MemoryRepo();
+    const d = { id: 'x', issueKey: 'E-1', reason: 'r', evidence: {}, result: 'pass' as const, at: 'a' };
+    await repo.logDecision(d);
+    await expect(repo.logDecision(d)).rejects.toMatchObject({ code: 'DUPLICATE' });
+  });
+
+  it('activateStaged picks the highest policy version for a page_version', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion(pv(2, 7));
+    await repo.saveVersion(pv(3, 7));
+    await repo.saveRules([rule('r2', 2, 'staged'), rule('r3', 3, 'staged')]);
+    const res = await repo.activateStaged('p1', 7);
+    expect(res.activated).toBe(1);
+    expect((await repo.listRules('p1', 'active')).map((r) => r.id)).toEqual(['r3']);
+    expect((await repo.listRules('p1', 'staged')).map((r) => r.id)).toEqual(['r2']);
+  });
+
+  it('activateStaged leaves other policies untouched', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion(pv(2, 6));
+    const other = (id: string, status: Rule['status']): Rule => ({ ...rule(id, 2, status), policyId: 'p2' });
+    await repo.saveRules([rule('r1', 1, 'active'), rule('r2', 2, 'staged'), other('o1', 'active'), other('o2', 'staged')]);
+    await repo.activateStaged('p1', 6);
+    expect((await repo.listRules('p2', 'active')).map((r) => r.id)).toEqual(['o1']);
+    expect((await repo.listRules('p2', 'staged')).map((r) => r.id)).toEqual(['o2']);
+  });
+
+  it('saveVersion on a duplicate (policy, version) keeps the original id', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion(pv(1, 5));
+    await repo.saveVersion({ ...pv(1, 6), id: 'different' });
+    await expect(repo.activateStaged('p1', 6)).rejects.toMatchObject({ code: 'NO_STAGED' });
+  });
+
+  it('listRules orders by version then id', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveRules([rule('b', 2, 'draft'), rule('z', 1, 'draft'), rule('a', 2, 'draft')]);
+    expect((await repo.listRules('p1')).map((r) => `${r.version}${r.id}`)).toEqual(['1z', '2a', '2b']);
+  });
+
+  it('saveRules rejects more than 50 rules for a policy version, allows exactly 50, and saves nothing on rejection', async () => {
+    const repo = new MemoryRepo();
+    const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => rule(`r${from + i}`, 1, 'draft'));
+    await repo.saveRules(many(50));
+    await repo.saveRules(many(50)); // re-saving the same rules is an update, not growth
+    const err = await repo.saveRules(many(1, 50)).catch((e) => e);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err.code).toBe('RULE_CAP');
+    expect(err.message).toBe('A policy can have at most 50 rules.');
+    expect(await repo.listRules('p1')).toHaveLength(50);
+    await repo.saveRules([rule('x', 2, 'draft')]); // other version has its own budget
+    await expect(repo.saveRules(many(51, 100))).rejects.toMatchObject({ code: 'RULE_CAP' });
+  });
+
+  it('recordSample upserts on project_key: keeps id and created_at, updates page and details', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z');
+    const repo = new MemoryRepo(() => now);
+    const first = await repo.recordSample({ projectKey: 'ENG', pageId: '1', details: { a: 1 } });
+    now = new Date('2026-02-01T00:00:00.000Z');
+    const second = await repo.recordSample({ projectKey: 'ENG', pageId: '2', details: { a: 2 } });
+    expect(second).toEqual({ ...first, pageId: '2', details: { a: 2 } });
+    expect(await repo.getSample('ENG')).toEqual(second);
+    await repo.recordSample({ projectKey: 'OPS', pageId: '3' });
+    expect(await repo.getSample()).toMatchObject({ projectKey: 'OPS' });
+  });
+
+  it('a corrupt rule row fails loudly on read (MemoryRepo and the SQL row mapper)', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveRules([rule('r1', 1, 'draft')]);
+    repo.corruptRule('r1', 1, JSON.stringify({ id: 'r1', policyId: 'p1', version: 1, status: 'draft' }));
+    await expect(repo.listRules('p1')).rejects.toThrow();
+    expect(() => toRule({
+      id: 'r1', policy_id: 'p1', version: 1, status: 'bogus', sentence_ids: '[]',
+      scope_json: '{}', conditions_json: '[]', exceptions_json: '[]', requirement_json: '{}',
+    })).toThrow();
   });
 });
 

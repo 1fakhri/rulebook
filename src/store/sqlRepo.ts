@@ -2,7 +2,7 @@ import { migrationRunner, sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, cutoffIso, newId,
+  DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   type Clock, type Decision, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
@@ -37,7 +37,7 @@ async function q(query: string, ...params: unknown[]): Promise<Row[]> {
 const parse = (s: unknown): any => (typeof s === 'string' ? JSON.parse(s) : s);
 const nn = (v: unknown) => (v === undefined ? null : v);
 
-function toRule(r: Row): StoredRule {
+export function toRule(r: Row): StoredRule {
   const rule = RuleSchema.parse({
     id: r.id,
     policyId: r.policy_id,
@@ -81,13 +81,22 @@ export class SqlRepo implements Repo {
   constructor(private now: Clock = () => new Date()) {}
 
   async upsertPolicy(p: Policy) {
+    const byPage = await q('SELECT * FROM policies WHERE page_id = ? LIMIT 1', p.pageId);
+    if (byPage[0]) {
+      await q(
+        'UPDATE policies SET title = ?, space_key = ?, current_version = ?, owner_account_id = ? WHERE id = ?',
+        p.title, p.spaceKey, p.currentVersion, p.ownerAccountId, byPage[0].id,
+      );
+      return { ...toPolicy(byPage[0]), title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId };
+    }
+    const byId = await q('SELECT id FROM policies WHERE id = ? LIMIT 1', p.id);
+    if (byId[0]) throw new StoreError('POLICY_CONFLICT', `Policy id ${p.id} already belongs to a different page`);
     await q(
       `INSERT INTO policies (id, page_id, space_key, title, current_version, owner_account_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE page_id = VALUES(page_id), space_key = VALUES(space_key), title = VALUES(title),
-         current_version = VALUES(current_version), owner_account_id = VALUES(owner_account_id)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       p.id, p.pageId, p.spaceKey, p.title, p.currentVersion, p.ownerAccountId, p.createdAt,
     );
+    return { ...p };
   }
 
   async getPolicyByPage(pageId: string) {
@@ -106,6 +115,14 @@ export class SqlRepo implements Repo {
   }
 
   async saveRules(rules: Rule[], meta: RuleMeta = {}) {
+    const policyIds = [...new Set(rules.map((r) => r.policyId))];
+    if (policyIds.length) {
+      const existing = await q(
+        `SELECT policy_id, version, id FROM rules WHERE policy_id IN (${policyIds.map(() => '?').join(', ')})`,
+        ...policyIds,
+      );
+      assertRuleCap(existing.map((e) => ruleKey(e.policy_id, Number(e.version), e.id)), rules);
+    }
     for (const r of rules) {
       await q(
         `INSERT INTO rules (id, version, policy_id, status, sentence_ids, scope_json, conditions_json, exceptions_json,
@@ -135,14 +152,16 @@ export class SqlRepo implements Repo {
    * leaves either the old state or the new one, never zero active rules.
    * approved_at/approved_by are assigned BEFORE status: MySQL evaluates SET assignments left to right,
    * so later expressions would otherwise see the already-updated status.
+   * Returned counts come from the pre-update COUNTs (affectedRows would only give the sum, and MySQL
+   * does not count unchanged rows); the highest policy version for the page_version is used, as in MemoryRepo.
    */
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
     const pv = await q('SELECT version FROM policy_versions WHERE policy_id = ? AND page_version = ? ORDER BY version DESC LIMIT 1', policyId, pageVersion);
-    if (!pv[0]) throw new Error(`No policy version for policy ${policyId} page version ${pageVersion}`);
+    if (!pv[0]) throw new StoreError('NOT_FOUND', `No policy version for policy ${policyId} page version ${pageVersion}`);
     const version = Number(pv[0].version);
     const staged = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'staged' AND version = ?", policyId, version);
     const stagedN = Number(staged[0]?.n ?? 0);
-    if (stagedN === 0) throw new Error(`No staged rules for policy ${policyId} version ${version}`);
+    if (stagedN === 0) throw new StoreError('NO_STAGED', `No staged rules for policy ${policyId} version ${version}`);
     const active = await q("SELECT COUNT(*) AS n FROM rules WHERE policy_id = ? AND status = 'active'", policyId);
     await q(
       `UPDATE rules SET
@@ -174,9 +193,9 @@ export class SqlRepo implements Repo {
     if (f.issueKey) { where.push('issue_key = ?'); params.push(f.issueKey); }
     if (f.ruleId) { where.push('rule_id = ?'); params.push(f.ruleId); }
     if (f.result) { where.push('result = ?'); params.push(f.result); }
-    const limit = Math.min(Math.max(Math.trunc(f.limit ?? 500), 1), 5000);
+    const limit = normalizeLimit(f.limit);
     const rows = await q(
-      `SELECT * FROM decisions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC LIMIT ${limit}`,
+      `SELECT * FROM decisions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT ${limit}`,
       ...params,
     );
     return rows.map(toDecision);
@@ -199,6 +218,8 @@ export class SqlRepo implements Repo {
     if (patch.status !== undefined) { sets.push('status = ?'); params.push(patch.status); }
     if (patch.progress !== undefined) { sets.push('progress = ?'); params.push(patch.progress); }
     if (patch.result !== undefined) { sets.push('result_json = ?'); params.push(JSON.stringify(patch.result)); }
+    const exists = await q('SELECT id FROM replays WHERE id = ? LIMIT 1', id);
+    if (!exists[0]) throw new StoreError('NOT_FOUND', `Replay ${id} not found`);
     if (sets.length === 0) return;
     await q(`UPDATE replays SET ${sets.join(', ')} WHERE id = ?`, ...params, id);
   }
@@ -210,18 +231,22 @@ export class SqlRepo implements Repo {
 
   // Forge SQL is one database per installation, so sample_setups needs no installation column.
   async recordSample(s: NewSample) {
-    const full: SampleSetup = { id: newId(), createdAt: this.now().toISOString(), ...s };
+    const id = s.id ?? newId();
+    const createdAt = s.createdAt ?? this.now().toISOString();
     await q(
-      'INSERT INTO sample_setups (id, project_key, page_id, created_at, details_json) VALUES (?, ?, ?, ?, ?)',
-      full.id, full.projectKey, full.pageId, full.createdAt, full.details === undefined ? null : JSON.stringify(full.details),
+      `INSERT INTO sample_setups (id, project_key, page_id, created_at, details_json) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE page_id = VALUES(page_id), details_json = VALUES(details_json)`,
+      id, s.projectKey, s.pageId, createdAt, s.details === undefined ? null : JSON.stringify(s.details),
     );
-    return full;
+    const stored = await this.getSample(s.projectKey);
+    if (!stored) throw new StoreError('NOT_FOUND', `Sample for ${s.projectKey} not found after upsert`);
+    return stored;
   }
 
   async getSample(projectKey?: string) {
     const rows = projectKey
-      ? await q('SELECT * FROM sample_setups WHERE project_key = ? ORDER BY created_at DESC LIMIT 1', projectKey)
-      : await q('SELECT * FROM sample_setups ORDER BY created_at DESC LIMIT 1');
+      ? await q('SELECT * FROM sample_setups WHERE project_key = ? ORDER BY created_at DESC, id DESC LIMIT 1', projectKey)
+      : await q('SELECT * FROM sample_setups ORDER BY created_at DESC, id DESC LIMIT 1');
     const r = rows[0];
     return r
       ? { id: r.id, projectKey: r.project_key, pageId: r.page_id, createdAt: r.created_at, details: r.details_json == null ? undefined : parse(r.details_json) }

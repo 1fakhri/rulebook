@@ -82,7 +82,12 @@ export type SampleSetup = {
 export type NewSample = Omit<SampleSetup, 'id' | 'createdAt'> & Partial<Pick<SampleSetup, 'id' | 'createdAt'>>;
 
 export interface Repo {
-  upsertPolicy(p: Policy): Promise<void>;
+  /**
+   * page_id is the identity. If a policy exists for p.pageId its id and createdAt are kept and the mutable
+   * fields (title, spaceKey, currentVersion, ownerAccountId) are updated. Throws StoreError POLICY_CONFLICT
+   * if p.id already belongs to a different page. Returns the stored policy.
+   */
+  upsertPolicy(p: Policy): Promise<Policy>;
   getPolicyByPage(pageId: string): Promise<Policy | null>;
   saveVersion(v: PolicyVersion): Promise<void>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
@@ -98,6 +103,7 @@ export interface Repo {
   createReplay(r: NewReplay): Promise<Replay>;
   updateReplay(id: string, patch: ReplayPatch): Promise<void>;
   getReplay(id: string): Promise<Replay | null>;
+  /** One row per project_key: re-recording updates pageId/details and keeps the original id and createdAt. */
   recordSample(s: NewSample): Promise<SampleSetup>;
   /** Latest sample setup (optionally for one project). */
   getSample(projectKey?: string): Promise<SampleSetup | null>;
@@ -109,3 +115,36 @@ export type Clock = () => Date;
 export const DEFAULT_REPLAY_RETENTION_DAYS = 14;
 export const newId = (): string => globalThis.crypto.randomUUID();
 export const cutoffIso = (now: Date, days: number): string => new Date(now.getTime() - days * 86_400_000).toISOString();
+
+export type StoreErrorCode = 'POLICY_CONFLICT' | 'RULE_CAP' | 'NOT_FOUND' | 'DUPLICATE' | 'NO_STAGED';
+export class StoreError extends Error {
+  constructor(public readonly code: StoreErrorCode, message: string) {
+    super(message);
+    this.name = 'StoreError';
+  }
+}
+
+export const MAX_RULES_PER_POLICY_VERSION = 50;
+export const MAX_DECISIONS_LIMIT = 500;
+/** Shared by both repos: default and max 500; anything below 1 or non-finite falls back to the default. */
+export const normalizeLimit = (limit?: number): number => {
+  if (limit === undefined || !Number.isFinite(limit) || limit < 1) return MAX_DECISIONS_LIMIT;
+  return Math.min(Math.trunc(limit), MAX_DECISIONS_LIMIT);
+};
+
+export const ruleKey = (policyId: string, version: number, id: string): string => `${policyId}|${version}|${id}`;
+
+/** Throws if saving `incoming` on top of `existingKeys` leaves any (policy, version) with more than 50 rules. */
+export function assertRuleCap(existingKeys: Iterable<string>, incoming: { id: string; policyId: string; version: number }[]): void {
+  const groups = new Map<string, Set<string>>();
+  const add = (k: string) => {
+    const g = k.split('|').slice(0, 2).join('|');
+    if (!groups.has(g)) groups.set(g, new Set());
+    groups.get(g)!.add(k);
+  };
+  for (const k of existingKeys) add(k);
+  for (const r of incoming) add(ruleKey(r.policyId, r.version, r.id));
+  for (const set of groups.values()) {
+    if (set.size > MAX_RULES_PER_POLICY_VERSION) throw new StoreError('RULE_CAP', 'A policy can have at most 50 rules.');
+  }
+}

@@ -1,6 +1,6 @@
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, cutoffIso, newId,
+  DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   type Clock, type Decision, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
@@ -19,18 +19,30 @@ export class MemoryRepo implements Repo {
 
   async upsertPolicy(p: Policy) {
     const existing = [...this.policies.values()].find((x) => x.pageId === p.pageId);
-    if (existing && existing.id !== p.id) this.policies.delete(existing.id);
+    if (existing) {
+      const updated: Policy = {
+        ...existing, title: p.title, spaceKey: p.spaceKey, currentVersion: p.currentVersion, ownerAccountId: p.ownerAccountId,
+      };
+      this.policies.set(existing.id, updated);
+      return { ...updated };
+    }
+    if (this.policies.has(p.id)) throw new StoreError('POLICY_CONFLICT', `Policy id ${p.id} already belongs to a different page`);
     this.policies.set(p.id, { ...p });
+    return { ...p };
   }
   async getPolicyByPage(pageId: string) {
     const p = [...this.policies.values()].find((x) => x.pageId === pageId);
     return p ? { ...p } : null;
   }
   async saveVersion(v: PolicyVersion) {
-    this.versions = this.versions.filter((x) => !(x.policyId === v.policyId && x.version === v.version));
-    this.versions.push(clone(v));
+    // Mirrors SQL ON DUPLICATE KEY UPDATE on (policy_id, version): the original id is kept.
+    const i = this.versions.findIndex((x) => x.policyId === v.policyId && x.version === v.version);
+    if (i >= 0) this.versions[i] = clone({ ...v, id: this.versions[i].id });
+    else this.versions.push(clone(v));
   }
   async saveRules(rules: Rule[], meta: RuleMeta = {}) {
+    const existing = [...this.rules.values()].map((e) => JSON.parse(e.json) as Rule).map((r) => ruleKey(r.policyId, r.version, r.id));
+    assertRuleCap(existing, rules);
     for (const r of rules) {
       const key = `${r.id}@${r.version}`;
       const prev = this.rules.get(key);
@@ -40,16 +52,26 @@ export class MemoryRepo implements Repo {
   async listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]> {
     return [...this.rules.values()]
       .map((e) => ({ ...RuleSchema.parse(JSON.parse(e.json)), createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt }))
-      .filter((r) => r.policyId === policyId && (!status || r.status === status));
+      .filter((r) => r.policyId === policyId && (!status || r.status === status))
+      .sort((a, b) => a.version - b.version || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  /** Test hook: overwrite the stored JSON of a rule row (simulates a corrupt row). */
+  corruptRule(id: string, version: number, json: string) {
+    const e = this.rules.get(`${id}@${version}`);
+    if (!e) throw new StoreError('NOT_FOUND', `Rule ${id}@${version} not found`);
+    this.rules.set(`${id}@${version}`, { ...e, json });
   }
   async activateStaged(policyId: string, pageVersion: number, approvedBy?: string) {
-    const pv = this.versions.find((v) => v.policyId === policyId && v.pageVersion === pageVersion);
-    if (!pv) throw new Error(`No policy version for policy ${policyId} page version ${pageVersion}`);
+    const pv = this.versions
+      .filter((v) => v.policyId === policyId && v.pageVersion === pageVersion)
+      .sort((a, b) => b.version - a.version)[0];
+    if (!pv) throw new StoreError('NOT_FOUND', `No policy version for policy ${policyId} page version ${pageVersion}`);
     const entries = [...this.rules.entries()]
       .map(([k, e]) => ({ k, e, r: JSON.parse(e.json) as Rule }))
       .filter((x) => x.r.policyId === policyId);
     const staged = entries.filter((x) => x.r.status === 'staged' && x.r.version === pv.version);
-    if (staged.length === 0) throw new Error(`No staged rules for policy ${policyId} version ${pv.version}`);
+    if (staged.length === 0) throw new StoreError('NO_STAGED', `No staged rules for policy ${policyId} version ${pv.version}`);
     const active = entries.filter((x) => x.r.status === 'active');
     const at = this.now().toISOString();
     for (const x of active) this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
@@ -60,6 +82,7 @@ export class MemoryRepo implements Repo {
   }
   async logDecision(d: Decision) {
     const id = d.id ?? newId();
+    if (this.decisions.some((x) => x.id === id)) throw new StoreError('DUPLICATE', `Decision ${id} already exists`);
     this.decisions.push(clone({ ...d, id }));
     return id;
   }
@@ -67,8 +90,8 @@ export class MemoryRepo implements Repo {
     const out = this.decisions
       .filter((d) => (!f.policyId || d.policyId === f.policyId) && (!f.issueKey || d.issueKey === f.issueKey)
         && (!f.ruleId || d.ruleId === f.ruleId) && (!f.result || d.result === f.result))
-      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    return clone(f.limit ? out.slice(0, f.limit) : out);
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    return clone(out.slice(0, normalizeLimit(f.limit)));
   }
   async createReplay(r: NewReplay) {
     const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
@@ -77,7 +100,7 @@ export class MemoryRepo implements Repo {
   }
   async updateReplay(id: string, patch: ReplayPatch) {
     const r = this.replays.get(id);
-    if (!r) throw new Error(`Replay ${id} not found`);
+    if (!r) throw new StoreError('NOT_FOUND', `Replay ${id} not found`);
     this.replays.set(id, clone({ ...r, ...patch }));
   }
   async getReplay(id: string) {
@@ -85,6 +108,12 @@ export class MemoryRepo implements Repo {
     return r ? clone(r) : null;
   }
   async recordSample(s: NewSample) {
+    const i = this.samples.findIndex((x) => x.projectKey === s.projectKey);
+    if (i >= 0) {
+      const updated: SampleSetup = { ...this.samples[i], pageId: s.pageId, details: s.details };
+      this.samples[i] = clone(updated);
+      return clone(updated);
+    }
     const full: SampleSetup = { id: newId(), createdAt: this.now().toISOString(), ...s };
     this.samples.push(clone(full));
     return full;
@@ -92,7 +121,7 @@ export class MemoryRepo implements Repo {
   async getSample(projectKey?: string) {
     const l = this.samples
       .filter((s) => !projectKey || s.projectKey === projectKey)
-      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
     return l[0] ? clone(l[0]) : null;
   }
   async purgeReplays(days = DEFAULT_REPLAY_RETENTION_DAYS) {
