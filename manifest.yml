@@ -140,6 +140,13 @@ permissions:
     - read:workflow:jira
     - read:project:jira
     - read:space:confluence
+    # Sample setup (src/sample/setup.ts): fields, workflow, scheme, project, roles, groups (classic), issues and
+    # transitions, and the sample space and policy page.
+    - manage:jira-configuration
+    - manage:jira-project
+    - write:jira-work
+    - write:space:confluence
+    - write:page:confluence
 app:
   runtime:
     name: nodejs24.x

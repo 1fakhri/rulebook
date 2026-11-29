@@ -6,7 +6,7 @@ import {
   PageTooLongError, PolicyLinkError, RovoInputError, assertLink, draftFromPage, pageIdOf, projectKeyOf, readPage,
   type Input, type RovoDeps,
 } from '../rovo/actions';
-import { AuthzError, callerFrom, type Caller } from '../security/authz';
+import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError } from '../security/limits';
 import { StoreError, type Policy, type StoredRule } from '../store/repo';
 import type {
@@ -384,6 +384,7 @@ export function editorResolver<T>(
       const data = await fn((req?.payload ?? {}) as Input, req?.context, depsFactory());
       return { ok: true, data };
     } catch (e) {
+      if (isConsentError(e)) throw e;
       if (e instanceof RuleEditError) {
         return { ok: false, error: e.message, fieldErrors: e.problems.map((p): FieldError => ({ path: p.path, message: p.message })) };
       }

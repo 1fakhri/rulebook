@@ -20,7 +20,7 @@ vi.mock('@forge/api', () => {
   };
 });
 
-import { AUTHZ_MESSAGE, AuthzError, assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from '../../src/security/authz';
+import { AUTHZ_MESSAGE, AuthzError, assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom } from '../../src/security/authz';
 import { createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
@@ -123,5 +123,18 @@ describe('authz', () => {
       expect(e).toBeInstanceOf(AuthzError);
       expect(e.message).toBe("You don't have permission for this.");
     }
+  });
+
+  it('assertSiteAdmin needs Administer Jira, as the caller', async () => {
+    respond = () => ({ status: 200, body: { permissions: { ADMINISTER: { havePermission: true } } } });
+    await expect(assertSiteAdmin('u1')).resolves.toBeUndefined();
+    expect(calls[0]).toEqual({ product: 'jira', url: '/rest/api/3/mypermissions?permissions=ADMINISTER' });
+    expect(asUserArgs).toHaveLength(1);
+    respond = () => ({ status: 200, body: { permissions: { ADMINISTER: { havePermission: false } } } });
+    await expect(assertSiteAdmin('u1')).rejects.toBeInstanceOf(AuthzError);
+    respond = () => ({ status: 403 });
+    await expect(assertSiteAdmin('u1')).rejects.toBeInstanceOf(AuthzError);
+    respond = () => 'throw';
+    await expect(assertSiteAdmin('u1')).rejects.toBeInstanceOf(AuthzError);
   });
 });

@@ -1,0 +1,915 @@
+import { route } from '@forge/api';
+import { PlatformError, type As, type Method, type Product, type RawRes, type Route } from '../platform/http';
+import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
+import { LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
+import { newId, type Repo, type SampleSetup } from '../store/repo';
+import { PLANS, SAMPLE_GROUP, SAMPLE_LABEL, SAMPLE_SEED, generateSample, type SampleCounts, type SampleRequest, type Step } from './data';
+import { POLICY_TITLE, policyStorage } from './policy';
+import type { SampleProgress, SampleStatus, SampleView } from './types';
+
+/**
+ * "Set up the sample": the judges' install path. Client-driven and resumable, because a Forge resolver has 25 s:
+ *
+ * - sampleStart: callerFrom, Administer Jira (as the caller), then guarded('sample') (once per installation per
+ *   10 minutes), then a plan is recorded (sample_setups, status 'running'). A running or finished setup is returned
+ *   as is, without touching the limiter.
+ * - sampleStep: does the next units of work for about 12 s and records what it created after every unit, so the
+ *   next call resumes from the recorded ids. Only the admin who started the setup can step it.
+ * - sampleStatus: the latest setup, for the home page.
+ *
+ * Everything runs AS THE CALLER (their permissions apply, and they are the actor of every "Approve", which is what
+ * the approval evidence reads), except creating the requests, which runs as the app: an issue's creator counts as
+ * its requester, and a requester's own approval never counts, so the judge must not be the creator.
+ *
+ * Ownership (security-recipes section 5): objects are found again only through the recorded ids or a marker with
+ * this setup's id in their description; a project key in use by anything else is never adopted (RFS2, RFS3... are
+ * tried at the start). The group "Finance (sample)" is reused when it exists (the rules name it).
+ */
+
+export const PROJECT_NAME = 'Refunds (sample)';
+export const SPACE_NAME = 'Rulebook sample';
+export const KEY_BASE = 'RFS';
+export const SPACE_KEY_BASE = 'RBSAMPLE';
+export const ISSUE_BATCH = 25;
+export const STEP_BUDGET_MS = 12_000;
+export const LEASE_MS = 40_000;
+const MAX_KEYS = 9;
+const MAX_NAMES = 5;
+const VALIDATOR_MODULE = 'rulebook-validator';
+const FORGE_VALIDATOR = 'forge:expression-validator';
+const TEMPLATE = 'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking';
+const CF = 'com.atlassian.jira.plugin.system.customfieldtypes';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Types
+
+export type Http = Pick<RawRes, 'ok' | 'status' | 'text'>;
+
+export type SampleDeps = {
+  repo: Repo;
+  prepare?: () => Promise<void>;
+  guarded: <T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>) => Promise<GuardResult<T>>;
+  assertSiteAdmin(accountId: string): Promise<void>;
+  call(as: As, product: Product, method: Method, path: Route, body?: unknown): Promise<Http>;
+  /** Rulebook's app id: picks our validator among the workflow's Forge rules. */
+  appId?: string;
+  now: () => Date;
+  budgetMs?: number;
+};
+
+type FieldKey = 'amount' | 'plan' | 'requestDate';
+
+export type Created = {
+  fields?: Partial<Record<FieldKey, string>>;
+  statuses?: { requested: string; approved: string; paid: string };
+  workflowId?: string;
+  workflowName?: string;
+  transitions?: Record<Step, string>;
+  schemeId?: string;
+  projectId?: string;
+  issueTypeId?: string;
+  schemeAssigned?: boolean;
+  planContextId?: string;
+  screens?: string[];
+  adminRole?: 'added' | 'already' | 'none';
+  groupId?: string;
+  groupAdopted?: boolean;
+  spaceId?: string;
+  spaceKey?: string;
+  spaceCreated?: boolean;
+  spaceHomepageId?: string;
+  pageId?: string;
+  pageTitle?: string;
+  policyId?: string;
+  /** Transitions into Paid that carry the validator. */
+  validatorOn?: number;
+};
+
+export type SampleDetails = {
+  status: SampleStatus;
+  startedBy: string;
+  startedAt: string;
+  seed: number;
+  today: string;
+  /** Index into STEPS of the step to run next. */
+  step: number;
+  created: Created;
+  /** Issue key per request (index = seq - 1), null until created. */
+  issueKeys: (string | null)[];
+  /** A bulk create was sent but its outcome not recorded: find its issues again before creating more. */
+  createInFlight?: boolean;
+  /** Requests whose transitions are all done, in order. */
+  historyDone: number;
+  counts: SampleCounts;
+  error?: string;
+  leaseUntil?: string;
+};
+
+/** A refusal whose message is safe to show. `terminal` ends the setup (status 'failed'); otherwise the next step resumes. */
+export class SampleError extends Error {
+  constructor(message: string, public readonly terminal = false) {
+    super(message);
+    this.name = 'SampleError';
+  }
+}
+
+export const SAMPLE_GENERIC = "Rulebook couldn't set up the sample right now. Try again in a moment.";
+export const OTHER_ADMIN = 'Another admin is setting up the sample. They can finish it from this page.';
+
+type Ctx = {
+  deps: SampleDeps;
+  caller: Caller;
+  setup: SampleSetup;
+  d: SampleDetails;
+  marker: string;
+  requests: SampleRequest[];
+  firstHistoryUnit: boolean;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Platform helpers
+
+async function readJson<T>(res: Http): Promise<T> {
+  try {
+    const t = await res.text();
+    return (t ? JSON.parse(t) : {}) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
+async function ok<T>(c: Ctx | SampleDeps, as: As, product: Product, method: Method, path: Route, what: string, body?: unknown): Promise<T> {
+  const deps = 'deps' in c ? c.deps : c;
+  const res = await deps.call(as, product, method, path, body);
+  if (!res.ok) throw new PlatformError(res.status, what);
+  return readJson<T>(res);
+}
+
+const jira = <T>(c: Ctx, method: Method, path: Route, what: string, body?: unknown) => ok<T>(c, 'user', 'jira', method, path, what, body);
+const wiki = <T>(c: Ctx, method: Method, path: Route, what: string, body?: unknown) => ok<T>(c, 'user', 'confluence', method, path, what, body);
+
+async function save(c: Ctx): Promise<void> {
+  c.setup = await c.deps.repo.recordSample({
+    id: c.setup.id,
+    projectKey: c.setup.projectKey,
+    pageId: c.d.created.pageId ?? '',
+    details: c.d,
+  });
+}
+
+const markerOf = (setupId: string): string => `Created by Rulebook sample setup ${setupId}.`;
+const has = (s: unknown, marker: string): boolean => typeof s === 'string' && s.includes(marker);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Steps. Each run() does one unit and returns true when its step is complete.
+
+const FIELD_SPECS: { key: FieldKey; name: string; type: string; searcherKey: string }[] = [
+  { key: 'amount', name: 'Amount', type: `${CF}:float`, searcherKey: `${CF}:exactnumber` },
+  { key: 'plan', name: 'Customer plan', type: `${CF}:select`, searcherKey: `${CF}:multiselectsearcher` },
+  { key: 'requestDate', name: 'Request date', type: `${CF}:datepicker`, searcherKey: `${CF}:daterange` },
+];
+
+async function stepFields(c: Ctx): Promise<boolean> {
+  const f = (c.d.created.fields ??= {});
+  for (const spec of FIELD_SPECS) {
+    if (f[spec.key]) continue;
+    const found = await jira<{ values?: { id?: string; name?: string; description?: string }[] }>(
+      c, 'GET', route`/rest/api/3/field/search?type=custom&query=${spec.name}&maxResults=50`, 'findField',
+    );
+    const mine = (found.values ?? []).find((v) => v.name === spec.name && has(v.description, c.marker));
+    if (mine?.id) f[spec.key] = mine.id;
+    else {
+      const res = await jira<{ id?: string }>(c, 'POST', route`/rest/api/3/field`, 'createField', {
+        name: spec.name, description: c.marker, type: spec.type, searcherKey: spec.searcherKey,
+      });
+      if (!res.id) throw new PlatformError(0, 'createField');
+      f[spec.key] = res.id;
+    }
+    await save(c);
+  }
+  return true;
+}
+
+type WfTransition = { id?: string; name?: string; type?: string; toStatusReference?: string; links?: unknown[]; validators?: { ruleKey?: string; parameters?: { key?: string; config?: string } }[] };
+type WfRead = {
+  statuses?: { id?: string; name?: string; statusCategory?: string; statusReference?: string; description?: string }[];
+  workflows?: { id?: string; name?: string; description?: string; version?: unknown; statuses?: unknown[]; transitions?: WfTransition[]; startPointLayout?: unknown }[];
+};
+
+const TRANSITION_NAMES: Record<Step, string> = { approve: 'Approve', withdraw: 'Withdraw approval', pay: 'Pay refund', reopen: 'Reopen' };
+
+function adoptWorkflow(c: Ctx, read: WfRead): void {
+  const wf = read.workflows?.[0];
+  const byName = new Map((wf?.transitions ?? []).map((t) => [t.name ?? '', t]));
+  const t = (s: Step) => byName.get(TRANSITION_NAMES[s]);
+  const ids = { approve: t('approve')?.id, withdraw: t('withdraw')?.id, pay: t('pay')?.id, reopen: t('reopen')?.id };
+  const st = { requested: t('withdraw')?.toStatusReference, approved: t('approve')?.toStatusReference, paid: t('pay')?.toStatusReference };
+  if (!wf?.id || !wf.name || Object.values(ids).some((v) => !v) || Object.values(st).some((v) => !v)) {
+    throw new PlatformError(0, 'readWorkflow');
+  }
+  c.d.created.workflowId = wf.id;
+  c.d.created.workflowName = wf.name;
+  c.d.created.transitions = ids as Record<Step, string>;
+  c.d.created.statuses = st as Created['statuses'];
+}
+
+const readWorkflow = (c: Ctx, id: string) => jira<WfRead>(c, 'POST', route`/rest/api/3/workflows`, 'readWorkflow', { workflowIds: [id] });
+
+/** A free name (or our own object under it): base, "base 2", ... Foreign objects under a name are skipped. */
+async function freeName<T>(base: string, find: (name: string) => Promise<T | undefined>, isMine: (o: T) => boolean): Promise<{ name: string; mine?: T }> {
+  for (let i = 1; i <= MAX_NAMES; i++) {
+    const name = i === 1 ? base : `${base} ${i}`;
+    const o = await find(name);
+    if (!o) return { name };
+    if (isMine(o)) return { name, mine: o };
+  }
+  throw new SampleError(`Too many objects named "${base}" already exist in Jira.`, true);
+}
+
+const STATUS_SPECS = [
+  { key: 'requested', name: 'Requested', statusCategory: 'TODO' },
+  { key: 'approved', name: 'Approved', statusCategory: 'IN_PROGRESS' },
+  { key: 'paid', name: 'Paid', statusCategory: 'DONE' },
+] as const;
+
+async function stepWorkflow(c: Ctx): Promise<boolean> {
+  if (c.d.created.workflowId) return true;
+  type Found = { id?: string; name?: string; description?: string };
+  const { name, mine } = await freeName<Found>(
+    `${PROJECT_NAME} workflow (${c.setup.projectKey})`,
+    async (n) => {
+      const r = await jira<{ values?: Found[] }>(c, 'GET', route`/rest/api/3/workflows/search?queryString=${n}&maxResults=50`, 'findWorkflow');
+      return (r.values ?? []).find((v) => v.name === n);
+    },
+    (o) => has(o.description, c.marker),
+  );
+  if (mine?.id) {
+    adoptWorkflow(c, await readWorkflow(c, mine.id));
+    await save(c);
+    return true;
+  }
+  // Reuse global statuses with the exact names (a status is just a name); create the missing ones.
+  const statuses: Record<string, unknown>[] = [];
+  const ref: Record<string, string> = {};
+  for (const s of STATUS_SPECS) {
+    const r = await jira<{ values?: { id?: string; name?: string; statusCategory?: string; scope?: { type?: string } }[] }>(
+      c, 'GET', route`/rest/api/3/statuses/search?searchString=${s.name}&maxResults=50`, 'findStatus',
+    );
+    const hit = (r.values ?? []).find((v) => v.name?.toLowerCase() === s.name.toLowerCase() && (v.scope?.type ?? 'GLOBAL') === 'GLOBAL' && v.id);
+    ref[s.key] = globalThis.crypto.randomUUID();
+    statuses.push(
+      hit
+        ? { id: hit.id, name: hit.name, statusCategory: hit.statusCategory ?? s.statusCategory, statusReference: ref[s.key] }
+        : { name: s.name, statusCategory: s.statusCategory, statusReference: ref[s.key], description: c.marker },
+    );
+  }
+  const link = (from: string) => ({ fromStatusReference: ref[from] });
+  const body = {
+    scope: { type: 'GLOBAL' },
+    statuses,
+    workflows: [{
+      name,
+      description: c.marker,
+      statuses: STATUS_SPECS.map((s) => ({ statusReference: ref[s.key], properties: {} })),
+      transitions: [
+        { id: '1', name: 'Create', type: 'INITIAL', toStatusReference: ref.requested, links: [], properties: {} },
+        { id: '11', name: TRANSITION_NAMES.approve, type: 'DIRECTED', toStatusReference: ref.approved, links: [link('requested')], properties: {} },
+        { id: '21', name: TRANSITION_NAMES.withdraw, type: 'DIRECTED', toStatusReference: ref.requested, links: [link('approved')], properties: {} },
+        // One "Pay refund" from Requested AND Approved: the validator governs both through the destination status.
+        { id: '31', name: TRANSITION_NAMES.pay, type: 'DIRECTED', toStatusReference: ref.paid, links: [link('requested'), link('approved')], properties: {} },
+        { id: '41', name: TRANSITION_NAMES.reopen, type: 'DIRECTED', toStatusReference: ref.requested, links: [link('paid')], properties: {} },
+      ],
+    }],
+  };
+  const res = await c.deps.call('user', 'jira', 'POST', route`/rest/api/3/workflows/create`, body);
+  if (!res.ok) {
+    // A timeout can still have created it: look again under our marker before failing.
+    const again = await jira<{ values?: Found[] }>(c, 'GET', route`/rest/api/3/workflows/search?queryString=${name}&maxResults=50`, 'findWorkflow');
+    const ours = (again.values ?? []).find((v) => v.name === name && has(v.description, c.marker));
+    if (!ours?.id) throw new PlatformError(res.status, 'createWorkflow');
+    adoptWorkflow(c, await readWorkflow(c, ours.id));
+  } else {
+    adoptWorkflow(c, await readJson<WfRead>(res));
+  }
+  await save(c);
+  return true;
+}
+
+async function stepScheme(c: Ctx): Promise<boolean> {
+  if (c.d.created.schemeId) return true;
+  type Scheme = { id?: number | string; name?: string; description?: string };
+  const all: Scheme[] = [];
+  for (let startAt = 0, page = 0; page < 10; page++) {
+    const r = await jira<{ values?: Scheme[]; isLast?: boolean }>(c, 'GET', route`/rest/api/3/workflowscheme?startAt=${String(startAt)}&maxResults=50`, 'listSchemes');
+    const v = r.values ?? [];
+    all.push(...v);
+    startAt += v.length;
+    if (r.isLast !== false || v.length === 0) break;
+  }
+  const { name, mine } = await freeName<Scheme>(
+    `${PROJECT_NAME} scheme (${c.setup.projectKey})`,
+    async (n) => all.find((s) => s.name === n),
+    (o) => has(o.description, c.marker),
+  );
+  if (mine?.id !== undefined) c.d.created.schemeId = String(mine.id);
+  else {
+    const r = await jira<{ id?: number | string }>(c, 'POST', route`/rest/api/3/workflowscheme`, 'createScheme', {
+      name, description: c.marker, defaultWorkflow: c.d.created.workflowName,
+    });
+    if (r.id === undefined) throw new PlatformError(0, 'createScheme');
+    c.d.created.schemeId = String(r.id);
+  }
+  await save(c);
+  return true;
+}
+
+export const KEY_TAKEN = (key: string) => `The project key ${key} was taken meanwhile. Click "Set up the sample" again.`;
+
+async function adoptProject(c: Ctx, idOrKey: string): Promise<void> {
+  const p = await jira<{ id?: string | number; issueTypes?: { id?: string; name?: string; subtask?: boolean }[] }>(
+    c, 'GET', route`/rest/api/3/project/${idOrKey}`, 'getProject',
+  );
+  const types = (p.issueTypes ?? []).filter((t) => !t.subtask && t.id);
+  const task = types.find((t) => t.name === 'Task') ?? types[0];
+  if (p.id === undefined || !task?.id) throw new PlatformError(0, 'getProject');
+  c.d.created.projectId = String(p.id);
+  c.d.created.issueTypeId = task.id;
+}
+
+async function stepProject(c: Ctx): Promise<boolean> {
+  if (c.d.created.projectId) return true;
+  const key = c.setup.projectKey;
+  const existing = await c.deps.call('user', 'jira', 'GET', route`/rest/api/3/project/${key}`);
+  if (existing.ok) {
+    const p = await readJson<{ description?: string }>(existing);
+    if (!has(p.description, c.marker)) throw new SampleError(KEY_TAKEN(key), true); // never adopt a project we didn't create
+    await adoptProject(c, key);
+    await save(c);
+    return true;
+  }
+  if (existing.status !== 404) throw new PlatformError(existing.status, 'getProject');
+  const v = await jira<{ errors?: Record<string, string> }>(c, 'GET', route`/rest/api/3/projectvalidate/key?key=${key}`, 'validateKey');
+  if (v.errors && Object.keys(v.errors).length) throw new SampleError(KEY_TAKEN(key), true);
+  const nameRes = await c.deps.call('user', 'jira', 'GET', route`/rest/api/3/projectvalidate/validProjectName?name=${PROJECT_NAME}`);
+  let name = PROJECT_NAME;
+  if (nameRes.ok) {
+    const t = (await nameRes.text()).trim();
+    const parsed = t.startsWith('"') ? (JSON.parse(t) as string) : t;
+    if (parsed && parsed.length <= 80) name = parsed;
+  }
+  const created = await jira<{ id?: string | number }>(c, 'POST', route`/rest/api/3/project`, 'createProject', {
+    key,
+    name,
+    projectTypeKey: 'business',
+    projectTemplateKey: TEMPLATE,
+    leadAccountId: c.caller.accountId,
+    assigneeType: 'UNASSIGNED',
+    description: `Sample refund requests for trying Rulebook. You can delete this project when you are done. ${c.marker}`,
+  });
+  if (created.id === undefined) throw new PlatformError(0, 'createProject');
+  await adoptProject(c, String(created.id));
+  await save(c);
+  return true;
+}
+
+/** Before any issue exists, so no status migration is needed. */
+async function stepAssignScheme(c: Ctx): Promise<boolean> {
+  if (c.d.created.schemeAssigned) return true;
+  const { projectId, schemeId } = c.d.created;
+  const cur = await jira<{ values?: { workflowScheme?: { id?: number | string } }[] }>(
+    c, 'GET', route`/rest/api/3/workflowscheme/project?projectId=${projectId!}`, 'getProjectScheme',
+  );
+  if (String(cur.values?.[0]?.workflowScheme?.id ?? '') !== schemeId) {
+    await jira(c, 'PUT', route`/rest/api/3/workflowscheme/project`, 'assignScheme', { workflowSchemeId: schemeId, projectId });
+  }
+  c.d.created.schemeAssigned = true;
+  await save(c);
+  return true;
+}
+
+/** "Customer plan" options live in a context scoped to the sample project (the field's global context can't be removed). */
+async function stepPlanContext(c: Ctx): Promise<boolean> {
+  const fid = c.d.created.fields!.plan!;
+  if (!c.d.created.planContextId) {
+    const list = await jira<{ values?: { id?: string; description?: string; isGlobalContext?: boolean }[] }>(
+      c, 'GET', route`/rest/api/3/field/${fid}/context?maxResults=100`, 'listContexts',
+    );
+    const mine = (list.values ?? []).find((v) => !v.isGlobalContext && has(v.description, c.marker));
+    if (mine?.id) c.d.created.planContextId = mine.id;
+    else {
+      const r = await jira<{ id?: string }>(c, 'POST', route`/rest/api/3/field/${fid}/context`, 'createContext', {
+        name: PROJECT_NAME, description: c.marker, projectIds: [c.d.created.projectId], issueTypeIds: [],
+      });
+      if (!r.id) throw new PlatformError(0, 'createContext');
+      c.d.created.planContextId = r.id;
+    }
+    await save(c);
+  }
+  const ctx = c.d.created.planContextId;
+  const opts = await jira<{ values?: { value?: string }[] }>(c, 'GET', route`/rest/api/3/field/${fid}/context/${ctx}/option?maxResults=100`, 'listOptions');
+  const have = new Set((opts.values ?? []).map((o) => o.value));
+  const missing = PLANS.filter((p) => !have.has(p));
+  if (missing.length) {
+    await jira(c, 'POST', route`/rest/api/3/field/${fid}/context/${ctx}/option`, 'addOptions', {
+      options: missing.map((value) => ({ value, disabled: false })),
+    });
+  }
+  return true;
+}
+
+/** Adds the three fields to the project's own screens (the template names them "<KEY>: ..."), never to shared ones. */
+async function stepScreens(c: Ctx): Promise<boolean> {
+  const pid = c.d.created.projectId!;
+  const key = c.setup.projectKey;
+  const its = await jira<{ values?: { issueTypeScreenScheme?: { id?: string } }[] }>(
+    c, 'GET', route`/rest/api/3/issuetypescreenscheme/project?projectId=${pid}`, 'getScreenScheme',
+  );
+  const itsId = its.values?.[0]?.issueTypeScreenScheme?.id;
+  if (!itsId) throw new PlatformError(0, 'getScreenScheme');
+  const maps = await jira<{ values?: { screenSchemeId?: string }[] }>(
+    c, 'GET', route`/rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=${itsId}`, 'getScreenSchemeMapping',
+  );
+  const screenIds = new Set<string>();
+  for (const ssId of new Set((maps.values ?? []).map((m) => m.screenSchemeId).filter((x): x is string => !!x))) {
+    const ss = await jira<{ values?: { screens?: Record<string, number | string> }[] }>(c, 'GET', route`/rest/api/3/screenscheme?id=${ssId}`, 'getScreens');
+    for (const sid of Object.values(ss.values?.[0]?.screens ?? {})) screenIds.add(String(sid));
+  }
+  const fieldIds = FIELD_SPECS.map((s) => c.d.created.fields![s.key]!);
+  const done: string[] = [];
+  for (const sid of screenIds) {
+    const sc = await jira<{ values?: { name?: string }[] }>(c, 'GET', route`/rest/api/3/screens?id=${sid}`, 'getScreen');
+    if (!sc.values?.[0]?.name?.startsWith(`${key}:`)) continue;
+    const tabs = await jira<{ id?: number | string }[]>(c, 'GET', route`/rest/api/3/screens/${sid}/tabs`, 'getTabs');
+    const tab = Array.isArray(tabs) && tabs[0]?.id !== undefined ? String(tabs[0].id) : '';
+    if (!tab) continue;
+    const on = await jira<{ id?: string }[]>(c, 'GET', route`/rest/api/3/screens/${sid}/tabs/${tab}/fields`, 'getTabFields');
+    const present = new Set((Array.isArray(on) ? on : []).map((f) => f.id));
+    for (const fid of fieldIds) {
+      if (!present.has(fid)) await jira(c, 'POST', route`/rest/api/3/screens/${sid}/tabs/${tab}/fields`, 'addScreenField', { fieldId: fid });
+    }
+    done.push(sid);
+  }
+  if (!done.length) throw new SampleError("Rulebook couldn't find the sample project's own screens, so its fields can't be shown.");
+  c.d.created.screens = done;
+  return true;
+}
+
+/** The project's Administrators role: drafting and approving rules needs Administer projects on the project. */
+async function stepAccess(c: Ctx): Promise<boolean> {
+  const pid = c.d.created.projectId!;
+  const roles = await jira<Record<string, string>>(c, 'GET', route`/rest/api/3/project/${pid}/role`, 'getRoles');
+  const roleId = /\/role\/(\d+)$/.exec(roles.Administrators ?? '')?.[1];
+  if (!roleId) {
+    c.d.created.adminRole = 'none';
+    return true;
+  }
+  const role = await jira<{ actors?: { actorUser?: { accountId?: string } }[] }>(c, 'GET', route`/rest/api/3/project/${pid}/role/${roleId}`, 'getRole');
+  if ((role.actors ?? []).some((a) => a.actorUser?.accountId === c.caller.accountId)) c.d.created.adminRole = 'already';
+  else {
+    await jira(c, 'POST', route`/rest/api/3/project/${pid}/role/${roleId}`, 'addRoleActor', { user: [c.caller.accountId] });
+    c.d.created.adminRole = 'added';
+  }
+  return true;
+}
+
+async function stepGroup(c: Ctx): Promise<boolean> {
+  if (!c.d.created.groupId) {
+    const g = await jira<{ values?: { groupId?: string; name?: string }[] }>(c, 'GET', route`/rest/api/3/group/bulk?groupName=${SAMPLE_GROUP}`, 'findGroup');
+    const hit = (g.values ?? []).find((x) => x.name === SAMPLE_GROUP && x.groupId);
+    if (hit?.groupId) {
+      c.d.created.groupId = hit.groupId;
+      c.d.created.groupAdopted = true;
+    } else {
+      const r = await jira<{ groupId?: string }>(c, 'POST', route`/rest/api/3/group`, 'createGroup', { name: SAMPLE_GROUP });
+      if (!r.groupId) throw new PlatformError(0, 'createGroup');
+      c.d.created.groupId = r.groupId;
+      c.d.created.groupAdopted = false;
+    }
+    await save(c);
+  }
+  const mine = await jira<{ groupId?: string }[]>(c, 'GET', route`/rest/api/3/user/groups?accountId=${c.caller.accountId}`, 'getMyGroups');
+  if (!(Array.isArray(mine) ? mine : []).some((g) => g.groupId === c.d.created.groupId)) {
+    await jira(c, 'POST', route`/rest/api/3/group/user?groupId=${c.d.created.groupId!}`, 'addGroupMember', { accountId: c.caller.accountId });
+  }
+  return true;
+}
+
+type Space = { id?: string; key?: string; homepageId?: string; description?: { plain?: { value?: string } } };
+
+async function chooseSpace(c: Ctx): Promise<void> {
+  const cr = c.d.created;
+  for (let i = 1; i <= MAX_NAMES; i++) {
+    const key = i === 1 ? SPACE_KEY_BASE : `${SPACE_KEY_BASE}${i}`;
+    const look = await wiki<{ results?: Space[] }>(c, 'GET', route`/wiki/api/v2/spaces?keys=${key}&description-format=plain`, 'findSpace');
+    const s = look.results?.[0];
+    if (s) {
+      if (!has(s.description?.plain?.value, c.marker)) continue;
+      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceHomepageId: s.homepageId, spaceCreated: true });
+      return;
+    }
+    const res = await c.deps.call('user', 'confluence', 'POST', route`/wiki/api/v2/spaces`, {
+      name: SPACE_NAME, key, description: { value: `Sample policy for trying Rulebook. ${c.marker}`, representation: 'plain' },
+    });
+    if (res.ok) {
+      const sp = await readJson<Space>(res);
+      if (!sp.id) throw new PlatformError(0, 'createSpace');
+      Object.assign(cr, { spaceId: sp.id, spaceKey: sp.key ?? key, spaceHomepageId: sp.homepageId, spaceCreated: true });
+      return;
+    }
+    if (res.status === 401 || res.status === 403) break; // can't create spaces: use one we can write in
+    if (res.status !== 400 && res.status !== 409) throw new PlatformError(res.status, 'createSpace');
+  }
+  const list = await wiki<{ results?: Space[] }>(c, 'GET', route`/wiki/api/v2/spaces?type=global&status=current&limit=25`, 'listSpaces');
+  for (const s of list.results ?? []) {
+    if (!s.id) continue;
+    const ops = await wiki<{ operations?: { operation?: string; targetType?: string }[] }>(c, 'GET', route`/wiki/api/v2/spaces/${s.id}/operations`, 'spaceOps');
+    if ((ops.operations ?? []).some((o) => o.operation === 'create' && o.targetType === 'page')) {
+      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceCreated: false });
+      return;
+    }
+  }
+  throw new SampleError("You can't create a Confluence space or a page in one, so Rulebook can't write the sample policy page.");
+}
+
+async function stepPage(c: Ctx): Promise<boolean> {
+  const cr = c.d.created;
+  if (!cr.spaceId) {
+    await chooseSpace(c);
+    await save(c);
+    return false; // the page next, in its own unit
+  }
+  if (!cr.pageId) {
+    const titles = cr.spaceCreated ? [POLICY_TITLE] : [POLICY_TITLE, `${POLICY_TITLE} (${c.setup.projectKey})`];
+    let title = titles[titles.length - 1];
+    for (const t of titles) {
+      const found = await wiki<{ results?: { id?: string }[] }>(c, 'GET', route`/wiki/api/v2/pages?space-id=${cr.spaceId}&title=${t}&status=current`, 'findPage');
+      const id = found.results?.[0]?.id;
+      // In our own space a page with this title is ours (from an attempt that timed out). In a shared space, the
+      // plain title may belong to someone else: then the project-suffixed title is used.
+      if (id && (cr.spaceCreated || t !== POLICY_TITLE)) {
+        cr.pageId = id;
+        cr.pageTitle = t;
+        break;
+      }
+      if (!id) {
+        title = t;
+        break;
+      }
+    }
+    if (!cr.pageId) {
+      const p = await wiki<{ id?: string }>(c, 'POST', route`/wiki/api/v2/pages`, 'createPage', {
+        spaceId: cr.spaceId,
+        status: 'current',
+        title,
+        ...(cr.spaceHomepageId ? { parentId: cr.spaceHomepageId } : {}),
+        body: { representation: 'storage', value: policyStorage() },
+      });
+      if (!p.id) throw new PlatformError(0, 'createPage');
+      cr.pageId = p.id;
+      cr.pageTitle = title;
+    }
+    await save(c);
+  }
+  if (!cr.policyId) {
+    // Link the policy to the sample project now, so the byline knows its project before any rule is drafted.
+    const existing = await c.deps.repo.getPolicyByPage(cr.pageId);
+    const policy = await c.deps.repo.upsertPolicy({
+      id: existing?.id ?? newId(),
+      pageId: cr.pageId,
+      spaceKey: cr.spaceKey ?? existing?.spaceKey ?? '',
+      title: cr.pageTitle ?? POLICY_TITLE,
+      currentVersion: existing?.currentVersion ?? 0,
+      ownerAccountId: existing?.ownerAccountId ?? c.caller.accountId,
+      createdAt: existing?.createdAt ?? c.deps.now().toISOString(),
+      projectKey: c.setup.projectKey,
+    });
+    cr.policyId = policy.id;
+    await save(c);
+  }
+  return true;
+}
+
+const adf = (text: string) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+
+function issueFields(c: Ctx, r: SampleRequest): Record<string, unknown> {
+  const f = c.d.created.fields!;
+  return {
+    project: { id: c.d.created.projectId },
+    issuetype: { id: c.d.created.issueTypeId },
+    summary: r.summary,
+    labels: [SAMPLE_LABEL],
+    description: adf(`Sample data created by Rulebook. ${r.customer} (${r.plan} plan) asked for a refund: ${r.reason.toLowerCase()}.`),
+    [f.amount!]: r.amount,
+    [f.plan!]: { value: r.plan },
+    [f.requestDate!]: r.requestDate,
+    ...(r.requesterIsJudge ? { reporter: { accountId: c.caller.accountId } } : {}),
+  };
+}
+
+const REF_IN_SUMMARY = /\((R-\d+)\)$/;
+
+/** Issue keys of the sample's issues in our project, found again by the reference in their summary. */
+async function reconcileIssues(c: Ctx): Promise<void> {
+  const byRef = new Map(c.requests.map((r) => [r.ref, r.seq - 1]));
+  let token: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const r = await jira<{ issues?: { key?: string; fields?: { summary?: string } }[]; nextPageToken?: string }>(
+      c, 'POST', route`/rest/api/3/search/jql`, 'findIssues', {
+        jql: `project = ${c.d.created.projectId} AND labels = "${SAMPLE_LABEL}" ORDER BY created ASC`,
+        fields: ['summary'],
+        maxResults: 100,
+        ...(token ? { nextPageToken: token } : {}),
+      },
+    );
+    for (const i of r.issues ?? []) {
+      const ref = REF_IN_SUMMARY.exec(i.fields?.summary ?? '')?.[1];
+      const idx = ref !== undefined ? byRef.get(ref) : undefined;
+      if (idx !== undefined && i.key && !c.d.issueKeys[idx]) c.d.issueKeys[idx] = i.key;
+    }
+    token = r.nextPageToken;
+    if (!token) return;
+  }
+}
+
+async function stepIssues(c: Ctx): Promise<boolean> {
+  if (c.d.createInFlight) {
+    await reconcileIssues(c);
+    c.d.createInFlight = false;
+    await save(c);
+  }
+  const batch = c.requests.filter((r) => !c.d.issueKeys[r.seq - 1]).slice(0, ISSUE_BATCH);
+  if (!batch.length) return true;
+  c.d.createInFlight = true;
+  await save(c);
+  // As the app: the judge must not be the creator (a requester's own approval never counts).
+  const res = await c.deps.call('app', 'jira', 'POST', route`/rest/api/3/issue/bulk`, { issueUpdates: batch.map((r) => ({ fields: issueFields(c, r) })) });
+  const body = await readJson<{ issues?: { key?: string }[]; errors?: { status?: number }[] }>(res);
+  const issues = body.issues ?? [];
+  if (res.ok && !(body.errors ?? []).length && issues.length === batch.length && issues.every((i) => i.key)) {
+    batch.forEach((r, i) => (c.d.issueKeys[r.seq - 1] = issues[i].key!));
+  } else {
+    await reconcileIssues(c);
+    if (batch.some((r) => !c.d.issueKeys[r.seq - 1])) {
+      c.d.createInFlight = false;
+      await save(c);
+      throw new PlatformError(body.errors?.[0]?.status ?? res.status, 'createIssues');
+    }
+  }
+  c.d.createInFlight = false;
+  await save(c);
+  return c.d.issueKeys.every(Boolean);
+}
+
+async function statusChanges(c: Ctx, key: string): Promise<number> {
+  const r = await jira<{ values?: { items?: { field?: string; fieldId?: string }[] }[] }>(
+    c, 'GET', route`/rest/api/3/issue/${key}/changelog?maxResults=100`, 'getChangelog',
+  );
+  return (r.values ?? []).reduce((n, v) => n + (v.items ?? []).filter((i) => i.fieldId === 'status' || i.field === 'status').length, 0);
+}
+
+/** One request's transitions, as the caller, in order (so "late" approvals really come after the payment). */
+async function stepHistory(c: Ctx): Promise<boolean> {
+  const i = c.d.historyDone;
+  if (i >= c.requests.length) return true;
+  const r = c.requests[i];
+  const key = c.d.issueKeys[i];
+  if (!key) throw new PlatformError(0, 'missingIssue');
+  if (r.steps.length) {
+    // Only the first request of a call can be half done (progress is recorded after every request).
+    const done = c.firstHistoryUnit ? await statusChanges(c, key) : 0;
+    for (const s of r.steps.slice(done)) {
+      await jira(c, 'POST', route`/rest/api/3/issue/${key}/transitions`, 'transition', { transition: { id: c.d.created.transitions![s] } });
+    }
+  }
+  c.firstHistoryUnit = false;
+  c.d.historyDone = i + 1;
+  await save(c);
+  return c.d.historyDone >= c.requests.length;
+}
+
+/** Last, so the seeded history is not checked (and no seeding decision is logged): our check on every transition into Paid. */
+async function stepValidator(c: Ctx): Promise<boolean> {
+  const wid = c.d.created.workflowId!;
+  const caps = await jira<{ forgeRules?: { ruleKey?: string; id?: string }[] }>(
+    c, 'GET', route`/rest/api/3/workflows/capabilities?workflowId=${wid}`, 'getCapabilities',
+  );
+  const rule = (caps.forgeRules ?? []).find(
+    (r) => r.ruleKey === FORGE_VALIDATOR && !!r.id?.endsWith(`/static/${VALIDATOR_MODULE}`) && (!c.deps.appId || r.id.includes(c.deps.appId)),
+  );
+  if (!rule?.id) throw new SampleError("Rulebook's policy check isn't offered for this workflow yet. Try again in a minute.");
+  const read = await readWorkflow(c, wid);
+  const wf = read.workflows?.[0];
+  if (!wf?.id) throw new PlatformError(0, 'readWorkflow');
+  const paid = c.d.created.statuses!.paid;
+  let on = 0;
+  let changed = false;
+  for (const t of wf.transitions ?? []) {
+    if (t.toStatusReference !== paid) continue;
+    on++;
+    if (!(t.validators ?? []).some((v) => v.parameters?.key === rule.id)) {
+      t.validators = [...(t.validators ?? []), { ruleKey: FORGE_VALIDATOR, parameters: { key: rule.id, config: '{}' } }];
+      changed = true;
+    }
+  }
+  if (changed) {
+    await jira(c, 'POST', route`/rest/api/3/workflows/update`, 'attachValidator', {
+      statuses: (read.statuses ?? []).map((s) => ({
+        id: s.id, name: s.name, statusCategory: s.statusCategory, statusReference: s.statusReference, description: s.description ?? '',
+      })),
+      workflows: [{ id: wf.id, version: wf.version, description: wf.description ?? '', statuses: wf.statuses, transitions: wf.transitions, startPointLayout: wf.startPointLayout }],
+    });
+  }
+  c.d.created.validatorOn = on;
+  return true;
+}
+
+type StepDef = { key: string; label: (d: SampleDetails) => string; run: (c: Ctx) => Promise<boolean> };
+
+const n = (d: SampleDetails) => d.issueKeys.length;
+export const STEPS: StepDef[] = [
+  { key: 'fields', label: () => 'Creating the fields Amount, Customer plan and Request date', run: stepFields },
+  { key: 'workflow', label: () => 'Creating the workflow Requested, Approved, Paid', run: stepWorkflow },
+  { key: 'scheme', label: () => 'Creating the workflow scheme', run: stepScheme },
+  { key: 'project', label: () => `Creating the project ${PROJECT_NAME}`, run: stepProject },
+  { key: 'assignScheme', label: () => 'Giving the project its workflow', run: stepAssignScheme },
+  { key: 'planContext', label: () => 'Adding the customer plans', run: stepPlanContext },
+  { key: 'screens', label: () => 'Showing the fields on the project screens', run: stepScreens },
+  { key: 'access', label: () => 'Making you an admin of the sample project', run: stepAccess },
+  { key: 'group', label: () => `Adding you to ${SAMPLE_GROUP}`, run: stepGroup },
+  { key: 'page', label: () => 'Writing the policy page in Confluence', run: stepPage },
+  { key: 'issues', label: (d) => `Creating sample requests (${d.issueKeys.filter(Boolean).length} of ${n(d)})`, run: stepIssues },
+  { key: 'history', label: (d) => `Recording approvals and payments (${d.historyDone} of ${n(d)})`, run: stepHistory },
+  { key: 'validator', label: () => 'Attaching the Rulebook check to "Pay refund"', run: stepValidator },
+];
+const CONFIG_STEPS = STEPS.findIndex((s) => s.key === 'issues');
+
+// ---------------------------------------------------------------------------------------------------------------
+// Views
+
+export function progressOf(d: SampleDetails): SampleProgress {
+  const total = CONFIG_STEPS + 2 * n(d) + 1;
+  if (d.status === 'done') return { done: total, total, label: 'The sample is ready' };
+  const done = Math.min(d.step, CONFIG_STEPS) + d.issueKeys.filter(Boolean).length + d.historyDone + (d.step > STEPS.length - 1 ? 1 : 0);
+  return { done: Math.min(done, total), total, label: STEPS[d.step]?.label(d) ?? 'Finishing' };
+}
+
+export function viewOf(s: SampleSetup): SampleView {
+  const d = s.details as SampleDetails;
+  const cr = d.created ?? {};
+  const links: SampleView['links'] = {};
+  if (cr.projectId) links.project = `/browse/${s.projectKey}`;
+  if (cr.pageId && cr.spaceKey) links.page = `/wiki/spaces/${cr.spaceKey}/pages/${cr.pageId}`;
+  const { scenarios: _s, ...counts } = d.counts;
+  return {
+    setupId: s.id,
+    status: d.status,
+    projectKey: s.projectKey,
+    progress: progressOf(d),
+    ...(d.error ? { error: d.error } : {}),
+    ...(Object.keys(links).length ? { links } : {}),
+    counts,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Resolvers
+
+async function pickKey(deps: SampleDeps): Promise<string> {
+  for (let i = 1; i <= MAX_KEYS; i++) {
+    const key = i === 1 ? KEY_BASE : `${KEY_BASE}${i}`;
+    if (await deps.repo.getSample(key)) continue; // a key an earlier setup of ours already recorded
+    const v = await ok<{ errors?: Record<string, string> }>(deps, 'user', 'jira', 'GET', route`/rest/api/3/projectvalidate/key?key=${key}`, 'validateKey');
+    if (!v.errors || Object.keys(v.errors).length === 0) return key;
+  }
+  throw new SampleError(`The project keys ${KEY_BASE} to ${KEY_BASE}${MAX_KEYS} are all in use.`);
+}
+
+const isActive = (s: SampleSetup | null): s is SampleSetup => {
+  const st = (s?.details as SampleDetails | undefined)?.status;
+  return st === 'running' || st === 'done';
+};
+
+export async function sampleStart(_input: unknown, context: unknown, deps: SampleDeps): Promise<SampleView> {
+  const caller = callerFrom(context as Record<string, any>);
+  await deps.assertSiteAdmin(caller.accountId); // before the limiter: a refused caller costs nothing
+  await deps.prepare?.();
+  const latest = await deps.repo.getSample();
+  if (isActive(latest)) {
+    const d = latest.details as SampleDetails;
+    if (d.status === 'running' && d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
+    return viewOf(latest);
+  }
+  const res = await deps.guarded({ user: caller.accountId }, 'sample', async () => {
+    const projectKey = await pickKey(deps);
+    const now = deps.now();
+    const today = now.toISOString().slice(0, 10);
+    const sample = generateSample(SAMPLE_SEED, today);
+    const details: SampleDetails = {
+      status: 'running',
+      startedBy: caller.accountId,
+      startedAt: now.toISOString(),
+      seed: SAMPLE_SEED,
+      today,
+      step: 0,
+      created: {},
+      issueKeys: sample.requests.map(() => null),
+      historyDone: 0,
+      counts: sample.counts,
+    };
+    return deps.repo.recordSample({ id: newId(), projectKey, pageId: '', details });
+  });
+  return viewOf(res as SampleSetup);
+}
+
+function messageOf(e: unknown, label: string): string {
+  if (e instanceof SampleError) return e.message;
+  if (e instanceof PlatformError) {
+    const who = /Space|Page/.test(e.what) ? 'Confluence' : 'Jira';
+    return e.status
+      ? `Setup paused at "${label}": ${who} answered HTTP ${e.status}. Click "Continue setup" to resume.`
+      : `Setup paused at "${label}": ${who} gave an unexpected answer. Click "Continue setup" to resume.`;
+  }
+  return `Setup paused at "${label}". Click "Continue setup" to resume.`;
+}
+
+export async function sampleStep(input: unknown, context: unknown, deps: SampleDeps): Promise<SampleView> {
+  const caller = callerFrom(context as Record<string, any>);
+  const setupId = (input as { setupId?: unknown } | null)?.setupId;
+  if (typeof setupId !== 'string' || !/^[0-9a-f-]{36}$/i.test(setupId)) throw new AuthzError();
+  await deps.prepare?.();
+  const latest = await deps.repo.getSample();
+  if (!latest || latest.id !== setupId) throw new AuthzError();
+  const d = latest.details as SampleDetails;
+  if (d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
+  if (d.status !== 'running') return viewOf(latest);
+  const now = deps.now();
+  if (d.leaseUntil && Date.parse(d.leaseUntil) > now.getTime()) return { ...viewOf(latest), busy: true };
+
+  const c: Ctx = {
+    deps, caller, setup: latest, d, marker: markerOf(latest.id), requests: generateSample(d.seed, d.today).requests, firstHistoryUnit: true,
+  };
+  d.error = undefined;
+  d.leaseUntil = new Date(now.getTime() + LEASE_MS).toISOString();
+  await save(c);
+  const started = Date.now();
+  const budget = deps.budgetMs ?? STEP_BUDGET_MS;
+  try {
+    // At least one unit per call, then more while the budget lasts.
+    for (let first = true; d.step < STEPS.length && (first || Date.now() - started < budget); first = false) {
+      if (await STEPS[d.step].run(c)) d.step++;
+      if (d.step >= STEPS.length) d.status = 'done';
+      await save(c);
+    }
+  } catch (e) {
+    if (isConsentError(e)) {
+      d.leaseUntil = undefined;
+      await save(c);
+      throw e; // the platform asks the user to allow access, then the next step resumes
+    }
+    d.error = messageOf(e, STEPS[d.step]?.label(d) ?? 'Finishing');
+    if (e instanceof SampleError && e.terminal) d.status = 'failed';
+    if (!(e instanceof SampleError || e instanceof PlatformError)) console.error(`sample step failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+    else console.warn(`sample step ${STEPS[d.step]?.key} stopped: ${e instanceof PlatformError ? `${e.what} ${e.status}` : 'refused'}`);
+  }
+  d.leaseUntil = undefined;
+  await save(c);
+  return viewOf(c.setup);
+}
+
+export async function sampleStatus(_input: unknown, context: unknown, deps: SampleDeps): Promise<SampleView | null> {
+  callerFrom(context as Record<string, any>);
+  await deps.prepare?.();
+  const latest = await deps.repo.getSample();
+  return latest ? viewOf(latest) : null;
+}
+
+/** The whole setup in one go (tests and scripts): start, then steps until it is no longer running. */
+export async function setupSample(context: unknown, deps: SampleDeps, maxSteps = 500): Promise<{ projectKey: string; pageId: string; requests: number }> {
+  let v = await sampleStart({}, context, deps);
+  for (let i = 0; v.status === 'running' && i < maxSteps; i++) {
+    v = await sampleStep({ setupId: v.setupId }, context, deps);
+    if (v.error && v.status === 'running') throw new SampleError(v.error);
+  }
+  if (v.status !== 'done') throw new SampleError(v.error ?? SAMPLE_GENERIC);
+  const s = await deps.repo.getSample(v.projectKey);
+  return { projectKey: v.projectKey, pageId: s?.pageId ?? '', requests: (s?.details as SampleDetails).issueKeys.length };
+}
+
+export type SampleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** `(req) => SampleResult<T>`: refusals keep their plain message; anything else becomes the generic one. */
+export function sampleResolver<T>(
+  fn: (input: unknown, context: unknown, deps: SampleDeps) => Promise<T>,
+  depsFactory: () => SampleDeps,
+): (req: { payload?: unknown; context?: unknown }) => Promise<SampleResult<T>> {
+  return async (req) => {
+    try {
+      return { ok: true, data: await fn(req?.payload ?? {}, req?.context, depsFactory()) };
+    } catch (e) {
+      if (isConsentError(e)) throw e;
+      if (e instanceof AuthzError || e instanceof LimitError || e instanceof SampleError) return { ok: false, error: e.message };
+      console.error(`sample resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      return { ok: false, error: SAMPLE_GENERIC };
+    }
+  };
+}

@@ -1,5 +1,5 @@
 import { invoke } from '@forge/bridge';
-import type { AdminProject, ApproveResult, DraftResult, DraftStatus, PolicyState, Result, RulePatch, RuleView } from './types';
+import type { AdminProject, ApproveResult, DraftResult, DraftStatus, PolicyState, Result, RulePatch, RuleView, SampleView } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
 
@@ -24,4 +24,7 @@ export const api = {
   approveRules: (pageId: string, projectKey: string, ruleIds: string[]) =>
     call<ApproveResult>('approveRules', { pageId, projectKey, ruleIds }),
   draftWithoutRovo: (pageId: string, projectKey: string) => call<DraftResult>('draftWithoutRovo', { pageId, projectKey }),
+  sampleStatus: () => call<SampleView | null>('sampleStatus'),
+  sampleStart: () => call<SampleView>('sampleStart'),
+  sampleStep: (setupId: string) => call<SampleView>('sampleStep', { setupId }),
 };

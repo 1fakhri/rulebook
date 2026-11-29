@@ -18,7 +18,7 @@ export class PlatformError extends Error {
 }
 
 type Res = { ok: boolean; status: number; json(): Promise<unknown> };
-type Route = Parameters<ReturnType<typeof api.asApp>['requestJira']>[0];
+export type Route = Parameters<ReturnType<typeof api.asApp>['requestJira']>[0];
 
 export function jira(as: As, path: Route): Promise<Res> {
   return (as === 'user' ? api.asUser() : api.asApp()).requestJira(path) as Promise<Res>;
@@ -31,6 +31,21 @@ export function jiraPost(as: As, path: Route, body: unknown): Promise<Res> {
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }) as Promise<Res>;
+}
+
+export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+export type Product = 'jira' | 'confluence';
+export type RawRes = Res & { text(): Promise<string> };
+
+/** Any method with an optional JSON body (sample setup writes configuration through this). */
+export function request(as: As, product: Product, method: Method, path: Route, body?: unknown): Promise<RawRes> {
+  const client = as === 'user' ? api.asUser() : api.asApp();
+  const init = {
+    method,
+    headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  };
+  return (product === 'jira' ? client.requestJira(path, init) : client.requestConfluence(path, init)) as Promise<RawRes>;
 }
 
 export function confluence(as: As, path: Route): Promise<Res> {

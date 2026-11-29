@@ -455,3 +455,29 @@ button.rb-chip:focus-visible,
   width: 0;
   min-width: 100%;
 }
+
+/* Sample setup panel (Jira global page) */
+.rb-sample {
+  max-width: 560px;
+  padding: var(--ds-space-200);
+  border: var(--ds-border-width) solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+  background: var(--ds-surface-raised);
+  box-shadow: var(--ds-shadow-raised);
+}
+.rb-progress {
+  height: var(--ds-space-075);
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-background-neutral);
+  overflow: hidden;
+}
+.rb-progress-fill {
+  height: 100%;
+  background: var(--ds-background-brand-bold);
+  transition: width 300ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-progress-fill {
+    transition: none;
+  }
+}

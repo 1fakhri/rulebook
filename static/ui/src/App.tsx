@@ -6,6 +6,7 @@ import { Placeholder } from './views/Placeholder';
 // One bundle per surface: the byline popup doesn't download the editor.
 const Byline = lazy(() => import('./views/Byline').then((m) => ({ default: m.Byline })));
 const Editor = lazy(() => import('./views/Editor').then((m) => ({ default: m.Editor })));
+const SampleSetup = lazy(() => import('./components/SampleSetup').then((m) => ({ default: m.SampleSetup })));
 
 const PLACEHOLDERS: Record<string, { title: string; line: string }> = {
   'jira:globalPage': { title: 'Rulebook', line: 'Home: your approved policies and what they enforce across Jira projects.' },
@@ -32,6 +33,20 @@ export function App({ host }: { host: Host }) {
       <Suspense fallback={fallback}>
         <Editor host={host} />
       </Suspense>
+    );
+  }
+  if (host.extensionType === 'jira:globalPage') {
+    // Placeholder home until Task 11; the sample setup trigger is its own component.
+    const home = PLACEHOLDERS['jira:globalPage'];
+    return (
+      <>
+        <Placeholder title={home.title} line={home.line} />
+        <div style={{ padding: '0 var(--ds-space-200) var(--ds-space-200)' }}>
+          <Suspense fallback={fallback}>
+            <SampleSetup siteUrl={host.siteUrl} />
+          </Suspense>
+        </div>
+      </>
     );
   }
   const v = PLACEHOLDERS[host.extensionType] ?? { title: 'Rulebook', line: 'This view is not available here.' };

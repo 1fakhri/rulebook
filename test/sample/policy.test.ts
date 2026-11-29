@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { parseSentence, type FieldCatalog, type TransitionCatalog } from '../../src/domain/parseFallback';
+import { splitSentences } from '../../src/domain/sentences';
+import { SAMPLE_GROUP, sampleRule } from '../../src/sample/data';
+import { POLICY_SENTENCES, policyStorage } from '../../src/sample/policy';
+import { fallbackCandidates } from '../../src/resolvers/editor';
+
+// The sample's own catalog, as the catalogs read it after setup (Request date is a date field: not in the catalog).
+const FIELDS: FieldCatalog = [
+  { id: 'customfield_20001', name: 'Amount', type: 'number' },
+  { id: 'customfield_20002', name: 'Customer plan', type: 'option' },
+  { id: 'customfield_10071', name: 'Amount', type: 'text' }, // a site may already have a text "Amount"
+  { id: 'summary', name: 'Summary', type: 'text' },
+];
+const TRANSITIONS: TransitionCatalog = [
+  { id: '11', name: 'Approve', toStatusId: '10022' },
+  { id: '21', name: 'Withdraw approval', toStatusId: '10023' },
+  { id: '31', name: 'Pay refund', toStatusId: '10400' },
+  { id: '41', name: 'Reopen', toStatusId: '10023' },
+];
+const GROUPS = ['jira-admins-site', SAMPLE_GROUP, 'Finance'];
+const opts = { groups: GROUPS, projectKey: 'RFS' };
+
+describe('sample policy page', () => {
+  const sentences = splitSentences(policyStorage());
+
+  it('splits into exactly the six sentences, in order', () => {
+    expect(sentences.map((s) => s.text)).toEqual(POLICY_SENTENCES.map((s) => s.text));
+  });
+
+  it('each sentence maps to a rule or goes to needs-a-human as tagged', () => {
+    const outcome = sentences.map((s) => (parseSentence(s, FIELDS, TRANSITIONS, opts).rule ? 'rule' : 'needs-human'));
+    expect(outcome).toEqual(POLICY_SENTENCES.map((s) => s.expect));
+    // the four kinds the page must carry
+    const parsed = sentences.map((s) => parseSentence(s, FIELDS, TRANSITIONS, opts));
+    expect(parsed.some((p) => p.rule?.exceptions.length)).toBe(true);
+    expect(parsed.some((p) => p.rule?.requirement.minCount === 2)).toBe(true);
+    expect(parsed.some((p) => /judgment/.test(p.needsHuman ?? ''))).toBe(true);
+  });
+
+  it('the main sentence is the generator rule at $500, and editing it to $300 gives the $300 rule', () => {
+    const main = sentences.find((s) => s.text.includes('$500'))!;
+    const ids = { amount: 'customfield_20001', plan: 'customfield_20002', toStatusId: '10400', transitionId: '31' };
+    const pick = (r: { scope: object; conditions: unknown; exceptions: unknown; requirement: unknown }) => ({
+      scope: r.scope, conditions: r.conditions, exceptions: r.exceptions, requirement: r.requirement,
+    });
+    const at500 = parseSentence(main, FIELDS, TRANSITIONS, opts).rule!;
+    expect(pick(at500)).toEqual(pick(sampleRule(500, ids)));
+    const edited = { ...main, text: main.text.replace('$500', '$300') };
+    expect(pick(parseSentence(edited, FIELDS, TRANSITIONS, opts).rule!)).toEqual(pick(sampleRule(300, ids)));
+  });
+
+  it('draft without Rovo lists only the requirement-like sentences it could not map', () => {
+    const cat = { sentences: new Map(sentences.map((s) => [s.id, s])), fields: FIELDS, transitions: TRANSITIONS, issueTypes: ['Task'], groups: GROUPS };
+    const out = fallbackCandidates(sentences, cat, 'RFS');
+    expect(out.candidates).toHaveLength(POLICY_SENTENCES.filter((s) => s.expect === 'rule').length);
+    const listed = (note: RegExp) => POLICY_SENTENCES.filter((s) => note.test(s.note)).every((s) => out.needsHuman.some((n) => n.includes(s.text)));
+    expect(listed(/ambiguous/)).toBe(true);
+    const notRules = POLICY_SENTENCES.filter((s) => s.note.startsWith('not a rule'));
+    expect(notRules.length).toBeGreaterThan(0);
+    expect(notRules.some((s) => out.needsHuman.some((n) => n.includes(s.text)))).toBe(false);
+  });
+
+  it('a group name with parentheses matches word by word, and an ambiguous one goes to a human', () => {
+    const s = sentences.find((x) => x.text.includes('$5,000'))!;
+    expect(parseSentence(s, FIELDS, TRANSITIONS, opts).rule?.requirement.group).toBe(SAMPLE_GROUP);
+    const twin = parseSentence(s, FIELDS, TRANSITIONS, { ...opts, groups: [SAMPLE_GROUP, 'finance sample'] });
+    expect(twin.rule).toBeUndefined();
+    expect(twin.needsHuman).toMatch(/more than one group/);
+  });
+});

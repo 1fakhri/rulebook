@@ -1,2 +1,3 @@
 // Wire types shared with the resolvers (types only: erased at build time, no server code reaches the bundle).
 export type * from '../../../src/resolvers/editorTypes';
+export type * from '../../../src/sample/types';

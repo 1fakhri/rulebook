@@ -8,7 +8,9 @@ import {
   approveRules, draftWithoutRovo, editorResolver, getDraftStatus, getPolicyState, listAdminProjects, removeRule, updateRule, type EditorDeps,
 } from './resolvers/editor';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
-import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, callerFrom } from './security/authz';
+import { request } from './platform/http';
+import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
+import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom } from './security/authz';
 import { guarded } from './security/limits';
 import { SqlRepo, ensureSchema } from './store/sqlRepo';
 import { validateTransition, type ValidatorPayload, type ValidatorResult } from './validator/governedTransition';
@@ -33,6 +35,15 @@ export function homeUrl(): string | undefined {
     const appId = ctx.appAri?.appId;
     const envId = ctx.environmentAri?.environmentId;
     return appId && envId ? `/jira/apps/${appId}/${envId}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Rulebook's app id from the Forge context, or undefined outside Forge. */
+function appIdOf(): string | undefined {
+  try {
+    return getAppContext().appAri?.appId;
   } catch {
     return undefined;
   }
@@ -87,6 +98,20 @@ resolver.define('updateRule', editorResolver(updateRule, editorDeps));
 resolver.define('removeRule', editorResolver(removeRule, editorDeps));
 resolver.define('approveRules', editorResolver(approveRules, editorDeps));
 resolver.define('draftWithoutRovo', editorResolver(draftWithoutRovo, editorDeps));
+
+/** Sample setup (src/sample/setup.ts): resumable steps run as the caller; issue creation as the app. */
+const sampleDeps = (): SampleDeps => ({
+  repo: new SqlRepo(),
+  prepare: ensureSchema,
+  guarded,
+  assertSiteAdmin,
+  call: request,
+  appId: appIdOf(),
+  now: () => new Date(),
+});
+resolver.define('sampleStart', sampleResolver(sampleStart, sampleDeps));
+resolver.define('sampleStep', sampleResolver(sampleStep, sampleDeps));
+resolver.define('sampleStatus', sampleResolver(sampleStatus, sampleDeps));
 
 export const handler = resolver.getDefinitions();
 

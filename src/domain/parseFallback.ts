@@ -201,8 +201,11 @@ export function parseSentence(
     minCount = c2;
   }
   if (['the', 'a', 'an'].includes(phrase[0])) phrase = phrase.slice(1);
+  // Group names compare word by word, so "Finance (sample)" matches the sentence's "Finance (sample)".
   const groupText = phrase.join(' ');
-  const group = (opts.groups ?? []).find((g) => lc(g) === groupText);
+  const groupHits = (opts.groups ?? []).filter((g) => words(g).join(' ') === groupText);
+  if (groupHits.length > 1) return human(`"${am[1].trim()}" matches more than one group (${groupHits.join(', ')})`);
+  const group = groupHits[0];
   if (!group) return human(`no group named "${am[1].trim()}" in Jira`);
 
   // 4. Optional single "before <transition>", running to the next recognised piece.

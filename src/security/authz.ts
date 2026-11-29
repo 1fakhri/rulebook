@@ -35,6 +35,12 @@ function deny(check: string, accountId: string, detail: string): never {
 export type Caller = { accountId: string; installId: string };
 
 /**
+ * Forge's "the user hasn't granted this app access yet" error (asUser after a scope change). It must reach the
+ * platform unhandled, which then shows the user the "Allow access" prompt; swallowing it would look like a refusal.
+ */
+export const isConsentError = (e: unknown): boolean => (e as { name?: unknown } | null)?.name === 'NEEDS_AUTHENTICATION_ERR';
+
+/**
  * Extracts the caller from a Forge resolver / Rovo context. Throws AuthzError when accountId is missing
  * (anonymous). installId (`installContext`, then `cloudId`, then `installation.id`) is for logging only: the
  * limiter's installation bucket is a constant, because Forge SQL is per installation and the id fields differ
@@ -58,6 +64,7 @@ export async function assertCanEditPage(accountId: string, pageId: string): Prom
       headers: { Accept: 'application/json' },
     });
   } catch (e) {
+    if (isConsentError(e)) throw e;
     return deny('editPage', accountId, `request failed: ${(e as Error)?.name}`);
   }
   if (!res.ok) deny('editPage', accountId, `status ${res.status}`);
@@ -80,6 +87,7 @@ export async function assertProjectAdmin(accountId: string, projectKey: string):
       { headers: { Accept: 'application/json' } },
     );
   } catch (e) {
+    if (isConsentError(e)) throw e;
     return deny('projectAdmin', accountId, `request failed: ${(e as Error)?.name}`);
   }
   if (!res.ok) deny('projectAdmin', accountId, `status ${res.status}`);
@@ -100,7 +108,29 @@ export async function assertCanViewIssue(accountId: string, issueKey: string): P
       headers: { Accept: 'application/json' },
     });
   } catch (e) {
+    if (isConsentError(e)) throw e;
     return deny('viewIssue', accountId, `request failed: ${(e as Error)?.name}`);
   }
   if (res.status !== 200) deny('viewIssue', accountId, `status ${res.status}`);
+}
+
+/** Administer Jira (global ADMINISTER), as the caller: sample setup creates site-wide configuration. */
+export async function assertSiteAdmin(accountId: string): Promise<void> {
+  let res;
+  try {
+    res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`, {
+      headers: { Accept: 'application/json' },
+    });
+  } catch (e) {
+    if (isConsentError(e)) throw e;
+    return deny('siteAdmin', accountId, `request failed: ${(e as Error)?.name}`);
+  }
+  if (!res.ok) deny('siteAdmin', accountId, `status ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return deny('siteAdmin', accountId, 'unreadable response');
+  }
+  if (body?.permissions?.ADMINISTER?.havePermission !== true) deny('siteAdmin', accountId, 'not a Jira admin');
 }
