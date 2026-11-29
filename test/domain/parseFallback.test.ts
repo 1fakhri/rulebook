@@ -10,8 +10,8 @@ const fields: FieldCatalog = [
   { id: 'customfield_3', name: 'Notes', type: 'text' },
 ];
 const transitions: TransitionCatalog = [
-  { id: '31', name: 'Pay refund' },
-  { id: '21', name: 'Reject' },
+  { id: '31', name: 'Pay refund', toStatusId: '10003' },
+  { id: '21', name: 'Reject', toStatusId: '10004' },
 ];
 const opts = { groups: ['Finance', 'Legal'], projectKey: 'REF' };
 const sent = (text: string) => ({ id: sentenceId(text), index: 0, text });
@@ -30,7 +30,7 @@ describe('parseSentence', () => {
     expect(r.needsHuman).toBeUndefined();
     expect(r.rule!.conditions[0]).toMatchObject({ fieldId: 'customfield_1', op: '>', value: 500 });
     expect(r.rule!.requirement).toMatchObject({ group: 'Finance', minCount: 1, timing: 'before_transition' });
-    expect(r.rule!.scope).toMatchObject({ transitionId: '31', transitionName: 'Pay refund', projectKey: 'REF' });
+    expect(r.rule!.scope).toMatchObject({ transitionId: '31', transitionName: 'Pay refund', toStatusId: '10003', projectKey: 'REF' });
     expect(r.rule!.sentenceIds).toHaveLength(1);
   });
 
@@ -185,8 +185,8 @@ describe('parseSentence', () => {
       expect(parse('Refunds over $500 need Finance approval before payroll.').needsHuman).toMatch(/no transition/);
       expect(parse('Refunds over $500 need Finance approval before payout.').needsHuman).toMatch(/no transition/);
       const t2: TransitionCatalog = [
-        { id: '5', name: 'Approve' },
-        { id: '6', name: 'Close' },
+        { id: '5', name: 'Approve', toStatusId: '2' },
+        { id: '6', name: 'Close', toStatusId: '3' },
       ];
       const r = parseSentence(sent('Refunds over $500 need Finance approval before closing.'), fields, t2, opts);
       expect(r.rule?.scope.transitionId).toBe('6');

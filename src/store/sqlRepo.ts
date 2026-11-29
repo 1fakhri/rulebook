@@ -3,7 +3,8 @@ import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
-  type Clock, type Decision, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  rawProjectKey,
+  type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -164,9 +165,27 @@ export class SqlRepo implements Repo {
    * The rules table has no project column (scope lives in scope_json), so active rules are read and filtered
    * here. Active rules are bounded (at most 50 per policy version, one active version per policy).
    */
-  async listActiveRulesForProject(projectKey: string) {
+  async listActiveRulesForProject(projectKey: string): Promise<ActiveRules> {
     const rows = await q("SELECT * FROM rules WHERE status = 'active' ORDER BY policy_id, version, id");
-    return rows.map(toRule).filter((r) => r.scope.projectKey === projectKey);
+    const rules: StoredRule[] = [];
+    const invalid: InvalidRuleRow[] = [];
+    for (const r of rows) {
+      let rule: StoredRule | undefined;
+      try {
+        rule = toRule(r);
+      } catch {
+        rule = undefined;
+      }
+      if (rule) {
+        if (rule.scope.projectKey === projectKey) rules.push(rule);
+        continue;
+      }
+      const pk = rawProjectKey(r.scope_json);
+      if (pk !== undefined && pk !== projectKey) continue;
+      const base = { id: String(r.id), policyId: String(r.policy_id ?? ''), version: Number(r.version) };
+      invalid.push(pk === undefined ? base : { ...base, projectKey: pk });
+    }
+    return { rules, invalid };
   }
 
   async countActiveRules() {

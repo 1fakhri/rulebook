@@ -24,6 +24,11 @@ export type RuleMeta = { createdBy?: string };
 /** A rule row as stored: the domain Rule plus audit columns. */
 export type StoredRule = Rule & { createdBy?: string; approvedBy?: string; approvedAt?: string };
 
+/** An active rule row that failed to parse. projectKey is read from the raw scope JSON when possible. */
+export type InvalidRuleRow = { id: string; policyId: string; version: number; projectKey?: string };
+/** Valid active rules of a project, plus invalid active rows of that project (or of an unreadable project). */
+export type ActiveRules = { rules: StoredRule[]; invalid: InvalidRuleRow[] };
+
 export type DecisionResult = 'pass' | 'block' | 'not_applicable' | 'indeterminate' | 'not_checked' | 'override';
 
 /** Minimal evidence kept per decision: field values used, approver accountIds, timestamps. */
@@ -94,8 +99,12 @@ export interface Repo {
   saveVersion(v: PolicyVersion): Promise<void>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
-  /** Active rules of every policy whose scope.projectKey is `projectKey`, ordered by policy id, version, id. */
-  listActiveRulesForProject(projectKey: string): Promise<StoredRule[]>;
+  /**
+   * Active rules of every policy whose scope.projectKey is `projectKey`, ordered by policy id, version, id.
+   * Rows that fail to parse never throw: they are returned in `invalid` when their raw projectKey is this
+   * project or can't be read, so one bad row can't disable the others.
+   */
+  listActiveRulesForProject(projectKey: string): Promise<ActiveRules>;
   /** Number of active rules across all policies (health check). */
   countActiveRules(): Promise<number>;
   /**
@@ -150,6 +159,17 @@ export const windowStartIso = (now: Date, windowSeconds: number): string => {
   const ms = windowSeconds * 1000;
   return new Date(Math.floor(now.getTime() / ms) * ms).toISOString();
 };
+
+/** projectKey from raw scope JSON (string or object), or undefined when unreadable. Never throws. */
+export function rawProjectKey(scope: unknown): string | undefined {
+  try {
+    const o = typeof scope === 'string' ? JSON.parse(scope) : scope;
+    const k = o && typeof o === 'object' ? (o as { projectKey?: unknown }).projectKey : undefined;
+    return typeof k === 'string' && k !== '' ? k : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const ruleKey = (policyId: string, version: number, id: string): string => `${policyId}|${version}|${id}`;
 

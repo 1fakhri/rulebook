@@ -2,7 +2,7 @@ import type { Condition, Rule } from './rules';
 import type { Sentence } from './sentences';
 
 export type FieldCatalog = { id: string; name: string; type: 'number' | 'option' | 'text' }[];
-export type TransitionCatalog = { id: string; name: string }[];
+export type TransitionCatalog = { id: string; name: string; toStatusId: string }[];
 export type ParsedRule = Omit<Rule, 'id' | 'policyId' | 'version' | 'status'>;
 export type ParseResult = { rule?: ParsedRule; needsHuman?: string };
 export type ParseOptions = { groups?: string[]; projectKey?: string };
@@ -259,7 +259,7 @@ export function parseSentence(
   return {
     rule: {
       sentenceIds: [s.id],
-      scope: { projectKey: opts.projectKey ?? '', transitionId: transition.id, transitionName: transition.name },
+      scope: { projectKey: opts.projectKey ?? '', transitionId: transition.id, transitionName: transition.name, toStatusId: transition.toStatusId },
       conditions: [{ fieldId: field.id, fieldName: field.name, op: th.op, value: th.value }],
       exceptions: exception ? [exception] : [],
       requirement: { type: 'approval', group, minCount: minCount ?? 1, timing: 'before_transition' },

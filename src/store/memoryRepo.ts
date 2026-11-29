@@ -1,7 +1,8 @@
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
-  type Clock, type Decision, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  rawProjectKey,
+  type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -64,19 +65,47 @@ export class MemoryRepo implements Repo {
       .filter((r) => r.policyId === policyId && (!status || r.status === status))
       .sort((a, b) => a.version - b.version || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
-  private allStored(): StoredRule[] {
-    return [...this.rules.values()].map((e) => ({
-      ...RuleSchema.parse(JSON.parse(e.json)), createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt,
-    }));
-  }
-  async listActiveRulesForProject(projectKey: string): Promise<StoredRule[]> {
+  async listActiveRulesForProject(projectKey: string): Promise<ActiveRules> {
     const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-    return this.allStored()
-      .filter((r) => r.status === 'active' && r.scope.projectKey === projectKey)
-      .sort((a, b) => cmp(a.policyId, b.policyId) || a.version - b.version || cmp(a.id, b.id));
+    const rules: StoredRule[] = [];
+    const invalid: InvalidRuleRow[] = [];
+    for (const [k, e] of this.rules) {
+      const at = k.lastIndexOf('@');
+      const id = k.slice(0, at);
+      const version = Number(k.slice(at + 1));
+      let raw: Record<string, unknown> | undefined;
+      try {
+        raw = JSON.parse(e.json);
+      } catch {
+        raw = undefined;
+      }
+      if (raw && raw.status !== 'active') continue;
+      const parsed = raw ? RuleSchema.safeParse(raw) : undefined;
+      if (parsed?.success) {
+        if (parsed.data.scope.projectKey === projectKey) {
+          rules.push({ ...parsed.data, createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt });
+        }
+        continue;
+      }
+      const pk = rawProjectKey(raw?.scope);
+      if (pk !== undefined && pk !== projectKey) continue;
+      const policyId = typeof raw?.policyId === 'string' ? raw.policyId : '';
+      invalid.push(pk === undefined ? { id, policyId, version } : { id, policyId, version, projectKey: pk });
+    }
+    rules.sort((a, b) => cmp(a.policyId, b.policyId) || a.version - b.version || cmp(a.id, b.id));
+    invalid.sort((a, b) => cmp(a.policyId, b.policyId) || a.version - b.version || cmp(a.id, b.id));
+    return { rules, invalid };
   }
   async countActiveRules() {
-    return [...this.rules.values()].filter((e) => (JSON.parse(e.json) as Rule).status === 'active').length;
+    let n = 0;
+    for (const e of this.rules.values()) {
+      try {
+        if ((JSON.parse(e.json) as Rule).status === 'active') n++;
+      } catch {
+        // unreadable row: not counted
+      }
+    }
+    return n;
   }
 
   /** Test hook: overwrite the stored JSON of a rule row (simulates a corrupt row). */

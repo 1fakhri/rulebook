@@ -39,6 +39,8 @@ export const RuleSchema = z
       issueTypeOrRequestType: z.string().optional(),
       transitionId: z.string().min(1),
       transitionName: z.string().min(1),
+      /** Destination status of the governed transition: the validator payload carries only from/to status ids. */
+      toStatusId: z.string().min(1),
     }),
     conditions: z.array(ConditionSchema),
     exceptions: z.array(ConditionSchema),

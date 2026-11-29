@@ -8,7 +8,7 @@ vi.mock('@forge/api', () => {
   return { default: { asUser: () => client, asApp: () => client }, route };
 });
 
-import { getIssue, getTransitionIdsTo, getTransitionsHistory, getUserGroups } from '../../src/platform/jira';
+import { getIssue, getRequestTypeFieldId, getTransitionsHistory, getUserGroups } from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
 import { getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
@@ -71,14 +71,28 @@ describe('jira wrappers', () => {
     expect(urlOf(requestJira)).toBe('/rest/api/3/user/groups?accountId=acc%201');
   });
 
-  it('getTransitionIdsTo lists the ids of available transitions into a status, and throws on non-2xx', async () => {
-    requestJira.mockResolvedValueOnce(ok({ transitions: [
-      { id: '31', to: { id: '10003' } }, { id: '41', to: { id: '10004' } }, { id: '51', to: { id: '10003' } },
-    ] }));
-    expect(await getTransitionIdsTo('A-1', '10003')).toEqual(['31', '51']);
-    expect(urlOf(requestJira)).toBe('/rest/api/3/issue/A-1/transitions');
+  it('getIssue requests explicit fields when given', async () => {
+    requestJira.mockResolvedValueOnce(ok({ id: '1', key: 'A-1', fields: {} }));
+    await getIssue('A-1', 'app', ['project', 'customfield_1']);
+    expect(urlOf(requestJira)).toBe('/rest/api/3/issue/A-1?fields=project%2Ccustomfield_1');
+  });
+
+  it('getUserGroups gives [] for a 404 (deleted user) and throws on other errors', async () => {
     requestJira.mockResolvedValueOnce(fail(404));
-    await expect(getTransitionIdsTo('A-1', '10003')).rejects.toBeInstanceOf(PlatformError);
+    expect(await getUserGroups('gone')).toEqual([]);
+    requestJira.mockResolvedValueOnce(fail(500));
+    await expect(getUserGroups('x')).rejects.toBeInstanceOf(PlatformError);
+  });
+
+  it('getRequestTypeFieldId finds the JSM Request Type field, undefined without JSM', async () => {
+    requestJira.mockResolvedValueOnce(ok([
+      { id: 'summary', schema: { system: 'summary' } },
+      { id: 'customfield_10010', schema: { custom: 'com.atlassian.servicedesk:vp-origin' } },
+    ]));
+    expect(await getRequestTypeFieldId()).toBe('customfield_10010');
+    expect(urlOf(requestJira)).toBe('/rest/api/3/field');
+    requestJira.mockResolvedValueOnce(ok([{ id: 'summary' }]));
+    expect(await getRequestTypeFieldId()).toBeUndefined();
   });
 });
 

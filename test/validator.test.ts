@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rule } from '../src/domain/rules';
-import { describeConditions } from '../src/domain/evaluate';
+import { describeConditions, evaluateRule } from '../src/domain/evaluate';
 import { splitSentences } from '../src/domain/sentences';
 import type { JiraIssue } from '../src/platform/jira';
 import type { JsmApprovals } from '../src/platform/jsm';
@@ -25,12 +25,16 @@ const VERSION = 3;
 const RULE: Rule = { ...AMOUNT_RULE, version: VERSION, status: 'active', sentenceIds: [SENTENCE.id] };
 const SECTION = SENTENCES.findIndex((s) => s.id === SENTENCE.id) + 1;
 
+const head = `Rulebook: ${POLICY.title} v${VERSION} §${SECTION}`;
+const link = (r: Rule) => ` View rule → ${HOME}#rule=${r.id}`;
 const blockMessage = (r: Rule) =>
-  `Rulebook: ${POLICY.title} v${VERSION} §${SECTION} requires ${r.requirement.group} approval before ` +
-  `${r.scope.transitionName} for ${describeConditions(r)}. No ${r.requirement.group} approval before ` +
-  `${r.scope.transitionName}. View rule → ${HOME}#rule=${r.id}`;
+  `${head} requires ${r.requirement.group} approval before ${r.scope.transitionName} for ${describeConditions(r)}. ` +
+  `No ${r.requirement.group} approval before ${r.scope.transitionName}.${link(r)}`;
 const indeterminateMessage = (fieldName: string) =>
-  `Rulebook: ${POLICY.title} v${VERSION} §${SECTION} can't be checked because ${fieldName} is empty. Fill it in and retry.`;
+  `${head} can't be checked because ${fieldName} is empty. Fill it in and retry.`;
+const unreadableMessage = (fieldName: string) =>
+  `${head} can't be checked because ${fieldName} has a value Rulebook can't read. Save the issue and retry.`;
+const adminMessage = (reason: string) => `${head} can't be checked: ${reason}. Ask a Jira admin.`;
 
 const issue = (fields: Record<string, unknown> = {}): JiraIssue => ({
   id: '1',
@@ -40,6 +44,7 @@ const issue = (fields: Record<string, unknown> = {}): JiraIssue => ({
     issuetype: { name: 'Refund' },
     customfield_amount: 750,
     customfield_tier: { value: 'Standard', id: '10020', self: 'https://x/option/10020' },
+    customfield_10010: { requestType: { id: '5', name: 'Refund Request' } },
     reporter: { accountId: REQUESTER, displayName: 'Rae' },
     creator: { accountId: REQUESTER },
     description: 'secret customer details',
@@ -61,6 +66,13 @@ const approved: JsmApprovals = {
 };
 const none: JsmApprovals = { present: false, entries: [] };
 
+/** Mimics Jira's `?fields=`: only the requested fields that exist on the issue come back. */
+function pick(i: JiraIssue, fields?: string[]): JiraIssue {
+  const c = structuredClone(i);
+  if (!fields) return c;
+  return { ...c, fields: Object.fromEntries(fields.filter((f) => f in c.fields).map((f) => [f, c.fields[f]])) };
+}
+
 async function setup(opts: { rules?: Rule[]; issue?: JiraIssue; jsm?: JsmApprovals; deps?: Partial<ValidatorDeps> } = {}) {
   const repo = new MemoryRepo();
   await repo.upsertPolicy(POLICY);
@@ -68,17 +80,19 @@ async function setup(opts: { rules?: Rule[]; issue?: JiraIssue; jsm?: JsmApprova
   await repo.saveRules(opts.rules ?? [RULE]);
   const deps: ValidatorDeps = {
     repo,
-    getIssue: async () => structuredClone(opts.issue ?? issue()),
+    getIssue: async (_key, fields) => pick(opts.issue ?? issue(), fields),
     getTransitionsHistory: async () => [],
     getApprovals: async () => opts.jsm ?? none,
     getUserGroups: async (id) => (id === DANA ? ['Finance'] : []),
-    getTransitionIdsTo: async () => ['31'],
+    getRequestTypeFieldId: async () => 'customfield_10010',
     now: () => new Date(NOW),
     homeUrl: () => HOME,
     ...opts.deps,
   };
   return { repo, deps, decisions: () => repo.listDecisions() as Promise<StoredDecision[]> };
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('validator on the governed transition', () => {
   it('refuses with the quoted rule message', async () => {
@@ -123,15 +137,36 @@ describe('validator on the governed transition', () => {
   });
 
   it('ignores issues outside rule scope', async () => {
-    const { deps, decisions } = await setup({ issue: issue({ project: { key: 'OPS' } }) });
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    const other = await setup();
-    expect(await validateTransition(payload({ transition: { id: 41, to: { id: '10004' } } }), other.deps)).toEqual({ result: true });
-    expect(await decisions()).toEqual([]);
-    expect(await other.decisions()).toEqual([]);
+    let issueCalls = 0;
+    const counting: Partial<ValidatorDeps> = { getIssue: async (_k, f) => { issueCalls++; return pick(issue(), f); } };
+    const a = await setup({ deps: counting });
+    expect(await validateTransition(payload({ issue: { id: '9', key: 'OPS-1' } }), a.deps)).toEqual({ result: true });
+    // Other destination status.
+    expect(await validateTransition(payload({ transition: { id: 41, to: { id: '10004' } } }), a.deps)).toEqual({ result: true });
+    // Same destination, different transition id.
+    expect(await validateTransition(payload({ transition: { id: 41, to: { id: '10003' } } }), a.deps)).toEqual({ result: true });
+    expect(await a.decisions()).toEqual([]);
+    expect(issueCalls).toBe(0); // scope is decided from the store and the payload before any Jira call
   });
 
-  it('refuses with the can\'t-check message and logs indeterminate when a condition field is empty', async () => {
+  it('matches on the destination status when the payload has no transition id (the real Forge payload)', async () => {
+    const { deps } = await setup();
+    const out = await validateTransition(payload({ transition: { from: { id: '10002' }, to: { id: '10003' } } }), deps);
+    expect(out).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+  });
+
+  it("a payload without a destination status fails open with Couldn't match the transition, only when the project has rules", async () => {
+    const a = await setup();
+    expect(await validateTransition(payload({ transition: { from: { id: '10002' } } }), a.deps)).toEqual({ result: true });
+    const ds = await a.decisions();
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't match the transition.", issueKey: 'PAY-1' });
+    const b = await setup();
+    expect(await validateTransition(payload({ issue: { key: 'OPS-1' }, transition: {} }), b.deps)).toEqual({ result: true });
+    expect(await b.decisions()).toEqual([]);
+  });
+
+  it("refuses with the can't-check message and logs indeterminate when a condition field is empty", async () => {
     const { deps, decisions } = await setup({ issue: issue({ customfield_amount: null }) });
     const out = await validateTransition(payload(), deps);
     expect(out).toEqual({ result: false, errorMessage: indeterminateMessage(RULE.conditions[0].fieldName) });
@@ -150,12 +185,12 @@ describe('validator on the governed transition', () => {
     expect((await decisions())[0].evidence.fieldValues).toMatchObject({ customfield_amount: 900 });
   });
 
-  it('multiple blocking rules give the first message and (and N more)', async () => {
+  it('multiple blocking rules give the first message with (and N more) before the link', async () => {
     const r2: Rule = { ...RULE, id: 'rule-refund-legal', requirement: { ...RULE.requirement, group: 'Legal' } };
     const r3: Rule = { ...RULE, id: 'rule-refund-risk', requirement: { ...RULE.requirement, group: 'Risk' } };
     const { deps, decisions } = await setup({ rules: [RULE, r2, r3], jsm: none });
     const out = await validateTransition(payload(), deps);
-    expect(out).toEqual({ result: false, errorMessage: `${blockMessage(RULE)} (and 2 more)` });
+    expect(out).toEqual({ result: false, errorMessage: blockMessage(RULE).replace(link(RULE), ` (and 2 more)${link(RULE)}`) });
     expect((await decisions()).filter((d) => d.result === 'block')).toHaveLength(3);
   });
 
@@ -168,10 +203,7 @@ describe('validator on the governed transition', () => {
     const b = await setup({ rules: [refund] });
     expect((await validateTransition(payload(), b.deps)).result).toBe(false);
     const viaRequestType: Rule = { ...RULE, scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund request' } };
-    const c = await setup({
-      rules: [viaRequestType],
-      issue: issue({ customfield_10010: { requestType: { id: '5', name: 'Refund Request' } } }),
-    });
+    const c = await setup({ rules: [viaRequestType] });
     expect((await validateTransition(payload(), c.deps)).result).toBe(false);
   });
 
@@ -192,24 +224,47 @@ describe('validator on the governed transition', () => {
     expect(JSON.stringify(d)).not.toContain('secret customer details');
   });
 
-  it('platform errors (incl. truncated history) fail open with the error class only', async () => {
+  it('other platform errors fail open with the error class only', async () => {
     const { deps, decisions } = await setup({
-      deps: { getTransitionsHistory: async () => { throw new PlatformError(0, 'getTransitionsHistory', 'TRUNCATED'); } },
+      deps: { getTransitionsHistory: async () => { throw new PlatformError(403, 'getTransitionsHistory'); } },
     });
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
     expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: PlatformError." });
   });
 
-  it('more than 20 approvers fails open', async () => {
+  it('truncated history fails closed with the ask-an-admin message and logs indeterminate', async () => {
+    const { deps, decisions } = await setup({
+      deps: { getTransitionsHistory: async () => { throw new PlatformError(0, 'getTransitionsHistory', 'TRUNCATED'); } },
+    });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: adminMessage('the issue history is too long') });
+    const ds = await decisions();
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({ result: 'indeterminate', ruleId: RULE.id });
+  });
+
+  it('truncated history does not refuse an issue the rule does not apply to', async () => {
+    let historyCalls = 0;
+    const { deps, decisions } = await setup({
+      issue: issue({ customfield_amount: 100 }),
+      deps: { getTransitionsHistory: async () => { historyCalls++; throw new PlatformError(0, 'h', 'TRUNCATED'); } },
+    });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect(historyCalls).toBe(0);
+    expect(await decisions()).toEqual([]);
+  });
+
+  it('more than 20 approvers fails closed', async () => {
     const many: JsmApprovals = {
       present: true,
-      entries: Array.from({ length: 21 }, (_, i) => ({ accountId: `acc-${i}`, displayName: `U${i}`, decision: 'approved' as const, at: '2026-07-10T09:00:00.000Z' })),
+      entries: Array.from({ length: 21 }, (_, i) => ({
+        accountId: `acc-${i}`, displayName: `U${i}`, decision: 'approved' as const, at: '2026-07-10T09:00:00.000Z',
+      })),
     };
     let calls = 0;
     const { deps, decisions } = await setup({ jsm: many, deps: { getUserGroups: async () => { calls++; return []; } } });
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: adminMessage('too many approvers') });
     expect(calls).toBe(0);
-    expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: 'Too many approvers to check.' });
+    expect((await decisions())[0]).toMatchObject({ result: 'indeterminate', ruleId: RULE.id });
   });
 
   it('group lookups are deduped per approver', async () => {
@@ -228,17 +283,123 @@ describe('validator on the governed transition', () => {
     expect(ds[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: ValidatorTimeoutError." });
   });
 
-  it('without a transition id in the payload, resolves it from the transitions into the destination status', async () => {
-    let asked = '';
-    const { deps } = await setup({ deps: { getTransitionIdsTo: async (_k, to) => { asked = to; return ['31']; } } });
-    const out = await validateTransition(payload({ transition: { from: { id: '10002' }, to: { id: '10003' } } }), deps);
-    expect(out.result).toBe(false);
-    expect(asked).toBe('10003');
-  });
-
   it('omits the View rule link when the home url is unavailable', async () => {
     const { deps } = await setup({ deps: { homeUrl: () => undefined } });
     const out = await validateTransition(payload(), deps);
-    expect(out.errorMessage).toBe(blockMessage(RULE).replace(` View rule → ${HOME}#rule=${RULE.id}`, ''));
+    expect(out.errorMessage).toBe(blockMessage(RULE).replace(link(RULE), ''));
+  });
+
+  it('modifiedFields cannot change project, issue type or reporter (scope and identity come from the stored issue)', async () => {
+    const typed: Rule = { ...RULE, scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund' } };
+    const a = await setup({ rules: [typed], jsm: approved });
+    const out = await validateTransition(
+      payload({ modifiedFields: { project: { key: 'OPS' }, issuetype: { name: 'Bug' }, reporter: { accountId: DANA }, creator: { accountId: DANA } } }),
+      a.deps,
+    );
+    // Still in scope (project/type not overridden) and Dana's approval still counts (reporter not overridden).
+    expect(out).toEqual({ result: true });
+    expect(await a.decisions()).toEqual([expect.objectContaining({ result: 'pass', ruleId: RULE.id })]);
+    // And a stored out-of-scope type is not pulled into scope by the payload.
+    const b = await setup({ rules: [typed], issue: issue({ issuetype: { name: 'Bug' }, customfield_10010: null }) });
+    expect(await validateTransition(payload({ modifiedFields: { issuetype: { name: 'Refund' } } }), b.deps)).toEqual({ result: true });
+    expect(await b.decisions()).toEqual([]);
+  });
+
+  const TIER_RULE: Rule = {
+    ...RULE,
+    id: 'rule-tier',
+    conditions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: 'in', value: ['Standard', 'Gold'] }],
+    exceptions: [],
+  };
+
+  it('an id-only modifiedFields value equal to the stored option uses the stored value', async () => {
+    const { deps, decisions } = await setup({ rules: [TIER_RULE] });
+    const out = await validateTransition(payload({ modifiedFields: { customfield_tier: { id: '10020' } } }), deps);
+    expect(out).toEqual({ result: false, errorMessage: blockMessage(TIER_RULE) });
+    expect((await decisions())[0].evidence.fieldValues).toEqual({ customfield_tier: 'Standard' });
+  });
+
+  it("an id-only modifiedFields value that differs from the stored option refuses as can't-be-checked", async () => {
+    const { deps, decisions } = await setup({ rules: [TIER_RULE], jsm: approved });
+    const out = await validateTransition(payload({ modifiedFields: { customfield_tier: { id: '10099' } } }), deps);
+    expect(out).toEqual({ result: false, errorMessage: unreadableMessage('Customer tier') });
+    expect(await decisions()).toEqual([expect.objectContaining({ result: 'indeterminate', ruleId: TIER_RULE.id })]);
+  });
+
+  it('an invalid rule row is logged not_checked for this project only and the valid rules are still enforced', async () => {
+    const bad: Rule = { ...RULE, id: 'rule-bad' };
+    const otherProject: Rule = { ...RULE, id: 'rule-ops', scope: { ...RULE.scope, projectKey: 'OPS' } };
+    const { repo, deps, decisions } = await setup({ rules: [RULE, bad, otherProject] });
+    repo.corruptRule('rule-bad', VERSION, JSON.stringify({ ...bad, requirement: null }));
+    repo.corruptRule('rule-ops', VERSION, JSON.stringify({ ...otherProject, requirement: null }));
+    const out = await validateTransition(payload(), deps);
+    expect(out).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+    const ds = await decisions();
+    expect(ds.map((d) => `${d.ruleId}:${d.result}`).sort()).toEqual(['rule-bad:not_checked', `${RULE.id}:block`].sort());
+    expect(ds.find((d) => d.ruleId === 'rule-bad')).toMatchObject({
+      reason: "Couldn't check: rule data is invalid.", policyId: POLICY.id, ruleVersion: VERSION,
+    });
+  });
+
+  it('an evaluator throw makes only that rule not_checked', async () => {
+    const r2: Rule = { ...RULE, id: 'rule-throws' };
+    const { deps, decisions } = await setup({
+      rules: [RULE, r2],
+      deps: { evaluate: (rule, ev) => { if (rule.id === 'rule-throws') throw new TypeError('x'); return evaluateRule(rule, ev); } },
+    });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+    const ds = await decisions();
+    expect(ds.find((d) => d.ruleId === 'rule-throws')).toMatchObject({ result: 'not_checked', reason: "Couldn't check: TypeError." });
+    expect(ds.find((d) => d.ruleId === RULE.id)).toMatchObject({ result: 'block' });
+  });
+
+  it('a timeout mid-logging writes no real decisions after the not_checked ones', async () => {
+    const r2: Rule = { ...RULE, id: 'rule-second' };
+    const { repo, deps } = await setup({ rules: [RULE, r2], deps: { timeoutMs: 30 } });
+    const order: string[] = [];
+    const real = repo.logDecision.bind(repo);
+    let first = true;
+    repo.logDecision = async (d) => {
+      const id = await real(d);
+      order.push(`${d.ruleId}:${d.result}`);
+      if (first) {
+        first = false;
+        await sleep(80); // stall after the first real write, past the time guard
+      }
+      return id;
+    };
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    await sleep(150); // let the stalled run wake up
+    expect(order).toEqual([`${RULE.id}:block`, `${RULE.id}:not_checked`, 'rule-second:not_checked']);
+  });
+
+  it('fail-open logging is bounded in time', async () => {
+    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20, getIssue: () => new Promise(() => {}) } });
+    repo.logDecision = () => new Promise(() => {});
+    const t = Date.now();
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it('requests only the fields it needs, so existing-but-empty fields come back null', async () => {
+    const seen: (string[] | undefined)[] = [];
+    const spy: Partial<ValidatorDeps> = { getIssue: async (_k, f) => { seen.push(f); return pick(issue(), f); } };
+    const typed: Rule = { ...RULE, scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund' } };
+    await validateTransition(payload(), (await setup({ deps: spy })).deps);
+    await validateTransition(payload(), (await setup({ rules: [typed], deps: spy })).deps);
+    expect(seen).toEqual([
+      ['project', 'issuetype', 'reporter', 'creator', 'customfield_amount', 'customfield_tier'],
+      ['project', 'issuetype', 'reporter', 'creator', 'customfield_amount', 'customfield_tier', 'customfield_10010'],
+    ]);
+  });
+
+  it('an approver whose group lookup gives [] (404) does not fail the whole check', async () => {
+    const two: JsmApprovals = {
+      present: true,
+      entries: [approved.entries[0], { accountId: 'acc-gone', displayName: 'Gone', decision: 'approved', at: '2026-07-10T09:00:00.000Z' }],
+    };
+    const { deps, decisions } = await setup({ jsm: two });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect((await decisions())[0]).toMatchObject({ result: 'pass' });
   });
 });

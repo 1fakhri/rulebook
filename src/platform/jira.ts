@@ -21,8 +21,12 @@ export type HistoryEntry = {
 const PAGE = 100;
 const MAX_PAGES = 20;
 
-export async function getIssue(key: string, as: As): Promise<JiraIssue> {
-  const res = await jira(as, route`/rest/api/3/issue/${key}`);
+/**
+ * With `fields`, only those fields are returned; a field that exists on the issue but is empty comes back as
+ * null, and a field that doesn't exist on the issue is omitted.
+ */
+export async function getIssue(key: string, as: As, fields?: string[]): Promise<JiraIssue> {
+  const res = await jira(as, fields ? route`/rest/api/3/issue/${key}?fields=${fields.join(',')}` : route`/rest/api/3/issue/${key}`);
   return okJson<JiraIssue>(res, 'getIssue');
 }
 
@@ -68,20 +72,17 @@ export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]
   return out;
 }
 
+/** A 404 (user deleted or not visible) gives [] for that user; other failures throw. */
 export async function getUserGroups(accountId: string): Promise<string[]> {
   const res = await jira('app', route`/rest/api/3/user/groups?accountId=${accountId}`);
+  if (res.status === 404) return [];
   const body = await okJson<{ name: string }[]>(res, 'getUserGroups');
   return body.map((g) => g.name);
 }
 
-/**
- * Ids of the transitions currently available on the issue (as the app) that lead into `toStatusId`.
- * Used by the validator when its payload carries only from/to status ids and no transition id.
- */
-export async function getTransitionIdsTo(key: string, toStatusId: string): Promise<string[]> {
-  const res = await jira('app', route`/rest/api/3/issue/${key}/transitions`);
-  const body = await okJson<{ transitions?: { id?: string | number; to?: { id?: string | number } }[] }>(res, 'getTransitionIdsTo');
-  return (body.transitions ?? [])
-    .filter((t) => t.id !== undefined && t.to?.id !== undefined && String(t.to.id) === toStatusId)
-    .map((t) => String(t.id));
+/** Id of the JSM "Request Type" custom field (schema vp-origin), or undefined on a site without JSM. */
+export async function getRequestTypeFieldId(): Promise<string | undefined> {
+  const res = await jira('app', route`/rest/api/3/field`);
+  const body = await okJson<{ id: string; schema?: { custom?: string } }[]>(res, 'getRequestTypeFieldId');
+  return body.find((f) => f.schema?.custom === 'com.atlassian.servicedesk:vp-origin')?.id;
 }

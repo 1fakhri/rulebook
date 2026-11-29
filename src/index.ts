@@ -1,6 +1,6 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
-import { getIssue, getTransitionIdsTo, getTransitionsHistory, getUserGroups } from './platform/jira';
+import { getIssue, getRequestTypeFieldId, getTransitionsHistory, getUserGroups } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import { callerFrom } from './security/authz';
 import { SqlRepo, ensureSchema } from './store/sqlRepo';
@@ -37,11 +37,11 @@ export const validate = async (payload: ValidatorPayload): Promise<ValidatorResu
   validateTransition(payload, {
     repo: new SqlRepo(),
     prepare: ensureSchema,
-    getIssue: (key) => getIssue(key, 'app'),
+    getIssue: (key, fields) => getIssue(key, 'app', fields),
     getTransitionsHistory,
     getApprovals,
     getUserGroups,
-    getTransitionIdsTo,
+    getRequestTypeFieldId,
     now: () => new Date(),
     homeUrl,
   });

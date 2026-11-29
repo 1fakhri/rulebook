@@ -21,7 +21,7 @@ import { SqlRepo } from '../../src/store/sqlRepo';
 
 const ruleRow = (id: string, projectKey: string, policyId = 'p1') => ({
   id, version: 1, policy_id: policyId, status: 'active', sentence_ids: '["s1"]',
-  scope_json: JSON.stringify({ projectKey, transitionId: '31', transitionName: 'Done' }),
+  scope_json: JSON.stringify({ projectKey, transitionId: '31', transitionName: 'Done', toStatusId: '10001' }),
   conditions_json: '[]', exceptions_json: '[]',
   requirement_json: JSON.stringify({ type: 'approval', group: 'finance', minCount: 1, timing: 'before_transition' }),
   created_by: null, approved_by: 'acc', approved_at: '2026-01-01T00:00:00.000Z',
@@ -36,10 +36,42 @@ describe('SqlRepo validator lookups', () => {
   it('listActiveRulesForProject selects active rules and filters by scope.projectKey', async () => {
     selectRows = [ruleRow('a', 'ENG'), ruleRow('b', 'OPS'), ruleRow('c', 'ENG', 'p2')];
     const out = await new SqlRepo().listActiveRulesForProject('ENG');
-    expect(out.map((r) => `${r.policyId}/${r.id}`)).toEqual(['p1/a', 'p2/c']);
-    expect(out[0].approvedBy).toBe('acc');
+    expect(out.rules.map((r) => `${r.policyId}/${r.id}`)).toEqual(['p1/a', 'p2/c']);
+    expect(out.rules[0].approvedBy).toBe('acc');
+    expect(out.invalid).toEqual([]);
     expect(executed[0].query).toContain("WHERE status = 'active'");
     expect(executed[0].query).toContain('ORDER BY policy_id, version, id');
+  });
+
+  it('listActiveRulesForProject isolates invalid rows (bad JSON or schema) and reads their projectKey guardedly', async () => {
+    selectRows = [
+      ruleRow('a', 'ENG'),
+      { ...ruleRow('b', 'ENG'), conditions_json: '{oops' },
+      { ...ruleRow('c', 'OPS'), requirement_json: 'null' },
+      { ...ruleRow('d', 'ENG'), scope_json: '{oops' },
+    ];
+    const out = await new SqlRepo().listActiveRulesForProject('ENG');
+    expect(out.rules.map((r) => r.id)).toEqual(['a']);
+    expect(out.invalid).toEqual([
+      { id: 'b', policyId: 'p1', version: 1, projectKey: 'ENG' },
+      { id: 'd', policyId: 'p1', version: 1 },
+    ]);
+  });
+
+  it('ensureSchema runs the migrations once per process after a success, and retries after a failure', async () => {
+    vi.resetModules();
+    let runs = 0;
+    let failNext = true;
+    vi.doMock('@forge/sql', () => ({
+      migrationRunner: { enqueue() { return this; }, run: async () => { runs++; if (failNext) { failNext = false; throw new Error('x'); } } },
+      sql: {},
+    }));
+    const { ensureSchema } = await import('../../src/store/sqlRepo');
+    await expect(ensureSchema()).rejects.toThrow('x');
+    await ensureSchema();
+    await ensureSchema();
+    expect(runs).toBe(2);
+    vi.doUnmock('@forge/sql');
   });
 
   it('countActiveRules counts active rows', async () => {

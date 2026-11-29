@@ -7,7 +7,7 @@ import { toRule } from '../../src/store/sqlRepo';
 
 const rule = (id: string, version: number, status: Rule['status']): Rule => ({
   id, policyId: 'p1', version, status, sentenceIds: ['s1'],
-  scope: { projectKey: 'ENG', transitionId: '31', transitionName: 'Done' },
+  scope: { projectKey: 'ENG', transitionId: '31', transitionName: 'Done', toStatusId: '10001' },
   conditions: [{ fieldId: 'cost', fieldName: 'Cost', op: '>', value: 1000 }],
   exceptions: [],
   requirement: { type: 'approval', group: 'finance', minCount: 1, timing: 'before_transition' },
@@ -223,7 +223,7 @@ describe('migrations', () => {
 
 describe('validator lookups (Task 7)', () => {
   const scoped = (id: string, projectKey: string, status: Rule['status'], policyId = 'p1'): Rule => ({
-    ...rule(id, 1, status), policyId, scope: { projectKey, transitionId: '31', transitionName: 'Done' },
+    ...rule(id, 1, status), policyId, scope: { projectKey, transitionId: '31', transitionName: 'Done', toStatusId: '10001' },
   });
 
   it('listActiveRulesForProject returns only active rules of that project across policies, ordered', async () => {
@@ -232,9 +232,26 @@ describe('validator lookups (Task 7)', () => {
       scoped('b', 'ENG', 'active'), scoped('a', 'ENG', 'active', 'p2'), scoped('c', 'ENG', 'staged'),
       scoped('d', 'OPS', 'active'), scoped('e', 'ENG', 'retired'),
     ]);
-    expect((await repo.listActiveRulesForProject('ENG')).map((r) => `${r.policyId}/${r.id}`)).toEqual(['p1/b', 'p2/a']);
-    expect(await repo.listActiveRulesForProject('NONE')).toEqual([]);
+    const eng = await repo.listActiveRulesForProject('ENG');
+    expect(eng.rules.map((r) => `${r.policyId}/${r.id}`)).toEqual(['p1/b', 'p2/a']);
+    expect(eng.invalid).toEqual([]);
+    expect(await repo.listActiveRulesForProject('NONE')).toEqual({ rules: [], invalid: [] });
     expect(await repo.countActiveRules()).toBe(3);
+  });
+
+  it('listActiveRulesForProject isolates invalid rows: valid ones still returned, invalid listed with their project', async () => {
+    const repo = new MemoryRepo();
+    await repo.saveRules([scoped('ok', 'ENG', 'active'), scoped('bad', 'ENG', 'active'), scoped('other', 'OPS', 'active')]);
+    repo.corruptRule('bad', 1, JSON.stringify({ ...scoped('bad', 'ENG', 'active'), conditions: 'nope' }));
+    repo.corruptRule('other', 1, JSON.stringify({ ...scoped('other', 'OPS', 'active'), requirement: null }));
+    const out = await repo.listActiveRulesForProject('ENG');
+    expect(out.rules.map((r) => r.id)).toEqual(['ok']);
+    expect(out.invalid).toEqual([{ id: 'bad', policyId: 'p1', version: 1, projectKey: 'ENG' }]);
+    repo.corruptRule('ok', 1, '{not json');
+    const again = await repo.listActiveRulesForProject('ENG');
+    expect(again.rules).toEqual([]);
+    expect(again.invalid).toContainEqual({ id: 'ok', policyId: '', version: 1 });
+    expect(await repo.countActiveRules()).toBe(2);
   });
 
   it('getPolicy and getVersion return stored rows or null', async () => {

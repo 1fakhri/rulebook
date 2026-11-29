@@ -14,7 +14,7 @@ export const AMOUNT_RULE: Rule = {
   version: 1,
   status: 'active',
   sentenceIds: ['abc123def0'],
-  scope: { projectKey: 'PAY', transitionId: '31', transitionName: 'Pay refund' },
+  scope: { projectKey: 'PAY', transitionId: '31', transitionName: 'Pay refund', toStatusId: '10003' },
   conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op: '>', value: THRESHOLD }],
   exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: 'Enterprise' }],
   requirement: { type: 'approval', group: 'Finance', minCount: 1, timing: 'before_transition' },
