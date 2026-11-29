@@ -59,13 +59,16 @@ function splitLine(line: string): string[] {
   let start = 0;
   const re = /[.!?]+["')\]]*\s+/g;
   for (let m = re.exec(line); m; m = re.exec(line)) {
-    const seg = line.slice(start, m.index + m[0].trimEnd().length);
+    const end = m.index + m[0].trimEnd().length;
     if (m[0][0] === '.') {
-      const token = (seg.match(/(\S+)$/)?.[1] ?? '').toLowerCase().replace(/^[("']+/, '');
+      // Inspect only the token just before the match; never re-slice the whole segment.
+      let t = m.index;
+      while (t > start && !/\s/.test(line[t - 1])) t--;
+      const token = line.slice(t, end).toLowerCase().replace(/^[("']+/, '');
       if (ABBREVIATIONS.has(token.replace(/\.+$/, ''))) continue;
-      if (LONE_MARKER.test(seg.trim())) continue;
+      if (end - start <= 6 && LONE_MARKER.test(line.slice(start, end).trim())) continue;
     }
-    parts.push(seg);
+    parts.push(line.slice(start, end));
     start = m.index + m[0].length;
   }
   parts.push(line.slice(start));

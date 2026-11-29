@@ -53,6 +53,13 @@ describe('splitSentences abbreviations and numbers', () => {
     const texts = plainOf('<p>1. Refunds above $500 need approval. 2. Enterprise is exempt.</p>');
     expect(texts).toEqual(['1. Refunds above $500 need approval.', '2. Enterprise is exempt.']);
   });
+  it('handles a 60 KB line of abbreviations quickly', () => {
+    const body = 'e.g. x '.repeat(Math.floor((59 * 1024) / 7));
+    const t0 = performance.now();
+    const out = splitSentences(`<p>${body}</p>`);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(out).toHaveLength(1);
+  });
   it('still splits real sentence ends', () => {
     expect(plainOf('<p>Approve it. Then pay it.</p>')).toEqual(['Approve it.', 'Then pay it.']);
   });
