@@ -1,5 +1,5 @@
 import { invoke } from '@forge/bridge';
-import { isConsentRejection } from './consent';
+import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 import type {
   AdminProject, ApproveResult, DraftResult, DraftStatus, PolicyState, Result, RulePatch, RuleView, SampleStatusResult, SampleView,
 } from './types';
@@ -19,6 +19,25 @@ export async function call<T>(name: string, payload: Record<string, unknown> = {
     if (isConsentRejection(e)) throw e;
     return { ok: false, error: GENERIC_ERROR };
   }
+}
+
+/**
+ * For views: wraps an api call so Forge's consent rejection (rethrown by `call`) becomes `onConsent()` plus a plain
+ * failed Result, instead of an unhandled promise rejection. @forge/bridge has no consent API of its own: the host shows
+ * its "Allow access" prompt, and the view offers "Try again" / "Reload".
+ */
+export function consentSafe(onConsent: () => void) {
+  return async <T,>(p: Promise<Result<T>>): Promise<Result<T>> => {
+    try {
+      return await p;
+    } catch (e) {
+      if (isConsentRejection(e)) {
+        onConsent();
+        return { ok: false, error: NEEDS_ACCESS_COPY };
+      }
+      return { ok: false, error: GENERIC_ERROR };
+    }
+  };
 }
 
 export const api = {

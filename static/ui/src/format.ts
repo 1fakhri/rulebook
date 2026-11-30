@@ -7,13 +7,17 @@ export const OP_NAME: Record<Op, string> = {
 export const NUMERIC_OPS: Op[] = ['>', '>=', '<', '<='];
 export const ALL_OPS: Op[] = ['>', '>=', '<', '<=', '=', '!=', 'in'];
 
-export function formatValue(v: ConditionView['value']): string {
+/** Numbers get thousands separators; on an amount field (name contains "amount") they read as dollars. */
+export function formatValue(v: ConditionView['value'], fieldName = ''): string {
   if (Array.isArray(v)) return v.join(', ');
-  if (typeof v === 'number') return v.toLocaleString('en-US');
+  if (typeof v === 'number') {
+    const text = v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    return /\bamount\b/i.test(fieldName) ? `$${text}` : text;
+  }
   return v;
 }
 
-export const conditionText = (c: ConditionView) => `${c.fieldName} ${OP_LABEL[c.op]} ${formatValue(c.value)}`;
+export const conditionText = (c: ConditionView) => `${c.fieldName} ${OP_LABEL[c.op]} ${formatValue(c.value, c.fieldName)}`;
 
 export function requirementText(r: RuleView): string {
   const { group, minCount } = r.requirement;

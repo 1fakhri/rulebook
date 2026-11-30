@@ -4,7 +4,7 @@
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView } from '../src/types';
 
-export type Responder = Result<unknown> | 'pending' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
+export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
   view: 'byline' | 'editor';
   name: string;
@@ -179,6 +179,10 @@ export const SCENARIOS: Scenario[] = [
     extension: byline(), responses: { getPolicyState: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } },
   },
   {
+    view: 'byline', name: 'needs-access', title: 'Needs access (consent)', note: "Forge's NEEDS_AUTHENTICATION: allow access, then try again.",
+    extension: byline(), responses: { getPolicyState: 'consent' },
+  },
+  {
     view: 'byline', name: 'rovo-unavailable', title: 'Rovo unavailable', note: '"Rovo unavailable: drafting without Rovo" note after Turn into rules.',
     extension: byline(), rovo: 'unavailable', responses: { getPolicyState: ok(S.emptyLinked) },
     after: (root) => click(root, 'Turn into rules'),
@@ -201,6 +205,10 @@ export const SCENARIOS: Scenario[] = [
   {
     view: 'editor', name: 'error', title: 'Error', note: 'Error SectionMessage with retry.',
     extension: editor(), responses: { getPolicyState: { ok: false, error: "You don't have permission for this." } },
+  },
+  {
+    view: 'editor', name: 'needs-access', title: 'Needs access (consent)', note: "Forge's NEEDS_AUTHENTICATION: allow access, then try again.",
+    extension: editor(), responses: { getPolicyState: 'consent' },
   },
   { view: 'editor', name: 'no-page', title: 'No page id', note: 'Opened without ?pageId=.', extension: editor(''), responses: {} },
   {

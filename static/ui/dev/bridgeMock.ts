@@ -22,6 +22,7 @@ export async function invoke(name: string, payload?: Record<string, unknown>): P
   const r = scenario?.responses[name];
   if (r === undefined) return { ok: false, error: `Sample harness: no fixture for ${name}.` };
   if (r === 'pending') return new Promise(() => {});
+  if (r === 'consent') return Promise.reject(Object.assign(new Error('Forge needs consent'), { name: 'NEEDS_AUTHENTICATION_ERR' }));
   await delay(scenario?.latencyMs ?? 120);
   return typeof r === 'function' ? r(payload ?? {}, n) : r;
 }

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
-import { api } from '../api';
+import { api, consentSafe } from '../api';
+import { NeedsAccess } from '../components/NeedsAccess';
 import { LinesSkeleton } from '../components/Skeleton';
 import { STATUS_APPEARANCE, STATUS_LABEL, citeLabel, plural, ruleLine, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
@@ -36,15 +37,18 @@ export function Byline({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [busy, setBusy] = useState<'primary' | 'fallback' | 'open' | null>(null);
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
 
   const load = useCallback(async () => {
     if (!pageId) return;
     setError(null);
     setState(null);
-    const res = await api.getPolicyState(pageId);
+    setNeedsAccess(false);
+    const res = await safe(api.getPolicyState(pageId));
     if (res.ok) setState(res.data);
     else setError(res.error);
-  }, [pageId]);
+  }, [pageId, safe]);
 
   useEffect(() => {
     void load();
@@ -56,6 +60,13 @@ export function Byline({ host }: { host: Host }) {
         <SectionMessage appearance="information" title="Open a page to use Rulebook">
           <p style={{ margin: 0 }}>Rulebook reads the policy page this panel is opened from.</p>
         </SectionMessage>
+      </div>
+    );
+  }
+  if (needsAccess) {
+    return (
+      <div className="rb-byline">
+        <NeedsAccess onRetry={() => void load()} />
       </div>
     );
   }
@@ -107,11 +118,11 @@ export function Byline({ host }: { host: Host }) {
   const draftWithoutRovo = async () => {
     if (!projectKey) return;
     setBusy('fallback');
-    const res = await api.draftWithoutRovo(pageId, projectKey);
+    const res = await safe(api.draftWithoutRovo(pageId, projectKey));
     setBusy(null);
     if (!res.ok) return setNote({ kind: 'error', message: res.error });
     setNote({ kind: 'drafted', message: res.data.message });
-    const next = await api.getPolicyState(pageId);
+    const next = await safe(api.getPolicyState(pageId));
     if (next.ok) setState(next.data);
   };
 

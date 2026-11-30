@@ -11,6 +11,10 @@ modules:
       resolver:
         function: resolver
       title: Rulebook
+      # The default (auto-height) byline popup is fixed at about 288px wide; the design direction asks for about
+      # 400px. A custom {width} viewport is only allowed with viewportContainer: modal (manifest schema), so the popup
+      # uses the named 'large' size (wider, fixed height; the content scrolls inside if it is taller).
+      viewportSize: large
   confluence:globalPage:
     - key: rulebook-editor
       route: rulebook

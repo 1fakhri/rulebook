@@ -111,7 +111,7 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
     if (!editable) {
       return (
         <>
-          {ro(c.fieldName)} {ro(OP_LABEL[c.op], true)} {ro(formatValue(c.value), typeof c.value === 'number')}
+          {ro(c.fieldName)} {ro(OP_LABEL[c.op], true)} {ro(formatValue(c.value, c.fieldName), typeof c.value === 'number')}
         </>
       );
     }

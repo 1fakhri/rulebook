@@ -5,6 +5,8 @@
  * UI must not turn that rejection into an ordinary failure: api.ts rethrows it and the caller shows CONSENT_COPY.
  */
 export const CONSENT_COPY = 'Rulebook needs your permission for this. Allow access in the prompt, then try again.';
+/** What the byline and editor show when Forge asks the user to allow access. */
+export const NEEDS_ACCESS_COPY = 'Rulebook needs access. Allow access, then try again.';
 
 const MARK = /NEEDS_AUTHENTICATION/;
 

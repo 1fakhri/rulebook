@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import Select from '@atlaskit/select';
 import SectionMessage from '@atlaskit/section-message';
-import { api } from '../api';
+import { api, consentSafe } from '../api';
+import { NeedsAccess } from './NeedsAccess';
 import type { AdminProject } from '../types';
 import { SkeletonLine } from './Skeleton';
 
@@ -11,10 +12,12 @@ type Option = { label: string; value: string };
 export function ProjectPicker({ value, onChange }: { value: string | null; onChange: (key: string | null) => void }) {
   const [projects, setProjects] = useState<AdminProject[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
-    void api.listAdminProjects().then((res) => {
+    void consentSafe(() => live && setNeedsAccess(true))(api.listAdminProjects()).then((res) => {
       if (!live) return;
       if (res.ok) setProjects(res.data);
       else setError(res.error);
@@ -22,8 +25,19 @@ export function ProjectPicker({ value, onChange }: { value: string | null; onCha
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
+  if (needsAccess) {
+    return (
+      <NeedsAccess
+        onRetry={() => {
+          setNeedsAccess(false);
+          setError(null);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
   if (error) {
     return (
       <SectionMessage appearance="error" title="Rulebook couldn't list your projects">

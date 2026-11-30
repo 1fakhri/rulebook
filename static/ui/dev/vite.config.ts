@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { adsTokens } from '../adsTokensPlugin';
 
 /**
  * DEV HARNESS ONLY (`npm run dev:harness`). Serves dev/index.html with `@forge/bridge` replaced by the fixture mock.
@@ -11,7 +12,10 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
   root: here('.'),
-  plugins: [react()],
+  base: './',
+  plugins: [adsTokens(), react()],
+  // `npm run build:harness`: a static harness build, served under a strict CSP to check production styling.
+  build: { outDir: here('../harness-build'), emptyOutDir: true },
   resolve: { alias: { '@forge/bridge': here('./bridgeMock.ts') } },
   server: {
     host: '127.0.0.1',

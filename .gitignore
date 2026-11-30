@@ -54,3 +54,5 @@ Thumbs.db
 
 static/ui/build/
 static/ui/node_modules/
+static/ui/harness-build/
+static/ui/src/generated/

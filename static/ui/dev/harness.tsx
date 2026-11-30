@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { setScenario } from './bridgeMock';
 import { SCENARIOS } from './fixtures';
 import { boot } from '../src/boot';
+import { applyTheme } from '../src/theme';
 
 const params = new URLSearchParams(window.location.search);
 const viewName = params.get('view');
@@ -48,9 +49,9 @@ function ListPage() {
 async function main() {
   const scenario = SCENARIOS.find((s) => s.view === viewName && s.name === stateName);
   if (!scenario) {
-    const { setGlobalTheme } = await import('@atlaskit/tokens/set-global-theme');
+    await import('../src/generated/ads-tokens.css');
     await import('../src/styles.css');
-    await setGlobalTheme({ colorMode: theme });
+    applyTheme(theme);
     document.title = 'Sample data · Rulebook UI states';
     createRoot(root).render(<ListPage />);
     return;

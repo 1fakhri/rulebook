@@ -1,4 +1,5 @@
 import { router, rovo, view } from '@forge/bridge';
+import { hostColorMode, type ColorMode } from './theme';
 
 /**
  * Host integration: where the page id comes from, how to move between Rulebook surfaces, and the Rovo hand-off.
@@ -18,6 +19,8 @@ export type Host = {
   viewParam?: string;
   localId?: string;
   siteUrl?: string;
+  /** The host's colour mode from the context, when it gives one. */
+  colorMode?: ColorMode;
 };
 
 const PAGE_ID = /^\d{1,20}$/;
@@ -54,7 +57,7 @@ export async function readHost(): Promise<Host> {
     viewParam = params?.get('view') ?? undefined;
   }
   if (pageId && !PAGE_ID.test(pageId)) pageId = undefined;
-  return { extensionType, pageId, viewParam, localId: ctx.localId, siteUrl: ctx.siteUrl };
+  return { extensionType, pageId, viewParam, localId: ctx.localId, siteUrl: ctx.siteUrl, colorMode: hostColorMode(ctx.theme) };
 }
 
 /** `ari:cloud:ecosystem::extension/<appId>/<envId>/static/<moduleKey>` -> the editor's global page path. */

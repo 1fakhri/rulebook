@@ -14,10 +14,13 @@ const rule: RuleView = {
 
 describe('rule copy', () => {
   it('reads as one line with the requirement', () => {
-    expect(ruleLine(rule)).toBe('Amount > 5,000, unless Customer plan ≠ Enterprise → 2 Finance approvals before Pay refund');
+    expect(ruleLine(rule)).toBe('Amount > $5,000, unless Customer plan ≠ Enterprise → 2 Finance approvals before Pay refund');
     expect(ruleLine({ ...rule, conditions: [], exceptions: [], requirement: { group: 'Legal', minCount: 1 } })).toBe(
       'Every request → Legal approval before Pay refund',
     );
+  });
+  it('formats amounts as dollars, other numbers plainly', () => {
+    expect(ruleLine({ ...rule, conditions: [{ fieldId: 'd', fieldName: 'Days open', op: '>', value: 1500 }], exceptions: [] })).toMatch(/^Days open > 1,500 /);
   });
   it('cites sentence numbers, with a dash for one no longer on the page', () => {
     expect(citeLabel(rule)).toBe('§3 §–');

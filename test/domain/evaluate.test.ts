@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateRule } from '../../src/domain/evaluate';
+import { describeConditions, evaluateRule } from '../../src/domain/evaluate';
 import type { Rule } from '../../src/domain/rules';
 import { AMOUNT_RULE, REQUESTER, THRESHOLD, TRANSITION_AT, evidence, financeApproval } from '../fixtures/policies';
 
@@ -11,8 +11,23 @@ describe('evaluateRule', () => {
     const r = evaluateRule(rule, evidence());
     expect(r.result).toBe('block');
     expect(r.missing).toBe(`No ${rule.requirement.group} approval before ${rule.scope.transitionName}`);
-    expect(r.reason).toContain(rule.conditions[0].fieldName);
+    expect(r.reason).toBe('For refund amounts over $500, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.');
     expect(r.reason).toContain(rule.requirement.group);
+  });
+
+  it('describes conditions in plain words: plural noun, dollars for amounts, clauses for the rest', () => {
+    const c = (fieldName: string, op: Rule['conditions'][number]['op'], value: number | string | string[]) => ({ fieldId: 'f', fieldName, op, value });
+    expect(describeConditions({ conditions: [c('Amount', '>', 500)] })).toBe('amounts over $500');
+    expect(describeConditions({ conditions: [c('Refund amount', '>=', 5000)] })).toBe('refund amounts at least $5,000');
+    expect(describeConditions({ conditions: [c('Amount', '<', 1500.5)] })).toBe('amounts under $1,500.5');
+    expect(describeConditions({ conditions: [c('Days open', '<=', 3)] })).toBe('days open at most 3');
+    expect(describeConditions({ conditions: [c('SLA hours', '>', 24)] })).toBe('SLA hours over 24');
+    expect(describeConditions({ conditions: [c('Amount', '>', 500), c('Customer plan', '=', 'Enterprise')] })).toBe(
+      'amounts over $500 where Customer plan is Enterprise',
+    );
+    expect(describeConditions({ conditions: [c('Customer plan', '!=', 'Enterprise')] })).toBe('requests where Customer plan is not Enterprise');
+    expect(describeConditions({ conditions: [c('Region', 'in', ['EU', 'UK'])] })).toBe('requests where Region is one of EU, UK');
+    expect(describeConditions({ conditions: [] })).toBe('');
   });
 
   it('passes 750 with Finance approval before transition', () => {

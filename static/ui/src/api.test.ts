@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@forge/bridge', () => ({ invoke }));
 
-import { GENERIC_ERROR, call } from './api';
-import { isConsentRejection } from './consent';
+import { GENERIC_ERROR, api, call, consentSafe } from './api';
+import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 
 beforeEach(() => invoke.mockReset());
 
@@ -24,6 +24,19 @@ describe('resolver calls and the consent flow', () => {
     await expect(call('x')).rejects.toBe(consent);
     invoke.mockRejectedValueOnce(new Error('Error invoking function: NEEDS_AUTHENTICATION_ERR'));
     await expect(call('x')).rejects.toThrow(/NEEDS_AUTHENTICATION_ERR/);
+  });
+
+  it('views catch the consent error: onConsent fires and the call becomes a plain failure, never a rejection', async () => {
+    let asked = 0;
+    const safe = consentSafe(() => asked++);
+    invoke.mockRejectedValueOnce({ code: 'NEEDS_AUTHENTICATION_ERR' });
+    expect(await safe(api.getPolicyState('1'))).toEqual({ ok: false, error: NEEDS_ACCESS_COPY });
+    expect(asked).toBe(1);
+    invoke.mockResolvedValueOnce({ ok: true, data: { pageId: '1' } });
+    expect(await safe(api.getPolicyState('1'))).toEqual({ ok: true, data: { pageId: '1' } });
+    expect(await safe(Promise.reject(new Error('boom')))).toEqual({ ok: false, error: GENERIC_ERROR });
+    expect(asked).toBe(1);
+    expect(NEEDS_ACCESS_COPY).toBe('Rulebook needs access. Allow access, then try again.');
   });
 
   it('recognises the consent error by name, code or message only', () => {

@@ -6,7 +6,8 @@ import StatusSuccessIcon from '@atlaskit/icon/core/status-success';
 import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { token } from '@atlaskit/tokens';
-import { api } from '../api';
+import { api, consentSafe } from '../api';
+import { NeedsAccess } from '../components/NeedsAccess';
 import { CoachMark } from '../components/CoachMark';
 import { NeedsHuman } from '../components/NeedsHuman';
 import { ProjectPicker } from '../components/ProjectPicker';
@@ -89,6 +90,8 @@ export function Editor({ host }: { host: Host }) {
   const [busy, setBusy] = useState<'rovo' | 'fallback' | 'approve' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState<DraftingMarker | null>(null);
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
   const cards = useRef(new Map<string, HTMLDivElement>());
   const flagId = useRef(0);
 
@@ -112,12 +115,13 @@ export function Editor({ host }: { host: Host }) {
       if (!quiet) {
         setError(null);
         setState(null);
+        setNeedsAccess(false);
       }
-      const res = await api.getPolicyState(pageId);
+      const res = await safe(api.getPolicyState(pageId));
       if (res.ok) apply(res.data);
       else if (!quiet) setError(res.error);
     },
-    [pageId, apply],
+    [pageId, apply, safe],
   );
 
   useEffect(() => {
@@ -133,12 +137,12 @@ export function Editor({ host }: { host: Host }) {
         setDrafting(null);
         return;
       }
-      void api.getDraftStatus(pageId).then((res) => {
+      void safe(api.getDraftStatus(pageId)).then((res) => {
         if (res.ok && res.data.latestVersion > drafting.fromVersion) void load(true);
       });
     }, POLL_MS);
     return () => window.clearInterval(t);
-  }, [drafting, pageId, load]);
+  }, [drafting, pageId, load, safe]);
 
   const pushFlag = (title: string, description: string) => setFlags((f) => [{ id: ++flagId.current, title, description }, ...f]);
 
@@ -193,6 +197,20 @@ export function Editor({ host }: { host: Host }) {
     );
   }
 
+  if (needsAccess && !state) {
+    return (
+      <main className="rb-editor">
+        <div className="rb-editor-header">
+          <p className="rb-eyebrow">Rulebook</p>
+          <Heading size="large" as="h1">
+            Rule editor
+          </Heading>
+        </div>
+        <NeedsAccess onRetry={() => void load()} />
+      </main>
+    );
+  }
+
   if (error) {
     return (
       <main className="rb-editor">
@@ -240,14 +258,14 @@ export function Editor({ host }: { host: Host }) {
     );
 
   const onSave = (r: RuleView) => async (patch: RulePatch): Promise<Result<RuleView>> => {
-    const res = await api.updateRule(pageId, r.id, patch);
+    const res = await safe(api.updateRule(pageId, r.id, patch));
     if (res.ok) replaceRule(res.data);
     return res;
   };
 
   const approve = async (ids: string[]): Promise<Result<unknown>> => {
     if (!projectKey) return { ok: false, error: 'Link this policy to a project first.' };
-    const res = await api.approveRules(pageId, projectKey, ids);
+    const res = await safe(api.approveRules(pageId, projectKey, ids));
     if (res.ok) {
       const n = res.data.staged;
       if (res.data.activatesOnPublish) {
@@ -267,7 +285,7 @@ export function Editor({ host }: { host: Host }) {
     if (!res.ok) setActionError(res.error);
   };
   const remove = (r: RuleView) => async (): Promise<Result<unknown>> => {
-    const res = await api.removeRule(pageId, r.id);
+    const res = await safe(api.removeRule(pageId, r.id));
     if (res.ok) await load(true);
     return res;
   };
@@ -289,7 +307,7 @@ export function Editor({ host }: { host: Host }) {
     if (!chosenProject) return;
     setBusy('fallback');
     setActionError(null);
-    const res = await api.draftWithoutRovo(pageId, chosenProject);
+    const res = await safe(api.draftWithoutRovo(pageId, chosenProject));
     setBusy(null);
     if (!res.ok) return setActionError(res.error);
     setRovoNote(null);
@@ -529,6 +547,7 @@ export function Editor({ host }: { host: Host }) {
           </aside>
         )}
         <div className="rb-pane-right rb-stack-200">
+          {needsAccess && <NeedsAccess onRetry={() => void load()} />}
           {!s.canEdit && ruleCount > 0 && (
             <SectionMessage appearance="information" title="View only">
               <p style={{ margin: 0 }}>
