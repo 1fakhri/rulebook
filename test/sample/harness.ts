@@ -14,6 +14,7 @@ export function harness(opts: { admin?: boolean } = {}) {
   const repo = new MemoryRepo();
   const state = { admin: opts.admin !== false, now: new Date('2026-12-05T10:00:00Z') };
   const limiter = createLimiter(repo, () => state.now);
+  site.clock = () => state.now;
   const guarded = vi.fn(limiter.guarded) as unknown as SampleDeps['guarded'];
   const assertSiteAdmin = vi.fn(async () => {
     if (!state.admin) throw new AuthzError();

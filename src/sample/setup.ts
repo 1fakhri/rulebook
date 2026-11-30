@@ -55,6 +55,8 @@ export type SampleDeps = {
   call(as: As, product: Product, method: Method, path: Route, body?: unknown): Promise<Http>;
   /** Rulebook's app id: picks our validator among the workflow's Forge rules. */
   appId?: string;
+  /** The app's own account id, when known: a page it authored counts as written by the setup. */
+  appAccountId?: string;
   now: () => Date;
   budgetMs?: number;
 };
@@ -94,6 +96,8 @@ export type Created = {
   policyId?: string;
   /** Transitions into Paid that carry the validator. */
   validatorOn?: number;
+  /** Before seeding: our validator is not on the workflow (a carried workflow may still carry it from its first setup). */
+  validatorCleared?: boolean;
 };
 
 export type SampleDetails = {
@@ -612,13 +616,20 @@ async function stepPage(c: Ctx): Promise<boolean> {
     const titles = [POLICY_TITLE, `${POLICY_TITLE} (${key})`, ...[2, 3, 4].map((i) => `${POLICY_TITLE} (${key}) ${i}`)];
     let title: string | undefined;
     for (const t of titles) {
-      const found = await wiki<{ results?: { id?: string }[] }>(c, 'GET', route`/wiki/api/v2/pages?space-id=${cr.spaceId}&title=${t}&status=current`, 'findPage');
-      const id = found.results?.[0]?.id;
+      const found = await wiki<{ results?: { id?: string; authorId?: string; createdAt?: string }[] }>(
+        c, 'GET', route`/wiki/api/v2/pages?space-id=${cr.spaceId}&title=${t}&status=current`, 'findPage',
+      );
+      const hit = found.results?.[0];
+      const id = hit?.id;
       if (!id) {
         title = t;
         break;
       }
-      if ((await pageMarker(c, id)) === c.setup.id) {
+      // Ours only if written by the caller (or the app), no earlier than this setup, and marked with its id.
+      const authors = [c.caller.accountId, ...(c.deps.appAccountId ? [c.deps.appAccountId] : [])];
+      const created = Date.parse(hit.createdAt ?? '');
+      const mineByOrigin = authors.includes(hit.authorId ?? '') && Number.isFinite(created) && created >= Date.parse(c.d.startedAt);
+      if (mineByOrigin && (await pageMarker(c, id)) === c.setup.id) {
         cr.pageId = id;
         cr.pageTitle = t;
         break;
@@ -688,7 +699,6 @@ function issueFields(c: Ctx, r: SampleRequest): Record<string, unknown> {
 
 const REF_IN_SUMMARY = /\((R-\d+)\)$/;
 
-/** Issue keys of the sample's issues in our project, found again by the reference in their summary. */
 /**
  * Finds issues an unanswered bulk create made, with strongly consistent reads (search is eventually consistent):
  * GET <KEY>-<n> from the highest recorded number + 1 until a 404, matching the reference in the summary.
@@ -710,7 +720,54 @@ async function reconcileIssues(c: Ctx): Promise<void> {
   throw new PlatformError(0, 'findIssue'); // more issues than one batch could have made: stop rather than guess
 }
 
+/** Is this one of the workflow's validators Rulebook's own check (our app id and module key)? */
+function isOurValidator(v: { ruleKey?: string; parameters?: { key?: string } }, appId: string): boolean {
+  const key = v.parameters?.key ?? '';
+  return v.ruleKey === FORGE_VALIDATOR && key.endsWith(`/static/${VALIDATOR_MODULE}`) && key.includes(`/${appId}/`);
+}
+
+/**
+ * Before any seeded transition: a workflow carried from an earlier setup may already carry our check, which would
+ * then run (and log decisions) on every seeded payment. Only our own Forge rule is removed; stepValidator attaches it
+ * again at the end. A workflow without it is left as is.
+ */
+async function clearValidator(c: Ctx): Promise<void> {
+  const wid = c.d.created.workflowId!;
+  const read = await readWorkflow(c, wid);
+  const wf = read.workflows?.[0];
+  if (!wf?.id) throw new PlatformError(0, 'readWorkflow');
+  const paid = c.d.created.statuses!.paid;
+  const intoPaid = (wf.transitions ?? []).filter((t) => t.toStatusReference === paid);
+  const forge = intoPaid.some((t) => (t.validators ?? []).some((v) => v.ruleKey === FORGE_VALIDATOR && v.parameters?.key?.endsWith(`/static/${VALIDATOR_MODULE}`)));
+  if (forge) {
+    const appId = c.deps.appId;
+    if (!appId) throw new SampleError("Rulebook couldn't read its own app id, so it can't prepare the workflow. Try again in a minute.");
+    let changed = false;
+    for (const t of intoPaid) {
+      const keep = (t.validators ?? []).filter((v) => !isOurValidator(v, appId));
+      if (keep.length !== (t.validators ?? []).length) {
+        t.validators = keep;
+        changed = true;
+      }
+    }
+    if (changed) await updateWorkflow(c, read, 'clearValidator');
+  }
+  c.d.created.validatorCleared = true;
+  await save(c);
+}
+
+function updateWorkflow(c: Ctx, read: WfRead, what: string): Promise<unknown> {
+  const wf = read.workflows![0];
+  return jira(c, 'POST', route`/rest/api/3/workflows/update`, what, {
+    statuses: (read.statuses ?? []).map((s) => ({
+      id: s.id, name: s.name, statusCategory: s.statusCategory, statusReference: s.statusReference, description: s.description ?? '',
+    })),
+    workflows: [{ id: wf.id, version: wf.version, description: wf.description ?? '', statuses: wf.statuses, transitions: wf.transitions, startPointLayout: wf.startPointLayout }],
+  });
+}
+
 async function stepIssues(c: Ctx): Promise<boolean> {
+  if (!c.d.created.validatorCleared) await clearValidator(c);
   if (c.d.createInFlight) {
     await reconcileIssues(c);
     c.d.createInFlight = false;
@@ -774,9 +831,7 @@ async function stepValidator(c: Ctx): Promise<boolean> {
   );
   const appId = c.deps.appId;
   if (!appId) throw new SampleError("Rulebook couldn't read its own app id, so it can't attach its check. Try again in a minute.");
-  const rule = (caps.forgeRules ?? []).find(
-    (r) => r.ruleKey === FORGE_VALIDATOR && !!r.id?.endsWith(`/static/${VALIDATOR_MODULE}`) && r.id.includes(`/${appId}/`),
-  );
+  const rule = (caps.forgeRules ?? []).find((r) => isOurValidator({ ruleKey: r.ruleKey, parameters: { key: r.id } }, appId));
   if (!rule?.id) throw new SampleError("Rulebook's policy check isn't offered for this workflow yet. Try again in a minute.");
   const read = await readWorkflow(c, wid);
   const wf = read.workflows?.[0];
@@ -792,14 +847,7 @@ async function stepValidator(c: Ctx): Promise<boolean> {
       changed = true;
     }
   }
-  if (changed) {
-    await jira(c, 'POST', route`/rest/api/3/workflows/update`, 'attachValidator', {
-      statuses: (read.statuses ?? []).map((s) => ({
-        id: s.id, name: s.name, statusCategory: s.statusCategory, statusReference: s.statusReference, description: s.description ?? '',
-      })),
-      workflows: [{ id: wf.id, version: wf.version, description: wf.description ?? '', statuses: wf.statuses, transitions: wf.transitions, startPointLayout: wf.startPointLayout }],
-    });
-  }
+  if (changed) await updateWorkflow(c, read, 'attachValidator');
   c.d.created.validatorOn = on;
   return true;
 }
@@ -916,6 +964,9 @@ async function checkStale(deps: SampleDeps, s: SampleSetup): Promise<SampleSetup
   if (d.status !== 'done' || !d.created?.projectId) return s;
   const res = await deps.call('user', 'jira', 'GET', route`/rest/api/3/project/${d.created.projectId}`);
   if (res.status !== 404) return s;
+  // A 404 as the caller may only mean "no Browse permission": stale only when the app can't find it either.
+  const asApp = await deps.call('app', 'jira', 'GET', route`/rest/api/3/project/${d.created.projectId}`);
+  if (asApp.status !== 404) return s;
   return deps.repo.recordSample({ id: s.id, projectKey: s.projectKey, pageId: s.pageId, details: { ...d, status: 'stale' } });
 }
 

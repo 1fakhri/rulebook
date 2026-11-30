@@ -29,7 +29,7 @@ export class FakeSite {
   screens: { id: string; name: string; fields: string[] }[] = [];
   groups: { groupId: string; name: string; members: string[] }[] = [];
   spaces: { id: string; key: string; homepageId: string; description: string }[] = [];
-  pages: { id: string; spaceId: string; title: string; body: string; props: Record<string, unknown> }[] = [];
+  pages: { id: string; spaceId: string; title: string; body: string; props: Record<string, unknown>; authorId?: string; createdAt?: string }[] = [];
   /** JQL search lags behind writes (eventual consistency): it returns nothing. */
   searchLags = false;
   /** The project has no "Administrators" role (a customised site). */
@@ -38,6 +38,13 @@ export class FakeSite {
   takenKeys = new Set<string>(['HR']);
   canCreateSpace = true;
   forgeRuleId = 'ari:cloud:ecosystem::extension/app-1/env-1/static/rulebook-validator';
+
+  /** The site's clock (page creation times). */
+  clock: () => Date = () => new Date('2026-12-05T10:00:00Z');
+  /** Projects the user can't browse (a GET as the user answers 404, as the app 200). */
+  hiddenFromUser = new Set<string>();
+  /** Transitions that ran with a validator on them: [issue key, validator keys]. */
+  validated: [string, string[]][] = [];
 
   constructor(public readonly user: string) {}
 
@@ -179,7 +186,7 @@ export class FakeSite {
     }
     if ((m = /^GET \/rest\/api\/3\/project\/([^/]+)$/.exec(M))) {
       const pr = this.projects.find((x) => x.key === m![1] || x.id === m![1]);
-      if (!pr) return res(404);
+      if (!pr || (c.as === 'user' && this.hiddenFromUser.has(pr.id))) return res(404);
       return res(200, { id: pr.id, key: pr.key, description: pr.description, issueTypes: [{ id: '10002', name: 'Task' }, { id: '10003', name: 'Sub-task', subtask: true }] });
     }
     if (M === 'GET /rest/api/3/issuetypescreenscheme/project') return res(200, { values: [{ issueTypeScreenScheme: { id: `its-${q('projectId')}` } }] });
@@ -263,6 +270,7 @@ export class FakeSite {
       const t = wf.transitions.find((x: any) => x.id === b.transition.id);
       const nameOf = (id: string) => this.statuses.find((s) => s.id === id)!.name;
       if (!t || !t.links.some((l: any) => nameOf(l.fromStatusReference) === i.status)) return res(400);
+      if (t.validators?.length) this.validated.push([i.key, t.validators.map((v: any) => v.parameters?.key)]);
       i.status = nameOf(t.toStatusReference);
       i.history.push({ to: i.status, by: c.as === 'app' ? 'app' : this.user });
       return res(204);
@@ -285,7 +293,10 @@ export class FakeSite {
     }
     if (M === 'POST /wiki/api/v2/pages') {
       if (this.pages.some((x) => x.spaceId === b.spaceId && x.title === b.title)) return res(400);
-      const pg = { id: this.id(), spaceId: b.spaceId, title: b.title, body: b.body.value, props: {} as Record<string, unknown> };
+      const pg = {
+        id: this.id(), spaceId: b.spaceId, title: b.title, body: b.body.value, props: {} as Record<string, unknown>,
+        authorId: c.as === 'app' ? 'app' : this.user, createdAt: this.clock().toISOString(),
+      };
       this.pages.push(pg);
       return res(200, pg);
     }
