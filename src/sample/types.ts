@@ -31,4 +31,6 @@ export type SampleView = {
 export type SampleStatusResult = {
   state: 'not_set_up' | 'running' | 'ready' | 'failed' | 'stale';
   view?: SampleView;
+  /** A Jira admin with no sample yet (so the home offers "Set up the sample"); non-admins never get it. */
+  canSetUp?: true;
 };

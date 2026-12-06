@@ -21,9 +21,26 @@ export type Host = {
   siteUrl?: string;
   /** The host's colour mode from the context, when it gives one. */
   colorMode?: ColorMode;
+  /** Jira issue panel: the issue key from the context. */
+  issueKey?: string;
+  /** Jira global page: the rule id of a `#rule=<id>` deep link (the validator refusal's "View rule"). */
+  ruleParam?: string;
 };
 
 const PAGE_ID = /^\d{1,20}$/;
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
+const RULE_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** `rule=<id>` from a URL hash or query ("#rule=abc", "?rule=abc"), validated. */
+export function ruleIdFrom(...sources: (string | undefined | null)[]): string | undefined {
+  for (const s of sources) {
+    if (!s) continue;
+    const m = /[#?&]rule=([^&#]+)/.exec(s.startsWith('#') || s.startsWith('?') ? s : `#${s.split('#')[1] ?? ''}`);
+    const id = m ? decodeURIComponent(m[1]) : undefined;
+    if (id && RULE_ID.test(id)) return id;
+  }
+  return undefined;
+}
 
 function paramsOf(url: unknown): URLSearchParams | null {
   if (typeof url !== 'string' || url === '') return null;
@@ -57,11 +74,31 @@ export async function readHost(): Promise<Host> {
     viewParam = params?.get('view') ?? undefined;
   }
   if (pageId && !PAGE_ID.test(pageId)) pageId = undefined;
-  return { extensionType, pageId, viewParam, localId: ctx.localId, siteUrl: ctx.siteUrl, colorMode: hostColorMode(ctx.theme) };
+  let issueKey: string | undefined;
+  let ruleParam: string | undefined;
+  if (extensionType === 'jira:issuePanel') {
+    const k = String(ext.issue?.key ?? '');
+    issueKey = ISSUE_KEY.test(k) ? k : undefined;
+  }
+  if (extensionType === 'jira:globalPage') {
+    // The deep link: the host URL's hash when the context carries it, else the in-app history, else this frame.
+    let historyHash: string | undefined;
+    try {
+      const history = await view.createHistory();
+      historyHash = `${history.location.hash ?? ''}${history.location.search ? `#${history.location.search.slice(1)}` : ''}`;
+    } catch {
+      historyHash = undefined;
+    }
+    const loc = typeof ext.location === 'string' ? ext.location : undefined;
+    ruleParam = ruleIdFrom(loc && loc.includes('#') ? `#${loc.split('#')[1]}` : undefined, historyHash, window.location.hash);
+  }
+  return {
+    extensionType, pageId, viewParam, localId: ctx.localId, siteUrl: ctx.siteUrl, colorMode: hostColorMode(ctx.theme), issueKey, ruleParam,
+  };
 }
 
 /** `ari:cloud:ecosystem::extension/<appId>/<envId>/static/<moduleKey>` -> the editor's global page path. */
-function editorPathFromLocalId(localId?: string): string | null {
+export function editorPathFromLocalId(localId?: string): string | null {
   const m = /extension\/([0-9a-f-]{36})\/([0-9a-f-]{36})\//i.exec(localId ?? '');
   return m ? `/wiki/apps/${m[1]}/${m[2]}/rulebook` : null;
 }
@@ -113,4 +150,23 @@ export async function openRovo(pageId: string, projectKey: string): Promise<'ope
   } catch {
     return 'unavailable';
   }
+}
+
+/** Opens a Confluence page in a new tab from Jira (the policy page link on the home and issue panel). */
+export async function openConfluencePage(host: Pick<Host, 'siteUrl'>, pageId: string): Promise<void> {
+  const path = `/wiki/pages/viewpage.action?pageId=${encodeURIComponent(pageId)}`;
+  await router.open(host.siteUrl ? `${host.siteUrl}${path}` : path);
+}
+
+/** Opens the rule editor (Confluence global page) for a policy page from Jira, in a new tab. */
+export async function openEditorFromJira(host: Pick<Host, 'siteUrl' | 'localId'>, pageId: string): Promise<void> {
+  const base = editorPathFromLocalId(host.localId);
+  if (!base) return openConfluencePage(host, pageId);
+  const path = `${base}?pageId=${encodeURIComponent(pageId)}`;
+  await router.open(host.siteUrl ? `${host.siteUrl}${path}` : path);
+}
+
+/** Opens a Jira issue (from the home's audit table). */
+export async function openIssue(issueKey: string): Promise<void> {
+  await router.navigate(`/browse/${encodeURIComponent(issueKey)}`);
 }

@@ -35,7 +35,7 @@ export const view = {
     environmentType: 'DEVELOPMENT',
     localId: 'ari:cloud:ecosystem::extension/00000000-0000-4000-8000-000000000000/00000000-0000-4000-8000-000000000001/static/rulebook-editor',
     locale: 'en-US',
-    moduleKey: scenario?.view === 'byline' ? 'rulebook-byline' : 'rulebook-editor',
+    moduleKey: ({ byline: 'rulebook-byline', editor: 'rulebook-editor', panel: 'rulebook-issue-panel', home: 'rulebook-home' } as const)[scenario?.view ?? 'editor'],
     siteUrl: 'https://sample.atlassian.net',
     timezone: 'UTC',
     extension: scenario?.extension ?? { type: 'unknown' },
@@ -70,4 +70,7 @@ export const rovo = {
   },
 };
 
-export const showFlag = () => ({ close: async () => {} });
+export const showFlag = (options: unknown) => {
+  log.push({ name: 'showFlag', payload: options });
+  return { close: async () => {} };
+};

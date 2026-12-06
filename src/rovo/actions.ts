@@ -97,7 +97,7 @@ export function rovoCaller(context: unknown): Caller {
 
 export const PAGE_ID = /^\d{1,20}$/;
 export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
-const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
+export const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
 
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 
@@ -111,7 +111,7 @@ export function projectKeyOf(input: Input): string {
   if (!PROJECT_KEY.test(key)) throw new RovoInputError('Give the key of the Jira project this policy governs (for example RFS).');
   return key;
 }
-function issueKeyOf(input: Input): string {
+export function issueKeyOf(input: Input): string {
   const key = text(input?.issueKey).toUpperCase();
   if (!ISSUE_KEY.test(key)) throw new RovoInputError('Give a Jira issue key (for example REF-12).');
   return key;
@@ -345,12 +345,11 @@ export type CheckPolicyResult = {
   reason: string;
 };
 
-export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps): Promise<CheckPolicyResult> {
-  const caller = rovoCaller(context);
-  const issueKey = issueKeyOf(input);
-  await deps.assertCanViewIssue(caller.accountId, issueKey);
-  await deps.prepare?.();
-
+/**
+ * The stored project of an issue, read as the caller (never the key prefix). A page the caller can't read and an
+ * unusable answer both refuse like any other authz failure.
+ */
+export async function issueProjectOf(deps: Pick<RovoDeps, 'getIssueProject'>, issueKey: string): Promise<string> {
   let projectKey: string;
   try {
     projectKey = await deps.getIssueProject(issueKey);
@@ -359,6 +358,107 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
     throw e;
   }
   if (!PROJECT_KEY.test(projectKey)) throw new AuthzError();
+  return projectKey;
+}
+
+/**
+ * The in-scope active rules of an issue with their dry-run outcome now: each rule is checked as if its own transition
+ * were happening (rules grouped by transition). `failed` counts transition groups Jira didn't answer for; their rules
+ * are returned in `unchecked` (project rules whose issue-type scope couldn't be confirmed).
+ */
+export async function governingOutcomes(
+  deps: Pick<RovoDeps, 'check'>,
+  issueKey: string,
+  projectKey: string,
+  rules: StoredRule[],
+  at: string,
+): Promise<{ outcomes: Outcome[]; failed: number; unchecked: StoredRule[] }> {
+  const groups = new Map<string, StoredRule[]>();
+  for (const r of rules) {
+    const k = `${r.scope.toStatusId}|${r.scope.transitionId}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const outcomes: Outcome[] = [];
+  const unchecked: StoredRule[] = [];
+  let failed = 0;
+  for (const list of groups.values()) {
+    const { toStatusId, transitionId } = list[0].scope;
+    try {
+      const out = await checkIssueAgainstRules(issueKey, projectKey, { rules: list, invalid: [] }, { toStatusId, transitionId, at }, deps.check);
+      outcomes.push(...out.outcomes.filter((o) => o.rule));
+    } catch (e) {
+      failed++;
+      unchecked.push(...list);
+      console.warn(`check-policy: dry run failed for ${issueKey} (${e instanceof Error ? e.name : 'UnknownError'})`);
+    }
+  }
+  return { outcomes, failed, unchecked };
+}
+
+/** A rule's citation as the caller may see it. */
+export type Citation = {
+  /** The policy title, or HIDDEN_POLICY when the caller can't view the policy page. */
+  policy: string;
+  /** Whether the caller can view the policy page (title and sentence text are shown only then). */
+  visible: boolean;
+  /** 1-based number of the rule's first cited sentence in its policy version, or null when it can't be found. */
+  n: number | null;
+  /** "v<policy version> §<sentence number>" */
+  citation: string;
+  /** The cited sentence's text, '' when hidden or not found. */
+  sentence: string;
+};
+
+/**
+ * Citations for rules, page-gated: the policy title and the cited sentence only when the caller can view the policy
+ * page (asked once per page per call, failures read as "no"); otherwise "A Rulebook policy v<n> §<N>" with no text.
+ * Shared by check-policy and the Jira issue panel / home resolvers.
+ */
+export function policyCiter(deps: Pick<RovoDeps, 'repo' | 'canViewPage'>) {
+  const policies = new Map<string, Promise<{ title: string; visible: boolean; pageId?: string }>>();
+  const viewable = new Map<string, Promise<boolean>>();
+  const versions = new Map<string, Promise<unknown[]>>();
+  const policyOf = (policyId: string) => {
+    if (!policies.has(policyId)) {
+      policies.set(policyId, (async () => {
+        const policy = await deps.repo.getPolicy(policyId);
+        if (!policy) return { title: HIDDEN_POLICY, visible: false };
+        if (!viewable.has(policy.pageId)) viewable.set(policy.pageId, deps.canViewPage(policy.pageId).catch(() => false));
+        const visible = await viewable.get(policy.pageId)!;
+        return { title: visible ? policy.title : HIDDEN_POLICY, visible, pageId: visible ? policy.pageId : undefined };
+      })());
+    }
+    return policies.get(policyId)!;
+  };
+  const sentencesOf = (policyId: string, version: number) => {
+    const k = `${policyId}|${version}`;
+    if (!versions.has(k)) versions.set(k, deps.repo.getVersion(policyId, version).then((v) => v?.sentences ?? []));
+    return versions.get(k)!;
+  };
+  const cite = async (rule: Pick<Rule, 'policyId' | 'version' | 'sentenceIds'>): Promise<Citation> => {
+    const p = await policyOf(rule.policyId);
+    const sentences = await sentencesOf(rule.policyId, rule.version);
+    const idx = sentences.findIndex((s) => isObj(s) && s.id === rule.sentenceIds[0]);
+    const cited = idx >= 0 ? (sentences[idx] as { text?: unknown }).text : undefined;
+    const n = idx >= 0 ? idx + 1 : null;
+    return {
+      policy: p.title,
+      visible: p.visible,
+      n,
+      citation: `v${rule.version} §${n ?? '?'}`,
+      sentence: p.visible && typeof cited === 'string' ? cited : '',
+    };
+  };
+  return { cite, policy: policyOf };
+}
+
+export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps): Promise<CheckPolicyResult> {
+  const caller = rovoCaller(context);
+  const issueKey = issueKeyOf(input);
+  await deps.assertCanViewIssue(caller.accountId, issueKey);
+  await deps.prepare?.();
+
+  const projectKey = await issueProjectOf(deps, issueKey);
   const [listed, decisions] = await Promise.all([
     deps.repo.listActiveRulesForProject(projectKey),
     deps.repo.listDecisions({ issueKey, limit: 1 }),
@@ -367,58 +467,21 @@ export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps
   const lastDecision = last ? { result: last.result, reason: last.reason, at: last.at } : null;
   const invalidCount = listed.invalid.filter((i) => i.projectKey === projectKey).length;
 
-  // Each rule is checked as if its own transition were happening now: group rules by transition.
   const at = deps.now().toISOString();
-  const groups = new Map<string, StoredRule[]>();
-  for (const r of listed.rules) {
-    const k = `${r.scope.toStatusId}|${r.scope.transitionId}`;
-    groups.set(k, [...(groups.get(k) ?? []), r]);
-  }
-  const outcomes: Outcome[] = [];
-  let failed = 0;
-  for (const rules of groups.values()) {
-    const { toStatusId, transitionId } = rules[0].scope;
-    try {
-      const out = await checkIssueAgainstRules(issueKey, projectKey, { rules, invalid: [] }, { toStatusId, transitionId, at }, deps.check);
-      outcomes.push(...out.outcomes.filter((o) => o.rule));
-    } catch (e) {
-      failed++;
-      console.warn(`check-policy: dry run failed for ${issueKey} (${e instanceof Error ? e.name : 'UnknownError'})`);
-    }
-  }
+  const { outcomes, failed } = await governingOutcomes(deps, issueKey, projectKey, listed.rules, at);
 
-  // Citations: policy title and the cited sentence's number in that policy version.
-  // Title and sentence text only when the caller can view the policy page (cached per page for this call);
-  // otherwise the entry is "A Rulebook policy v<n> §<N>" with no title or text.
-  const titles = new Map<string, string | undefined>();
-  const viewable = new Map<string, boolean>();
-  const visibleTitle = async (policyId: string): Promise<string | undefined> => {
-    if (titles.has(policyId)) return titles.get(policyId);
-    const policy = await deps.repo.getPolicy(policyId);
-    let title: string | undefined;
-    if (policy) {
-      if (!viewable.has(policy.pageId)) viewable.set(policy.pageId, await deps.canViewPage(policy.pageId).catch(() => false));
-      title = viewable.get(policy.pageId) ? policy.title : undefined;
-    }
-    titles.set(policyId, title);
-    return title;
-  };
-  const versions = new Map<string, unknown[]>();
+  // Citations: policy title and the cited sentence's number in that policy version, page-gated (policyCiter).
+  const { cite } = policyCiter(deps);
   const governedBy: GovernedRule[] = [];
   for (const o of outcomes) {
     const rule = o.rule!;
-    const title = await visibleTitle(rule.policyId);
-    const vk = `${rule.policyId}|${rule.version}`;
-    if (!versions.has(vk)) versions.set(vk, (await deps.repo.getVersion(rule.policyId, rule.version))?.sentences ?? []);
-    const sentences = versions.get(vk)!;
-    const idx = sentences.findIndex((s) => isObj(s) && s.id === rule.sentenceIds[0]);
-    const cited = idx >= 0 ? (sentences[idx] as { text?: unknown }).text : undefined;
+    const c = await cite(rule);
     const { group, minCount } = rule.requirement;
     governedBy.push({
       ruleId: rule.id,
-      policy: title ?? HIDDEN_POLICY,
-      citation: `v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`,
-      sentence: title !== undefined && typeof cited === 'string' ? cited : '',
+      policy: c.policy,
+      citation: c.citation,
+      sentence: c.sentence,
       transition: rule.scope.transitionName,
       requires: `${minCount} ${group} approval${minCount > 1 ? 's' : ''} before ${rule.scope.transitionName}`,
       result: o.result,

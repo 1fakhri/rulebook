@@ -2,9 +2,9 @@ import { migrationRunner, sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
+  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
-  type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -329,12 +329,55 @@ export class SqlRepo implements Repo {
     if (f.issueKey) { where.push('issue_key = ?'); params.push(f.issueKey); }
     if (f.ruleId) { where.push('rule_id = ?'); params.push(f.ruleId); }
     if (f.result) { where.push('result = ?'); params.push(f.result); }
+    if (f.from) { where.push('at >= ?'); params.push(f.from); }
+    if (f.to) { where.push('at < ?'); params.push(f.to); }
+    if (f.before) { where.push('(at < ? OR (at = ? AND id < ?))'); params.push(f.before.at, f.before.at, f.before.id); }
     const limit = normalizeLimit(f.limit);
     const rows = await q(
       `SELECT * FROM decisions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT ${limit}`,
       ...params,
     );
     return rows.map(toDecision);
+  }
+
+  async listPolicies(limit = MAX_POLICIES_LISTED) {
+    const n = Math.max(1, Math.min(Math.trunc(Number.isFinite(limit) ? limit : MAX_POLICIES_LISTED), MAX_POLICIES_QUERY));
+    const rows = await q(`SELECT * FROM policies ORDER BY title, id LIMIT ${n}`);
+    return rows.map(toPolicy);
+  }
+
+  async policyStats(since: string) {
+    const [rules, versions, decisions] = await Promise.all([
+      q("SELECT policy_id, COUNT(*) AS n, MAX(version) AS v, MAX(approved_at) AS a FROM rules WHERE status = 'active' GROUP BY policy_id"),
+      q('SELECT policy_id, MAX(version) AS v, MAX(published_at) AS p FROM policy_versions GROUP BY policy_id'),
+      q('SELECT policy_id, COUNT(*) AS n FROM decisions WHERE at >= ? AND policy_id IS NOT NULL GROUP BY policy_id', since),
+    ]);
+    const out: Record<string, PolicyStats> = {};
+    const at = (id: string) => (out[id] ??= { activeRules: 0, activeVersion: null, latestVersion: 0, lastChange: null, decisions: 0 });
+    const later = (a: string | null, b: unknown) => (typeof b === 'string' && b !== '' && (a === null || b > a) ? b : a);
+    for (const r of rules) {
+      const s = at(String(r.policy_id));
+      s.activeRules = Number(r.n ?? 0);
+      s.activeVersion = r.v == null ? null : Number(r.v);
+      s.lastChange = later(s.lastChange, r.a);
+    }
+    for (const r of versions) {
+      const s = at(String(r.policy_id));
+      s.latestVersion = Number(r.v ?? 0);
+      s.lastChange = later(s.lastChange, r.p);
+    }
+    for (const r of decisions) at(String(r.policy_id)).decisions = Number(r.n ?? 0);
+    return out;
+  }
+
+  async findRule(id: string) {
+    const rows = await q('SELECT * FROM rules WHERE id = ? ORDER BY version DESC LIMIT 1', id);
+    if (!rows[0]) return null;
+    try {
+      return toRule(rows[0]);
+    } catch {
+      return null;
+    }
   }
 
   async createReplay(r: NewReplay) {

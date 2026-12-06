@@ -2,11 +2,17 @@ import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
 import { getAdminProjects, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
 import { canViewPage, getPageStorage } from './platform/confluence';
-import { getIssue, getIssueProjectKey, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups } from './platform/jira';
+import {
+  getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory, getUserDisplayNames, getUserGroups,
+  postApprovalRequest, recentApprovalRequests, visibleIssueKeys,
+} from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
   approveRules, draftWithoutRovo, editorResolver, getDraftStatus, getPolicyState, listAdminProjects, removeRule, updateRule, type EditorDeps,
 } from './resolvers/editor';
+import {
+  getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
+} from './resolvers/home';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
@@ -20,12 +26,22 @@ const resolver = new Resolver();
 // Resolver registry: later tasks add `resolver.define(name, handler)` entries here.
 resolver.define('ping', async () => ({ ok: true }));
 
-/** Health check: proves Forge SQL works live. Returns only a count, no content. */
+/** Health check: proves Forge SQL works live. Returns only a count and the app version, no content. */
 resolver.define('health', async (req) => {
   callerFrom(req.context);
   await ensureSchema();
-  return { ok: true, rulesActive: await new SqlRepo().countActiveRules() };
+  return { ok: true, rulesActive: await new SqlRepo().countActiveRules(), ...appVersionOf() };
 });
+
+/** The deployed app version and environment type from the Forge context ({} outside Forge). */
+function appVersionOf(): { appVersion?: string; environment?: string } {
+  try {
+    const ctx = getAppContext();
+    return { appVersion: ctx.appVersion, environment: ctx.environmentType };
+  } catch {
+    return {};
+  }
+}
 
 
 /** Relative URL of the Jira global page (`/jira/apps/<appId>/<environmentId>`), or undefined outside Forge. */
@@ -98,6 +114,21 @@ resolver.define('updateRule', editorResolver(updateRule, editorDeps));
 resolver.define('removeRule', editorResolver(removeRule, editorDeps));
 resolver.define('approveRules', editorResolver(approveRules, editorDeps));
 resolver.define('draftWithoutRovo', editorResolver(draftWithoutRovo, editorDeps));
+
+/** Issue panel and home (src/resolvers/home.ts): visibility checks and comments run as the caller. */
+const homeDeps = (): HomeDeps => ({
+  ...rovoDeps(),
+  visibleIssueKeys,
+  getMyDisplayName,
+  getUserDisplayNames,
+  recentApprovalRequests,
+  postApprovalRequest,
+});
+resolver.define('getIssueGovernance', homeResolver(getIssueGovernance, homeDeps));
+resolver.define('requestApproval', homeResolver(requestApproval, homeDeps));
+resolver.define('listPolicies', homeResolver(listPolicies, homeDeps));
+resolver.define('getPolicyRules', homeResolver(getPolicyRules, homeDeps));
+resolver.define('listDecisions', homeResolver(listDecisions, homeDeps));
 
 /** Sample setup (src/sample/setup.ts): resumable steps run as the caller; issue creation as the app. */
 const sampleDeps = (): SampleDeps => ({

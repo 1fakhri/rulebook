@@ -1,0 +1,462 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Rule } from '../../src/domain/rules';
+import { splitSentences } from '../../src/domain/sentences';
+import { PlatformError } from '../../src/platform/http';
+import type { JiraIssue } from '../../src/platform/jira';
+import {
+  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, DECISION_PAGE, HIDDEN_POLICY_LOWER, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
+  getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
+} from '../../src/resolvers/home';
+import { HIDDEN_POLICY } from '../../src/rovo/actions';
+import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
+import { MemoryRepo } from '../../src/store/memoryRepo';
+import type { Decision, Policy, Repo } from '../../src/store/repo';
+import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
+
+const NOW = '2026-07-10T12:00:00.000Z';
+const CALLER = 'acc-lead';
+const DANA = 'acc-dana';
+const CONTEXT = { accountId: CALLER, installContext: 'ari:cloud:jira::site/1' };
+const SENTENCES = splitSentences(POLICY_XHTML);
+const REFUND = SENTENCES[1];
+const EXEMPT = SENTENCES[2];
+const N_REFUND = 2;
+const N_EXEMPT = 3;
+
+const VISIBLE_POLICY: Policy = {
+  id: 'policy-refunds', pageId: '1001', spaceKey: 'OPS', title: 'Refund policy', currentVersion: 1, ownerAccountId: CALLER,
+  createdAt: '2026-06-01T00:00:00.000Z', projectKey: 'PAY',
+};
+const HIDDEN: Policy = {
+  id: 'policy-legal', pageId: '2002', spaceKey: 'LEG', title: 'Secret vendor policy', currentVersion: 1, ownerAccountId: 'acc-other',
+  createdAt: '2026-06-01T00:00:00.000Z', projectKey: 'PAY',
+};
+const R1: Rule = { ...AMOUNT_RULE, policyId: VISIBLE_POLICY.id, version: 1, sentenceIds: [REFUND.id] };
+const R2: Rule = {
+  ...AMOUNT_RULE, id: 'rule-legal', policyId: HIDDEN.id, version: 1, sentenceIds: [EXEMPT.id], exceptions: [],
+  scope: { projectKey: 'PAY', transitionId: '21', transitionName: 'Approve', toStatusId: '10002' },
+  requirement: { type: 'approval', group: 'Legal', minCount: 1, timing: 'before_transition' },
+};
+const SECRET_REASON = 'Vendor contracts over $500 need Legal (secret wording)';
+
+const issue = (key = 'PAY-1'): JiraIssue => ({
+  id: '1', key,
+  fields: {
+    project: { key: 'PAY' }, issuetype: { name: 'Refund' }, customfield_amount: 750, customfield_tier: { value: 'Standard', id: '1' },
+    reporter: { accountId: 'acc-req' }, creator: { accountId: 'acc-req' },
+  },
+});
+const pick = (i: JiraIssue, fields?: string[]): JiraIssue =>
+  fields ? { ...i, fields: Object.fromEntries(fields.filter((f) => f in i.fields).map((f) => [f, i.fields[f]])) } : i;
+
+const minutesAgo = (m: number) => new Date(Date.parse(NOW) - m * 60_000).toISOString();
+const daysAgo = (d: number) => new Date(Date.parse(NOW) - d * 86_400_000).toISOString();
+
+const decision = (over: Partial<Decision>): Decision => ({
+  issueKey: 'PAY-1', policyId: R1.policyId, ruleId: R1.id, ruleVersion: 1, policyVersion: 1, result: 'pass',
+  reason: 'For refund amounts over $500, 1 Finance approval before Pay refund is required, and it was given.',
+  evidence: { fieldValues: { customfield_amount: 750, customfield_tier: 'Standard' }, approverAccountIds: [], timestamps: {} },
+  actorAccountId: CALLER, at: minutesAgo(60), ...over,
+});
+
+/** A repo that records every method call, to prove refusals happen before any store read. */
+function recording(repo: MemoryRepo): { repo: Repo; calls: string[] } {
+  const calls: string[] = [];
+  const proxy = new Proxy(repo, {
+    get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (typeof v !== 'function') return v;
+      return (...args: unknown[]) => {
+        calls.push(String(prop));
+        return (v as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  }) as unknown as Repo;
+  return { repo: proxy, calls };
+}
+
+type Opts = {
+  canViewIssue?: boolean;
+  /** Issue keys the caller can view (audit rows); default every key. */
+  visibleKeys?: (key: string) => boolean;
+  issueProject?: string;
+  decisions?: Decision[];
+  rules?: Rule[];
+  marks?: { ruleId: string; created: string }[];
+  post?: () => Promise<void>;
+};
+
+async function setup(opts: Opts = {}) {
+  const mem = new MemoryRepo(() => new Date(NOW));
+  await mem.upsertPolicy(VISIBLE_POLICY);
+  await mem.upsertPolicy(HIDDEN);
+  for (const p of [VISIBLE_POLICY, HIDDEN]) {
+    await mem.saveVersion({ id: `${p.id}-v1`, policyId: p.id, version: 1, pageVersion: 3, sentences: SENTENCES, publishedAt: daysAgo(40) });
+  }
+  await mem.saveRules(opts.rules ?? [R1, R2]);
+  for (const d of opts.decisions ?? []) await mem.logDecision(d);
+  const { repo, calls } = recording(mem);
+  const viewChecks: string[] = [];
+  const searches: string[][] = [];
+  const posts: { issueKey: string; text: string; ruleId: string }[] = [];
+  const deps: HomeDeps = {
+    repo,
+    prepare: async () => {},
+    guarded: async (_k, _kind, run) => run(),
+    assertCanEditPage: async () => {},
+    assertProjectAdmin: async () => {},
+    assertCanViewIssue: async () => {
+      if (opts.canViewIssue === false) throw new AuthzError();
+    },
+    getPage: async () => { throw new Error('not used'); },
+    getSpaceKey: async () => 'OPS',
+    getFields: async () => [],
+    getTransitions: async () => [],
+    getIssueTypes: async () => [],
+    getGroups: async () => [],
+    canViewPage: vi.fn(async (pageId: string) => {
+      viewChecks.push(pageId);
+      return pageId === VISIBLE_POLICY.pageId;
+    }),
+    getIssueProject: vi.fn(async () => opts.issueProject ?? 'PAY'),
+    check: {
+      getIssue: async (k, f) => pick(issue(k), f),
+      getTransitionsHistory: async () => [],
+      getApprovals: async () => ({ present: false, entries: [] }),
+      getUserGroups: async () => [],
+      getRequestTypeFieldId: async () => undefined,
+    },
+    now: () => new Date(NOW),
+    visibleIssueKeys: vi.fn(async (keys: string[]) => {
+      searches.push(keys);
+      return new Set(keys.filter(opts.visibleKeys ?? (() => true)));
+    }),
+    getMyDisplayName: async () => 'Lee Lead',
+    getUserDisplayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, id === DANA ? 'Dana Cho' : id === CALLER ? 'Lee Lead' : 'Someone'])),
+    recentApprovalRequests: async () => opts.marks ?? [],
+    postApprovalRequest: async (issueKey, text, ruleId) => {
+      if (opts.post) await opts.post();
+      posts.push({ issueKey, text, ruleId });
+    },
+  };
+  return { deps, mem, calls, viewChecks, searches, posts };
+}
+
+const BLOCKED = [
+  decision({ at: minutesAgo(120), result: 'pass' }),
+  decision({
+    at: minutesAgo(30), result: 'block',
+    reason: 'For refund amounts over $500, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.',
+    evidence: {
+      fieldValues: { customfield_amount: 750, customfield_tier: 'Standard' }, approverAccountIds: [DANA], timestamps: {},
+      approvals: [{ accountId: DANA, displayName: 'Dana Cho', at: minutesAgo(45), inGroup: false }],
+    },
+  }),
+  decision({ at: minutesAgo(30), policyId: HIDDEN.id, ruleId: R2.id, result: 'pass', reason: SECRET_REASON }),
+  decision({ issueKey: 'PAY-2', at: minutesAgo(10), result: 'pass' }),
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('getIssueGovernance', () => {
+  it("refuses an issue the caller can't view before any store read", async () => {
+    const { deps, calls } = await setup({ canViewIssue: false, decisions: BLOCKED });
+    await expect(getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect(calls).toEqual([]);
+    expect(deps.getIssueProject).not.toHaveBeenCalled();
+  });
+
+  it('refuses an anonymous caller and a malformed key before anything else', async () => {
+    const { deps, calls } = await setup();
+    await expect(getIssueGovernance({ issueKey: 'PAY-1' }, {}, deps)).rejects.toThrow(AuthzError);
+    await expect(getIssueGovernance({ issueKey: 'PAY-1) OR (1=1' }, CONTEXT, deps)).rejects.toThrow(/issue key/);
+    expect(calls).toEqual([]);
+  });
+
+  it('cites the governing rules, with title and sentence only for pages the caller can view', async () => {
+    const { deps } = await setup();
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.projectKey).toBe('PAY');
+    const visible = out.governedBy.find((g) => g.ruleId === R1.id)!;
+    expect(visible.cite).toMatchObject({ policy: 'Refund policy', visible: true, version: 1, n: N_REFUND, sentence: REFUND.text, pageId: '1001' });
+    expect(visible).toMatchObject({ transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'refund amounts over $500' });
+    const hidden = out.governedBy.find((g) => g.ruleId === R2.id)!;
+    expect(hidden.cite).toEqual({ policyId: HIDDEN.id, policy: HIDDEN_POLICY, visible: false, version: 1, n: N_EXEMPT, sentence: '' });
+    expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
+    expect(JSON.stringify(out)).not.toContain(EXEMPT.text);
+  });
+
+  it('takes the project from the stored issue, not the key prefix', async () => {
+    const { deps } = await setup({ issueProject: 'OPS' });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.projectKey).toBe('OPS');
+    expect(out.governedBy).toEqual([]);
+  });
+
+  it('shows the last check and history of THIS issue, page-gated reasons, approvals and field values', async () => {
+    const { deps } = await setup({ decisions: BLOCKED });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.lastCheck?.at).toBe(minutesAgo(30));
+    expect(out.lastCheck?.result).toBe('block');
+    expect(out.lastCheck?.decisions.map((d) => d.result)).toEqual(['block', 'pass']);
+    expect(out.history.map((c) => c.at)).toEqual([minutesAgo(120)]);
+    expect(JSON.stringify(out)).not.toContain('PAY-2');
+
+    const [block, hidden] = out.lastCheck!.decisions;
+    expect(block.reason).toContain('only 0 valid approvals');
+    expect(block.cite?.policy).toBe('Refund policy');
+    expect(block.approvals).toEqual([{ displayName: 'Dana Cho', at: minutesAgo(45), inGroup: false }]);
+    expect(block.fieldValues).toEqual([{ name: 'Refund amount', value: '$750' }, { name: 'Customer tier', value: 'Standard' }]);
+    expect(block.actor).toBe('Lee Lead');
+    expect(hidden.reason).toBe(`Checked against ${HIDDEN_POLICY} v1 §${N_EXEMPT}: passed.`);
+    expect(JSON.stringify(out)).not.toContain(SECRET_REASON);
+
+    expect(out.canRequestApproval).toBe(true);
+    expect(out.request).toEqual({ group: 'Finance', transitionName: 'Pay refund' });
+  });
+
+  it('an approver in the group shows the group; older decisions show names from a lookup', async () => {
+    const { deps } = await setup({
+      decisions: [
+        decision({ at: minutesAgo(20), evidence: { fieldValues: {}, approverAccountIds: [DANA], approvals: [{ accountId: DANA, displayName: 'Dana Cho', at: minutesAgo(25), inGroup: true }] } }),
+        decision({ at: minutesAgo(90), evidence: { fieldValues: {}, approverAccountIds: [DANA] } }),
+      ],
+    });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.lastCheck?.decisions[0].approvals).toEqual([{ displayName: 'Dana Cho', at: minutesAgo(25), inGroup: true, group: 'Finance' }]);
+    expect(out.history[0].decisions[0].approvals).toEqual([{ displayName: 'Dana Cho' }]);
+    expect(out.canRequestApproval).toBe(false);
+  });
+
+  it('caps history at 20 decisions and offers no request when nothing is blocked', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => decision({ at: minutesAgo(10 + i) }));
+    const { deps } = await setup({ decisions: many });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(1 + out.history.length).toBe(20);
+    expect(out.canRequestApproval).toBe(false);
+    expect(out.request).toBeUndefined();
+  });
+
+  it('not governed: no rules, no decisions', async () => {
+    const { deps } = await setup({ rules: [] });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out).toMatchObject({ governedBy: [], lastCheck: null, history: [], canRequestApproval: false, scopeUncertain: false });
+  });
+
+  it('a block whose rule is no longer active offers no request', async () => {
+    const { deps } = await setup({ decisions: BLOCKED, rules: [{ ...R1, status: 'retired' }, R2] });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.lastCheck?.result).toBe('block');
+    expect(out.canRequestApproval).toBe(false);
+  });
+});
+
+describe('requestApproval', () => {
+  const TEXT = `Rulebook: Finance approval is needed before Pay refund (Refund policy v1 §${N_REFUND}). Requested by Lee Lead.`;
+
+  it("refuses an issue the caller can't view before any store read", async () => {
+    const { deps, calls, posts } = await setup({ canViewIssue: false, decisions: BLOCKED });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect(calls).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
+  it('posts ONE comment as the caller with the exact text', async () => {
+    const { deps, posts } = await setup({ decisions: BLOCKED });
+    const out = await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out).toEqual({ posted: true, message: 'Asked for Finance approval in a comment on PAY-1.' });
+    expect(posts).toEqual([{ issueKey: 'PAY-1', text: TEXT, ruleId: R1.id }]);
+  });
+
+  it("names no policy when the caller can't view its page", async () => {
+    const hiddenBlock = decision({ at: minutesAgo(5), policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON });
+    const { deps, posts } = await setup({ decisions: [hiddenBlock] });
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(posts[0].text).toBe(`Rulebook: Legal approval is needed before Approve (${HIDDEN_POLICY_LOWER} v1 §${N_EXEMPT}). Requested by Lee Lead.`);
+    expect(posts[0].text).not.toContain('Secret');
+  });
+
+  it('only when the last check was blocked', async () => {
+    const passed = await setup({ decisions: [decision({ at: minutesAgo(5) })] });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, passed.deps)).rejects.toThrow(NOT_BLOCKED_MESSAGE);
+    const none = await setup();
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, none.deps)).rejects.toThrow(NOT_BLOCKED_MESSAGE);
+    // An older block followed by a pass: not blocked now.
+    const later = await setup({ decisions: [...BLOCKED.slice(0, 3), decision({ at: minutesAgo(1) })] });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, later.deps)).rejects.toThrow(NOT_BLOCKED_MESSAGE);
+    expect([...passed.posts, ...none.posts, ...later.posts]).toEqual([]);
+  });
+
+  it('only for a rule that is still active', async () => {
+    const { deps, posts } = await setup({ decisions: BLOCKED, rules: [{ ...R1, status: 'retired' }, R2] });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(RULE_GONE_MESSAGE);
+    expect(posts).toEqual([]);
+  });
+
+  it('refuses a repeat within 10 minutes (store guard and Rulebook comment)', async () => {
+    const a = await setup({ decisions: BLOCKED });
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, a.deps);
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, a.deps)).rejects.toThrow(ALREADY_REQUESTED_MESSAGE);
+    expect(a.posts).toHaveLength(1);
+
+    const recent = await setup({ decisions: BLOCKED, marks: [{ ruleId: R1.id, created: minutesAgo(9) }] });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, recent.deps)).rejects.toThrow(ALREADY_REQUESTED_MESSAGE);
+    expect(recent.posts).toEqual([]);
+
+    const old = await setup({ decisions: BLOCKED, marks: [{ ruleId: R1.id, created: minutesAgo(11) }, { ruleId: 'other', created: minutesAgo(1) }] });
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, old.deps);
+    expect(old.posts).toHaveLength(1);
+  });
+
+  it("a caller who can't comment gets a plain refusal, and the guard back", async () => {
+    let deny = true;
+    const { deps, posts } = await setup({ decisions: BLOCKED, post: async () => { if (deny) throw new PlatformError(403, 'postApprovalRequest'); } });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(CANT_COMMENT_MESSAGE);
+    deny = false;
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(posts).toHaveLength(1);
+  });
+
+  it('a failed post gives the guard back, so a retry works', async () => {
+    let fail = true;
+    const { deps, posts } = await setup({ decisions: BLOCKED, post: async () => { if (fail) throw new Error('jira down'); } });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow('jira down');
+    fail = false;
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(posts).toHaveLength(1);
+  });
+});
+
+describe('listPolicies', () => {
+  it('lists only policies whose page the caller can view (one check per page)', async () => {
+    const { deps, viewChecks } = await setup();
+    const out = await listPolicies({}, CONTEXT, deps);
+    expect(out.policies.map((p) => p.id)).toEqual([VISIBLE_POLICY.id]);
+    expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
+    expect(viewChecks.sort()).toEqual(['1001', '2002']);
+    expect(out.truncated).toBe(false);
+  });
+
+  it('gives version, rules in force, last change and decisions in the last 30 days', async () => {
+    const { deps } = await setup({
+      decisions: [decision({ at: daysAgo(2) }), decision({ at: daysAgo(10), issueKey: 'PAY-3' }), decision({ at: daysAgo(45) })],
+    });
+    const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
+    expect(row).toMatchObject({ title: 'Refund policy', pageId: '1001', projectKey: 'PAY', version: 1, inForce: true, activeRules: 1, decisions30d: 2 });
+    expect(row.lastChange).toBe(daysAgo(40));
+  });
+
+  it("counts transitions that couldn't be checked, only on issues and policies the caller can see (one search)", async () => {
+    const notChecked = (over: Partial<Decision>) => decision({ result: 'not_checked', reason: "Couldn't check: PlatformError.", ...over });
+    const { deps, searches } = await setup({
+      visibleKeys: (k) => k !== 'PAY-9',
+      decisions: [
+        notChecked({ at: daysAgo(1) }),
+        notChecked({ at: daysAgo(1), ruleId: 'other-rule' }), // same transition, second rule: counted once
+        notChecked({ at: daysAgo(3), policyId: undefined, ruleId: undefined }), // failed before matching a policy
+        notChecked({ at: daysAgo(2), issueKey: 'PAY-9' }), // issue the caller can't view
+        notChecked({ at: daysAgo(2), policyId: HIDDEN.id, ruleId: R2.id, issueKey: 'PAY-4' }), // hidden policy
+        notChecked({ at: daysAgo(40) }), // too old
+      ],
+    });
+    const out = await listPolicies({}, CONTEXT, deps);
+    expect(out.notChecked30d).toBe(2);
+    expect(searches).toHaveLength(1);
+    expect(searches[0].sort()).toEqual(['PAY-1', 'PAY-9']);
+  });
+
+  it('deep link: focuses a rule only when the caller can view its policy page', async () => {
+    const { deps } = await setup();
+    expect((await listPolicies({ focusRuleId: R1.id }, CONTEXT, deps)).focus).toEqual({ policyId: VISIBLE_POLICY.id, ruleId: R1.id });
+    expect((await listPolicies({ focusRuleId: R2.id }, CONTEXT, deps)).focus).toEqual({ hidden: true });
+    expect((await listPolicies({ focusRuleId: 'no-such-rule' }, CONTEXT, deps)).focus).toEqual({ hidden: true });
+    expect((await listPolicies({ focusRuleId: "x' OR 1=1" }, CONTEXT, deps)).focus).toBeUndefined();
+  });
+
+  it('requires a caller', async () => {
+    const { deps, calls } = await setup();
+    await expect(listPolicies({}, {}, deps)).rejects.toThrow(AuthzError);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('getPolicyRules', () => {
+  it("returns a visible policy's rules in force with their sentences; refuses a hidden one like a missing one", async () => {
+    const { deps } = await setup();
+    const out = await getPolicyRules({ policyId: VISIBLE_POLICY.id }, CONTEXT, deps);
+    expect(out.rules).toEqual([{
+      id: R1.id, version: 1, n: N_REFUND, sentence: REFUND.text, transitionName: 'Pay refund', appliesTo: 'refund amounts over $500',
+      unless: 'Customer tier is Enterprise', requirement: 'Finance approval before Pay refund',
+    }]);
+    await expect(getPolicyRules({ policyId: HIDDEN.id }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    await expect(getPolicyRules({ policyId: 'nope' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+  });
+});
+
+describe('listDecisions (audit)', () => {
+  const many = Array.from({ length: 60 }, (_, i) =>
+    decision({ issueKey: `PAY-${i + 1}`, at: new Date(Date.parse(NOW) - (i + 1) * 60_000).toISOString() }));
+  const odd = (k: string) => Number(k.split('-')[1]) % 2 === 1;
+
+  it("never returns rows on issues the caller can't view; ONE search per page of 50", async () => {
+    const { deps, searches } = await setup({ decisions: many, visibleKeys: odd });
+    const first = await listDecisions({}, CONTEXT, deps);
+    expect(searches).toHaveLength(1);
+    expect(searches[0]).toHaveLength(DECISION_PAGE);
+    expect(first.decisions.every((d) => odd(d.issueKey))).toBe(true);
+    expect(first.decisions).toHaveLength(25);
+    expect(first.decisions[0].issueKey).toBe('PAY-1'); // newest first
+    expect(first.nextCursor).not.toBeNull();
+
+    const second = await listDecisions({ cursor: first.nextCursor }, CONTEXT, deps);
+    expect(searches).toHaveLength(2);
+    expect(searches[1]).toHaveLength(10);
+    expect(second.decisions.map((d) => d.issueKey)).toEqual(['PAY-51', 'PAY-53', 'PAY-55', 'PAY-57', 'PAY-59']);
+    expect(second.nextCursor).toBeNull();
+    const all = JSON.stringify([first, second]);
+    for (let i = 2; i <= 60; i += 2) expect(all).not.toContain(`"PAY-${i}"`);
+  });
+
+  it('page-gates reasons and applies the filters', async () => {
+    const { deps } = await setup({
+      decisions: [
+        decision({ at: daysAgo(1), policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON }),
+        decision({ at: daysAgo(2), result: 'block' }),
+        decision({ at: daysAgo(3) }),
+        decision({ at: daysAgo(20), result: 'block' }),
+      ],
+    });
+    const blocks = await listDecisions({ result: 'block', from: daysAgo(7) }, CONTEXT, deps);
+    expect(blocks.decisions.map((d) => d.at)).toEqual([daysAgo(1), daysAgo(2)]);
+    expect(blocks.decisions[0].reason).toBe(`Checked against ${HIDDEN_POLICY} v1 §${N_EXEMPT}: blocked.`);
+    expect(blocks.decisions[0].cite?.policy).toBe(HIDDEN_POLICY);
+    expect(JSON.stringify(blocks)).not.toContain(SECRET_REASON);
+    const byPolicy = await listDecisions({ policyId: VISIBLE_POLICY.id, to: daysAgo(2.5) }, CONTEXT, deps);
+    expect(byPolicy.decisions.map((d) => d.at)).toEqual([daysAgo(3), daysAgo(20)]);
+  });
+
+  it('nothing to show makes no search; a forged cursor is refused', async () => {
+    const { deps, searches } = await setup();
+    expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], nextCursor: null });
+    expect(searches).toEqual([]);
+    await expect(listDecisions({ cursor: 'not-a-cursor' }, CONTEXT, deps)).rejects.toThrow(HomeInputError);
+  });
+});
+
+describe('homeResolver', () => {
+  it('typed refusals keep their message; anything else is generic; consent reaches the platform', async () => {
+    const { deps } = await setup({ canViewIssue: false });
+    const wrapped = homeResolver(getIssueGovernance, () => deps);
+    expect(await wrapped({ payload: { issueKey: 'PAY-1' }, context: CONTEXT })).toEqual({ ok: false, error: AUTHZ_MESSAGE });
+    const boom = homeResolver(async () => { throw new Error('secret detail'); }, () => deps);
+    expect(await boom({ context: CONTEXT })).toEqual({ ok: false, error: HOME_GENERIC });
+    const consent = homeResolver(async () => { throw Object.assign(new Error('x'), { name: 'NEEDS_AUTHENTICATION_ERR' }); }, () => deps);
+    await expect(consent({ context: CONTEXT })).rejects.toThrow('x');
+  });
+
+  it('the caller comes from the context, never the payload', async () => {
+    const { deps } = await setup({ decisions: BLOCKED });
+    const wrapped = homeResolver(requestApproval, () => deps);
+    expect(await wrapped({ payload: { issueKey: 'PAY-1', accountId: CALLER }, context: {} })).toEqual({ ok: false, error: AUTHZ_MESSAGE });
+  });
+});

@@ -1,7 +1,8 @@
 import { invoke } from '@forge/bridge';
 import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 import type {
-  AdminProject, ApproveResult, DraftResult, DraftStatus, PolicyState, Result, RulePatch, RuleView, SampleStatusResult, SampleView,
+  AdminProject, ApproveResult, DecisionPage, DecisionResultView, DraftResult, DraftStatus, HomeHealth, IssueGovernance, PolicyList,
+  PolicyRules, PolicyState, RequestApprovalResult, Result, RulePatch, RuleView, SampleStatusResult, SampleView,
 } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
@@ -53,4 +54,19 @@ export const api = {
   sampleStatus: () => call<SampleStatusResult>('sampleStatus'),
   sampleStart: () => call<SampleView>('sampleStart'),
   sampleStep: (setupId: string) => call<SampleView>('sampleStep', { setupId }),
+  getIssueGovernance: (issueKey: string) => call<IssueGovernance>('getIssueGovernance', { issueKey }),
+  requestApproval: (issueKey: string) => call<RequestApprovalResult>('requestApproval', { issueKey }),
+  listPolicies: (focusRuleId?: string) => call<PolicyList>('listPolicies', focusRuleId ? { focusRuleId } : {}),
+  getPolicyRules: (policyId: string) => call<PolicyRules>('getPolicyRules', { policyId }),
+  listDecisions: (filter: DecisionFilterInput = {}) => call<DecisionPage>('listDecisions', { ...filter }),
+  /** The health resolver answers `{ok, rulesActive, appVersion}` without a `data` wrapper. */
+  health: async (): Promise<Result<HomeHealth>> => {
+    const r = (await call<unknown>('health')) as Record<string, unknown>;
+    if (r.ok !== true) return { ok: false, error: typeof r.error === 'string' ? r.error : GENERIC_ERROR };
+    const version = typeof r.appVersion === 'string' ? r.appVersion : undefined;
+    const environment = typeof r.environment === 'string' ? r.environment : undefined;
+    return { ok: true, data: { ok: true, rulesActive: Number(r.rulesActive ?? 0), appVersion: version, environment } };
+  },
 };
+
+export type DecisionFilterInput = { policyId?: string; result?: DecisionResultView; from?: string; to?: string; cursor?: string };

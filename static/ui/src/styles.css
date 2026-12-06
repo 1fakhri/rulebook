@@ -485,3 +485,543 @@ button.rb-chip:focus-visible,
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Shared bits for the Jira surfaces (issue panel, home)
+ */
+.rb-stack-050 > * + * {
+  margin-top: var(--ds-space-050);
+}
+.rb-stack-075 > * + * {
+  margin-top: var(--ds-space-075);
+}
+.rb-stack-150 > * + * {
+  margin-top: var(--ds-space-150);
+}
+span.rb-stack-075 {
+  display: flex;
+  flex-direction: column;
+}
+.rb-plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rb-row--tight {
+  gap: var(--ds-space-075);
+}
+.rb-strong {
+  font-weight: var(--ds-font-weight-semibold);
+}
+.rb-subtle {
+  color: var(--ds-text-subtle);
+}
+.rb-meta-inline {
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+}
+.rb-num {
+  font-variant-numeric: tabular-nums;
+}
+.rb-nowrap {
+  white-space: nowrap;
+}
+.rb-reason {
+  overflow-wrap: anywhere;
+}
+.rb-confirm {
+  margin: 0;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+/* A text button that reads as a link (opens a page or an issue) */
+.rb-linkish {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--ds-link);
+  cursor: pointer;
+  text-align: left;
+  border-radius: var(--ds-radius-small);
+}
+.rb-linkish:hover {
+  text-decoration: underline;
+}
+.rb-linkish:active {
+  color: var(--ds-link-pressed);
+}
+.rb-linkish:focus-visible,
+.rb-disclosure:focus-visible,
+.rb-expand:focus-visible,
+.rb-nav-item:focus-visible {
+  outline: 2px solid var(--ds-border-focused);
+  outline-offset: 2px;
+}
+/* A cited sentence: chip and text side by side in the quote treatment */
+.rb-panel-quote {
+  display: flex;
+  gap: var(--ds-space-100);
+  align-items: flex-start;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rb-panel-quote .rb-chip {
+  margin-top: 2px;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Jira issue panel
+ */
+.rb-panel {
+  padding: var(--ds-space-050) var(--ds-space-050) var(--ds-space-200);
+  min-width: 0;
+}
+.rb-panel-policy {
+  font-weight: var(--ds-font-weight-semibold);
+}
+.rb-decision {
+  padding: var(--ds-space-200);
+}
+.rb-decision .rb-card-head {
+  margin-bottom: var(--ds-space-150);
+}
+.rb-decision .rb-stack-200 > * + * {
+  border-top: 1px solid var(--ds-border);
+  padding-top: var(--ds-space-200);
+}
+.rb-evidence {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ds-space-100) var(--ds-space-200);
+  margin: 0;
+  padding: var(--ds-space-150);
+  background: var(--ds-background-neutral-subtle-hovered);
+  border-radius: var(--ds-radius-small);
+}
+.rb-evidence dt {
+  font: var(--ds-font-body-small);
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text-subtle);
+  padding-top: 1px;
+}
+.rb-evidence dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rb-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-050);
+  border: 0;
+  background: transparent;
+  color: var(--ds-text);
+  font: var(--ds-font-body);
+  font-weight: var(--ds-font-weight-semibold);
+  padding: var(--ds-space-050) var(--ds-space-050) var(--ds-space-050) 0;
+  border-radius: var(--ds-radius-small);
+  cursor: pointer;
+}
+.rb-disclosure:hover {
+  background: var(--ds-background-neutral-subtle-hovered);
+}
+.rb-history {
+  list-style: none;
+  margin: var(--ds-space-100) 0 0;
+  padding: 0 0 0 var(--ds-space-150);
+  border-left: 2px solid var(--ds-border);
+}
+.rb-history-item + .rb-history-item {
+  margin-top: var(--ds-space-150);
+}
+.rb-history-line {
+  margin-top: var(--ds-space-050);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 479px) {
+  .rb-evidence {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ds-space-050);
+  }
+  .rb-evidence dd + dt {
+    margin-top: var(--ds-space-100);
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Rulebook home (Jira global page)
+ */
+.rb-home {
+  padding: var(--ds-space-300) var(--ds-space-400) var(--ds-space-400);
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.rb-home-header {
+  margin-bottom: var(--ds-space-300);
+}
+.rb-home-header .rb-meta {
+  margin-top: var(--ds-space-050);
+}
+.rb-home-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--ds-space-400);
+  align-items: start;
+}
+.rb-nav {
+  position: sticky;
+  top: var(--ds-space-200);
+}
+.rb-nav li + li {
+  margin-top: var(--ds-space-025);
+}
+.rb-nav-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-subtle);
+  font: var(--ds-font-body);
+  font-weight: var(--ds-font-weight-medium);
+  padding: var(--ds-space-075) var(--ds-space-100);
+  border-radius: var(--ds-radius-small);
+  cursor: pointer;
+  position: relative;
+}
+.rb-nav-item:hover {
+  background: var(--ds-background-neutral-subtle-hovered);
+  color: var(--ds-text);
+}
+.rb-nav-item[aria-current='page'] {
+  background: var(--ds-background-selected);
+  color: var(--ds-text-selected);
+}
+.rb-nav-item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--ds-space-100);
+  bottom: var(--ds-space-100);
+  width: 2px;
+  border-radius: var(--ds-radius-small);
+  background: var(--ds-border-selected);
+}
+.rb-nav-skel {
+  display: block;
+  padding: var(--ds-space-100);
+}
+.rb-home-main {
+  min-width: 0;
+}
+
+/* First run: two paths */
+.rb-onboarding {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-300);
+  align-items: start;
+}
+.rb-path {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+  background: var(--ds-surface-raised);
+  box-shadow: var(--ds-shadow-raised);
+  padding: var(--ds-space-300);
+  min-width: 0;
+}
+.rb-steps {
+  margin: 0;
+  padding-left: var(--ds-space-300);
+}
+.rb-steps li + li {
+  margin-top: var(--ds-space-150);
+}
+.rb-steps li::marker {
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text-subtle);
+}
+
+/* Tables */
+.rb-table-wrap {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+  overflow: hidden;
+}
+.rb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--ds-font-body);
+}
+.rb-table th {
+  text-align: left;
+  font: var(--ds-font-body-small);
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text-subtle);
+  background: var(--ds-surface-sunken);
+  padding: var(--ds-space-100) var(--ds-space-150);
+  border-bottom: 1px solid var(--ds-border);
+  white-space: nowrap;
+}
+.rb-table td {
+  padding: var(--ds-space-150);
+  border-bottom: 1px solid var(--ds-border);
+  vertical-align: top;
+}
+.rb-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.rb-table tbody tr:hover > td {
+  background: var(--ds-background-neutral-subtle-hovered);
+}
+.rb-table tbody tr.rb-tr-detail:hover > td,
+.rb-table--skeleton tbody tr:hover > td {
+  background: transparent;
+}
+.rb-table .rb-num-col {
+  text-align: right;
+}
+.rb-cell-wide {
+  width: 45%;
+}
+.rb-table tr.is-open > td {
+  border-bottom-color: transparent;
+}
+.rb-tr-detail > td {
+  padding: 0 var(--ds-space-150) var(--ds-space-200) var(--ds-space-400);
+}
+.rb-expand {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--ds-space-050);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--ds-radius-small);
+}
+.rb-expand > span:first-child {
+  margin-top: 2px;
+  color: var(--ds-icon-subtle);
+}
+.rb-expand:hover > span:last-child {
+  text-decoration: underline;
+}
+.rb-policy-rules > li + li {
+  margin-top: var(--ds-space-150);
+}
+.rb-policy-rule {
+  padding: var(--ds-space-100) var(--ds-space-150);
+  border-radius: var(--ds-radius-medium);
+  border: 1px solid transparent;
+}
+.rb-policy-rule > * + * {
+  margin-top: var(--ds-space-075);
+}
+.rb-policy-rule.is-highlighted {
+  border-color: var(--ds-border-selected);
+  background: var(--ds-background-selected);
+}
+.rb-rule-line {
+  overflow-wrap: anywhere;
+}
+.rb-linked-note {
+  display: block;
+}
+
+/* Filters: one row above the table */
+.rb-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 220px));
+  gap: var(--ds-space-200);
+}
+.rb-filter {
+  min-width: 0;
+}
+
+/* Settings: a read-only definition list */
+.rb-settings {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--ds-space-200) var(--ds-space-300);
+  margin: 0;
+  max-width: 760px;
+}
+.rb-settings dt {
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text-subtle);
+}
+.rb-settings dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .rb-home {
+    padding: var(--ds-space-200) var(--ds-space-200) var(--ds-space-300);
+  }
+  .rb-home-layout {
+    display: block;
+  }
+  .rb-nav {
+    position: static;
+    margin-bottom: var(--ds-space-200);
+    border-bottom: 1px solid var(--ds-border);
+  }
+  .rb-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ds-space-050);
+  }
+  .rb-nav li + li {
+    margin-top: 0;
+  }
+  .rb-nav-item {
+    width: auto;
+    border-radius: var(--ds-radius-small) var(--ds-radius-small) 0 0;
+  }
+  .rb-nav-item[aria-current='page'] {
+    background: transparent;
+  }
+  .rb-nav-item[aria-current='page']::before {
+    left: var(--ds-space-100);
+    right: var(--ds-space-100);
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+  }
+  .rb-onboarding {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rb-path {
+    padding: var(--ds-space-200);
+  }
+  .rb-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .rb-settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ds-space-050);
+  }
+  .rb-settings dd + dt {
+    margin-top: var(--ds-space-150);
+  }
+}
+
+/* Tables become stacked rows below 600px */
+@media (max-width: 599px) {
+  .rb-filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ds-space-100);
+  }
+  .rb-table-wrap {
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .rb-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .rb-table,
+  .rb-table tbody,
+  .rb-table tr,
+  .rb-table td {
+    display: block;
+    width: 100%;
+  }
+  .rb-table tbody tr {
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-medium);
+    padding: var(--ds-space-100) var(--ds-space-150);
+  }
+  .rb-table tbody tr + tr {
+    margin-top: var(--ds-space-100);
+  }
+  .rb-table tbody tr.is-open {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .rb-table tbody tr.rb-tr-detail {
+    margin-top: 0;
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .rb-table tbody tr:hover > td {
+    background: transparent;
+  }
+  .rb-table td,
+  .rb-table tbody tr:last-child td {
+    display: grid;
+    grid-template-columns: minmax(88px, 30%) minmax(0, 1fr);
+    gap: var(--ds-space-100);
+    padding: var(--ds-space-050) 0;
+    border: 0;
+  }
+  .rb-table td > * {
+    justify-self: start;
+    max-width: 100%;
+  }
+  .rb-table td::before {
+    content: attr(data-label);
+    font: var(--ds-font-body-small);
+    font-weight: var(--ds-font-weight-semibold);
+    color: var(--ds-text-subtle);
+    padding-top: 2px;
+  }
+  .rb-table td.rb-cell-primary,
+  .rb-table .rb-tr-detail > td {
+    display: block;
+  }
+  .rb-table td.rb-cell-primary::before,
+  .rb-table .rb-tr-detail > td::before {
+    content: none;
+  }
+  .rb-table td.rb-cell-primary {
+    padding-bottom: var(--ds-space-100);
+  }
+  .rb-table .rb-expand {
+    display: flex;
+    width: 100%;
+  }
+  .rb-table .rb-num-col {
+    text-align: left;
+  }
+  .rb-cell-wide {
+    width: 100%;
+  }
+  .rb-tr-detail > td {
+    padding: var(--ds-space-100) 0;
+  }
+}
+
+/* Stacks win over the element resets above (lists, definition lists) that set margin: 0 */
+.rb-stack-050 > * + * {
+  margin-top: var(--ds-space-050);
+}
+.rb-stack-075 > * + * {
+  margin-top: var(--ds-space-075);
+}
+.rb-stack-100 > * + * {
+  margin-top: var(--ds-space-100);
+}
+.rb-stack-150 > * + * {
+  margin-top: var(--ds-space-150);
+}
+.rb-stack-200 > * + * {
+  margin-top: var(--ds-space-200);
+}
+.rb-stack-300 > * + * {
+  margin-top: var(--ds-space-300);
+}

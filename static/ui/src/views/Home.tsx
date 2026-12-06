@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Heading from '@atlaskit/heading';
+import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
+import { api, consentSafe, type DecisionFilterInput } from '../api';
+import { NeedsAccess } from '../components/NeedsAccess';
+import { SkeletonLine } from '../components/Skeleton';
+import type { Host } from '../host';
+import type { PolicyList, SampleStatusResult } from '../types';
+import { Decisions } from './home/Decisions';
+import { Onboarding } from './home/Onboarding';
+import { Policies } from './home/Policies';
+import { Settings } from './home/Settings';
+import { TableSkeleton } from './home/TableSkeleton';
+
+/**
+ * Rulebook home (Jira global page): left nav Policies · Decisions · Try your own · Settings. First run (no policy the
+ * caller can see) is a full-width onboarding with two paths. A `#rule=<id>` deep link (the validator refusal's
+ * "View rule") opens Policies with that rule's policy expanded and the rule highlighted, when the caller may see it.
+ */
+
+export type HomeView = 'policies' | 'decisions' | 'try' | 'settings';
+
+const NAV: { id: HomeView; label: string; title: string; line: string }[] = [
+  { id: 'policies', label: 'Policies', title: 'Policies', line: 'Confluence policy pages turned into rules, and what each enforces.' },
+  { id: 'decisions', label: 'Decisions', title: 'Decisions', line: 'Every transition Rulebook checked: the rule, its version, the result and who moved it.' },
+  { id: 'try', label: 'Try your own', title: 'Try your own', line: 'One sentence in, one rule out.' },
+  { id: 'settings', label: 'Settings', title: 'Settings', line: 'How Rulebook is set up on this site.' },
+];
+
+function TryYourOwn() {
+  return (
+    <div className="rb-empty rb-stack-100">
+      <Heading size="small" as="h3">
+        Coming in the next step
+      </Heading>
+      <p className="rb-p">
+        Paste one policy sentence, pick a project and a transition, and see the rule Rulebook would draft before you apply it.
+      </p>
+      <p className="rb-meta">Until then, turn a whole policy page into rules from its Rulebook byline in Confluence.</p>
+    </div>
+  );
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="rb-home-layout" aria-busy="true">
+      <nav className="rb-nav" aria-label="Rulebook">
+        {NAV.map((n) => (
+          <span key={n.id} className="rb-nav-skel">
+            <SkeletonLine width="70%" height={12} subtle />
+          </span>
+        ))}
+      </nav>
+      <div className="rb-home-main">
+        <TableSkeleton label="Loading policies" columns={6} />
+      </div>
+    </div>
+  );
+}
+
+export function Home({ host }: { host: Host }) {
+  const [view, setView] = useState<HomeView>('policies');
+  const [list, setList] = useState<PolicyList | null>(null);
+  const [sample, setSample] = useState<SampleStatusResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [preset, setPreset] = useState<DecisionFilterInput>({});
+  const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
+  const focusRuleId = host.ruleParam;
+
+  const load = useCallback(async () => {
+    setError(null);
+    setNeedsAccess(false);
+    setList(null);
+    const [policies, status] = await Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
+    if (status.ok) setSample(status.data);
+    if (policies.ok) setList(policies.data);
+    else setError(policies.error);
+  }, [safe, focusRuleId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const current = NAV.find((n) => n.id === view)!;
+  const firstRun = list !== null && list.policies.length === 0 && !list.truncated;
+
+  let body: JSX.Element;
+  if (needsAccess) body = <NeedsAccess onRetry={() => void load()} />;
+  else if (error) {
+    body = (
+      <SectionMessage
+        appearance="error"
+        title="Rulebook couldn't load your policies"
+        actions={[<SectionMessageAction key="retry" onClick={() => void load()}>Try again</SectionMessageAction>]}
+      >
+        <p className="rb-p">{error}</p>
+      </SectionMessage>
+    );
+  } else if (!list) body = <HomeSkeleton />;
+  else if (firstRun) {
+    body = (
+      <div className="rb-stack-300">
+        {list.focus && 'hidden' in list.focus && <RuleHidden />}
+        <Onboarding host={host} sample={sample} />
+      </div>
+    );
+  } else {
+    body = (
+      <div className="rb-home-layout">
+        <nav className="rb-nav" aria-label="Rulebook">
+          <ul className="rb-plain-list">
+            {NAV.map((n) => (
+              <li key={n.id}>
+                <button
+                  type="button"
+                  className="rb-nav-item"
+                  aria-current={view === n.id ? 'page' : undefined}
+                  onClick={() => setView(n.id)}
+                >
+                  {n.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="rb-home-main rb-stack-200">
+          <header className="rb-stack-050">
+            <Heading size="medium" as="h2">
+              {current.title}
+            </Heading>
+            <p className="rb-meta">{current.line}</p>
+          </header>
+          {view === 'policies' && (
+            <>
+              {list.focus && 'hidden' in list.focus && <RuleHidden />}
+              <Policies
+                host={host}
+                list={list}
+                onSeeNotChecked={() => {
+                  setPreset({ result: 'not_checked', from: new Date(Date.now() - 30 * 86_400_000).toISOString() });
+                  setView('decisions');
+                }}
+              />
+            </>
+          )}
+          {view === 'decisions' && <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={() => setNeedsAccess(true)} />}
+          {view === 'try' && <TryYourOwn />}
+          {view === 'settings' && <Settings host={host} sample={sample} onConsent={() => setNeedsAccess(true)} />}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rb-home">
+      <header className="rb-home-header">
+        {firstRun && <p className="rb-eyebrow">Rulebook</p>}
+        <Heading size="large" as="h1">
+          {firstRun ? 'Put a policy in force' : 'Rulebook'}
+        </Heading>
+        <p className="rb-meta">
+          {firstRun
+            ? 'Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.'
+            : 'Policies in force across your Jira projects, and every decision they made.'}
+        </p>
+      </header>
+      {body}
+    </div>
+  );
+}
+
+function RuleHidden() {
+  return (
+    <SectionMessage appearance="information" title="This rule isn't visible to you">
+      <p className="rb-p">It belongs to a policy page you can't view, or it is no longer in Rulebook. Ask the policy owner for access.</p>
+    </SectionMessage>
+  );
+}

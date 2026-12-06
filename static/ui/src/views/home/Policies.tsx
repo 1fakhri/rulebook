@@ -1,0 +1,184 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Button from '@atlaskit/button/new';
+import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
+import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
+import Lozenge from '@atlaskit/lozenge';
+import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
+import { api, consentSafe } from '../../api';
+import { LinesSkeleton } from '../../components/Skeleton';
+import { plural, shortDate } from '../../format';
+import { openConfluencePage, openEditorFromJira, type Host } from '../../host';
+import type { PolicyList, PolicyRow, PolicyRules } from '../../types';
+
+type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
+
+function RuleList({ host, policy, state, highlight, onRetry }: {
+  host: Host;
+  policy: PolicyRow;
+  state: RulesState | undefined;
+  highlight?: string;
+  onRetry: () => void;
+}) {
+  const ref = useRef<HTMLLIElement | null>(null);
+  const data = state && 'data' in state ? state.data : null;
+  useEffect(() => {
+    if (data && highlight && ref.current) ref.current.scrollIntoView({ block: 'center', behavior: 'auto' });
+  }, [data, highlight]);
+
+  if (!state || 'loading' in state) return <LinesSkeleton lines={3} label={`Loading the rules of ${policy.title}`} />;
+  if ('error' in state) {
+    return (
+      <SectionMessage appearance="error" title="Rulebook couldn't load these rules" actions={[<SectionMessageAction key="r" onClick={onRetry}>Try again</SectionMessageAction>]}>
+        <p className="rb-p">{state.error}</p>
+      </SectionMessage>
+    );
+  }
+  const rules = state.data.rules;
+  return (
+    <div className="rb-stack-150">
+      {rules.length === 0 ? (
+        <p className="rb-meta">No rules in force yet. Review and approve the drafts from the policy page's Rulebook byline.</p>
+      ) : (
+        <ul className="rb-plain-list rb-policy-rules">
+          {rules.map((r) => {
+            const on = r.id === highlight;
+            return (
+              <li key={`${r.id}-${r.version}`} ref={on ? ref : undefined} className={`rb-policy-rule${on ? ' is-highlighted' : ''}`} aria-current={on ? 'true' : undefined}>
+                {on && (
+                  <span className="rb-linked-note">
+                    <Lozenge appearance="inprogress">Linked rule</Lozenge>
+                  </span>
+                )}
+                {r.sentence && (
+                  <blockquote className="rb-quote rb-panel-quote">
+                    <span className="rb-chip" aria-hidden="true">
+                      §{r.n ?? '?'}
+                    </span>
+                    <span>{r.sentence}</span>
+                  </blockquote>
+                )}
+                <p className="rb-p rb-rule-line">
+                  {r.appliesTo ? `For ${r.appliesTo}` : 'For every request'}
+                  {r.issueType ? ` (${r.issueType})` : ''}
+                  {r.unless ? `, unless ${r.unless}` : ''}: <span className="rb-strong">{r.requirement}</span>
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="rb-row">
+        <Button onClick={() => void openEditorFromJira(host, policy.pageId)}>Open in the rule editor</Button>
+        <Button appearance="subtle" onClick={() => void openConfluencePage(host, policy.pageId)}>
+          Open the policy page
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: PolicyList; onSeeNotChecked: () => void }) {
+  const focus = list.focus && 'policyId' in list.focus ? list.focus : undefined;
+  const [open, setOpen] = useState<Set<string>>(() => new Set(focus ? [focus.policyId] : []));
+  const [rules, setRules] = useState<Record<string, RulesState>>({});
+  const [consent, setConsent] = useState(false);
+  const safe = useMemo(() => consentSafe(() => setConsent(true)), []);
+
+  const loadRules = useCallback(async (policyId: string) => {
+    setRules((r) => ({ ...r, [policyId]: { loading: true } }));
+    const res = await safe(api.getPolicyRules(policyId));
+    setRules((r) => ({ ...r, [policyId]: res.ok ? { data: res.data } : { error: res.error } }));
+  }, [safe]);
+
+  useEffect(() => {
+    if (focus) void loadRules(focus.policyId);
+  }, [focus, loadRules]);
+
+  const toggle = (id: string) => {
+    const opening = !open.has(id);
+    setOpen((s) => {
+      const next = new Set(s);
+      if (opening) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    const state = rules[id];
+    if (opening && (!state || 'error' in state)) void loadRules(id);
+  };
+
+  return (
+    <div className="rb-stack-200">
+      {list.notChecked30d > 0 && (
+        <SectionMessage
+          appearance="warning"
+          title={`${plural(list.notChecked30d, 'transition')} in the last 30 days couldn't be checked`}
+          actions={[<SectionMessageAction key="see" onClick={onSeeNotChecked}>See Decisions</SectionMessageAction>]}
+        >
+          <p className="rb-p">
+            {list.notChecked30d === 1 ? 'Rulebook let it through.' : 'Rulebook let them through.'} See Decisions for the requests and the reason
+            for each.
+          </p>
+        </SectionMessage>
+      )}
+      {consent && <p className="rb-meta">Rulebook needs access to load rules. Allow access, then expand the policy again.</p>}
+
+      <div className="rb-table-wrap">
+        <table className="rb-table">
+          <caption className="rb-visually-hidden">Policies you can view, with their rules in force</caption>
+          <thead>
+            <tr>
+              <th scope="col">Policy</th>
+              <th scope="col">Project</th>
+              <th scope="col">Version</th>
+              <th scope="col" className="rb-num-col">Rules in force</th>
+              <th scope="col">Last change</th>
+              <th scope="col" className="rb-num-col">Decisions, 30 days</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.policies.map((p) => {
+              const isOpen = open.has(p.id);
+              const Icon = isOpen ? ChevronDownIcon : ChevronRightIcon;
+              return (
+                <Fragment key={p.id}>
+                  <tr className={isOpen ? 'is-open' : undefined}>
+                    <td data-label="Policy" className="rb-cell-primary">
+                      <button type="button" className="rb-expand" aria-expanded={isOpen} aria-controls={`rb-rules-${p.id}`} onClick={() => toggle(p.id)}>
+                        <Icon label="" color="currentColor" size="small" />
+                        <span>{p.title}</span>
+                      </button>
+                    </td>
+                    <td data-label="Project">{p.projectKey ?? <span className="rb-subtlest">Not linked</span>}</td>
+                    <td data-label="Version">
+                      <span className="rb-row rb-row--tight">
+                        <span className="rb-num">{p.version ? `v${p.version}` : '–'}</span>
+                        {p.inForce ? <Lozenge appearance="success">Active</Lozenge> : <Lozenge>Draft</Lozenge>}
+                      </span>
+                    </td>
+                    <td data-label="Rules in force" className="rb-num-col rb-num">{p.activeRules}</td>
+                    <td data-label="Last change">{p.lastChange ? shortDate(p.lastChange) : <span className="rb-subtlest">–</span>}</td>
+                    <td data-label="Decisions, 30 days" className="rb-num-col rb-num">{p.decisions30d}</td>
+                  </tr>
+                  {isOpen && (
+                    <tr className="rb-tr-detail">
+                      <td colSpan={6} id={`rb-rules-${p.id}`}>
+                        <RuleList
+                          host={host}
+                          policy={p}
+                          state={rules[p.id]}
+                          highlight={focus?.policyId === p.id ? focus.ruleId : undefined}
+                          onRetry={() => void loadRules(p.id)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {list.truncated && <p className="rb-meta">Showing the first 50 policies, by title.</p>}
+    </div>
+  );
+}

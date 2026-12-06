@@ -14,7 +14,8 @@ vi.mock('@forge/resolver', () => ({
 vi.mock('@forge/api', () => ({
   default: {},
   route: () => '',
-  getAppContext: () => ({ appAri: { appId: 'app-1' }, environmentAri: { environmentId: 'env-1' } }),
+  assumeTrustedRoute: () => '',
+  getAppContext: () => ({ appAri: { appId: 'app-1' }, environmentAri: { environmentId: 'env-1' }, appVersion: '7.1.0', environmentType: 'PRODUCTION' }),
 }));
 vi.mock('@forge/sql', () => ({
   migrationRunner: { enqueue: () => ({ run: async () => { throw new Error('sql unavailable'); } }) },
@@ -48,6 +49,15 @@ describe('index wiring', () => {
     for (const name of ['getPolicyState', 'getDraftStatus', 'listAdminProjects', 'updateRule', 'removeRule', 'approveRules', 'draftWithoutRovo']) {
       expect(defined.has(name), name).toBe(true);
       expect(await defined.get(name)!({ payload: { pageId: '1', projectKey: 'PAY', ruleId: 'r1', ruleIds: ['r1'] }, context: {} }))
+        .toEqual({ ok: false, error: "You don't have permission for this." });
+    }
+  });
+
+  it('registers the issue panel and home resolvers; an anonymous caller gets the plain refusal', async () => {
+    await import('./index');
+    for (const name of ['getIssueGovernance', 'requestApproval', 'listPolicies', 'getPolicyRules', 'listDecisions']) {
+      expect(defined.has(name), name).toBe(true);
+      expect(await defined.get(name)!({ payload: { issueKey: 'PAY-1', policyId: 'p1' }, context: {} }))
         .toEqual({ ok: false, error: "You don't have permission for this." });
     }
   });

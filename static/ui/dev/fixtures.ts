@@ -6,7 +6,7 @@ import type { Catalogs, PolicyState, Result, RuleView, SentenceView } from '../s
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
-  view: 'byline' | 'editor';
+  view: 'byline' | 'editor' | 'panel' | 'home';
   name: string;
   title: string;
   /** What the state shows, for the list page. */

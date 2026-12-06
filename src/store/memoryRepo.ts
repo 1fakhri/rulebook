@@ -1,8 +1,8 @@
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
+  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
-  type ActiveRules, type Clock, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -209,9 +209,60 @@ export class MemoryRepo implements Repo {
   async listDecisions(f: DecisionFilter = {}) {
     const out = this.decisions
       .filter((d) => (!f.policyId || d.policyId === f.policyId) && (!f.issueKey || d.issueKey === f.issueKey)
-        && (!f.ruleId || d.ruleId === f.ruleId) && (!f.result || d.result === f.result))
+        && (!f.ruleId || d.ruleId === f.ruleId) && (!f.result || d.result === f.result)
+        && (!f.from || d.at >= f.from) && (!f.to || d.at < f.to)
+        && (!f.before || d.at < f.before.at || (d.at === f.before.at && d.id < f.before.id)))
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     return clone(out.slice(0, normalizeLimit(f.limit)));
+  }
+  async listPolicies(limit = MAX_POLICIES_LISTED) {
+    const n = Math.max(1, Math.min(Math.trunc(Number.isFinite(limit) ? limit : MAX_POLICIES_LISTED), MAX_POLICIES_QUERY));
+    return [...this.policies.values()]
+      .sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, n)
+      .map((p) => ({ ...p }));
+  }
+  async policyStats(since: string) {
+    const out: Record<string, PolicyStats> = {};
+    const at = (id: string) => (out[id] ??= { activeRules: 0, activeVersion: null, latestVersion: 0, lastChange: null, decisions: 0 });
+    const later = (a: string | null, b?: string) => (b && (a === null || b > a) ? b : a);
+    for (const e of this.rules.values()) {
+      let r: Rule;
+      try {
+        r = JSON.parse(e.json) as Rule;
+      } catch {
+        continue;
+      }
+      if (r.status !== 'active') continue;
+      const s = at(r.policyId);
+      s.activeRules++;
+      s.activeVersion = Math.max(s.activeVersion ?? 0, r.version);
+      s.lastChange = later(s.lastChange, e.approvedAt);
+    }
+    for (const v of this.versions) {
+      const s = at(v.policyId);
+      s.latestVersion = Math.max(s.latestVersion, v.version);
+      s.lastChange = later(s.lastChange, v.publishedAt);
+    }
+    for (const d of this.decisions) if (d.policyId && d.at >= since) at(d.policyId).decisions++;
+    return out;
+  }
+  async findRule(id: string) {
+    let best: StoredRule | null = null;
+    for (const e of this.rules.values()) {
+      const parsed = (() => {
+        try {
+          return RuleSchema.safeParse(JSON.parse(e.json));
+        } catch {
+          return undefined;
+        }
+      })();
+      if (!parsed?.success || parsed.data.id !== id) continue;
+      if (!best || parsed.data.version > best.version) {
+        best = { ...parsed.data, createdBy: e.createdBy, approvedBy: e.approvedBy, approvedAt: e.approvedAt };
+      }
+    }
+    return best;
   }
   async createReplay(r: NewReplay) {
     const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };

@@ -8,7 +8,7 @@ import { CONSENT_COPY, isConsentRejection } from '../consent';
 import type { SampleStatusResult, SampleView } from '../types';
 
 /**
- * Minimal "Set up the sample" trigger for the Jira global page (Task 11 replaces the home around it).
+ * "Set up the sample" for the Rulebook home's first run (embedded in the onboarding's first path).
  * Calls sampleStart, then sampleStep until the setup is no longer running; each step is ~12 s of server work.
  * Non-admins only learn whether a sample is ready.
  */
@@ -16,16 +16,29 @@ import type { SampleStatusResult, SampleView } from '../types';
 const BUSY_WAIT_MS = 3000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
-  const [status, setStatus] = useState<SampleStatusResult | null>(null);
-  const [view, setView] = useState<SampleView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+type Props = {
+  siteUrl?: string;
+  /** Inside a card that has its own heading: no box, no heading of its own. */
+  embedded?: boolean;
+  /** The status the home already loaded (skips the first sampleStatus call). */
+  initial?: SampleStatusResult | null;
+};
+
+export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props) {
+  const [status, setStatus] = useState<SampleStatusResult | null>(initial);
+  const [view, setView] = useState<SampleView | null>(initial?.view ?? null);
+  const [error, setError] = useState<string | null>(initial?.view?.error ?? null);
   const [running, setRunning] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(initial !== null);
   const alive = useRef(true);
 
   useEffect(() => {
     alive.current = true;
+    if (initial) {
+      return () => {
+        alive.current = false;
+      };
+    }
     api
       .sampleStatus()
       .then((r) => {
@@ -87,10 +100,10 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
   };
 
   // Not an admin: no ids or links, just whether there is a sample.
-  if (loaded && status && !status.view) {
+  if (loaded && status && !status.view && !status.canSetUp) {
     return (
-      <section className="rb-sample rb-stack-100" aria-labelledby="rb-sample-title">
-        <Heading size="small" as="h2" id="rb-sample-title">
+      <section className={`${embedded ? '' : 'rb-sample '}rb-stack-100`} aria-label="Sample data">
+        <Heading size={embedded ? 'xsmall' : 'small'} as={embedded ? 'h3' : 'h2'}>
           {status.state === 'ready' ? 'A sample is set up on this site' : 'Try Rulebook on sample data'}
         </Heading>
         <p className="rb-p">
@@ -109,14 +122,16 @@ export function SampleSetup({ siteUrl }: { siteUrl?: string }) {
   const group = view?.group ?? 'Finance (sample)';
 
   return (
-    <section className="rb-sample rb-stack-200" aria-labelledby="rb-sample-title">
-      <Heading size="small" as="h2" id="rb-sample-title">
-        {done ? 'The sample is ready' : 'Try Rulebook on sample data'}
-      </Heading>
+    <section className={`${embedded ? '' : 'rb-sample '}rb-stack-200`} aria-label="Sample data">
+      {(!embedded || done) && (
+        <Heading size={embedded ? 'xsmall' : 'small'} as={embedded ? 'h3' : 'h2'}>
+          {done ? 'The sample is ready' : 'Try Rulebook on sample data'}
+        </Heading>
+      )}
       {!done && (
         <p className="rb-p">
           Creates a Refunds (sample) project with 145 labelled refund requests and their approval history, a policy page in
-          Confluence, and the {group} group with you in it. Takes about four minutes.
+          Confluence, and the {group} group with you in it.{embedded ? '' : ' Takes about four minutes.'}
         </p>
       )}
       {done && view?.counts && (

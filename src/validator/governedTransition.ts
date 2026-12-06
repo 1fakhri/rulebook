@@ -208,7 +208,36 @@ export type CheckResult = {
   evaluated: boolean;
   /** Approvers whose approval counted (approved, not late), for the decision evidence. */
   approverAccountIds: string[];
+  /** Each approver's latest decision at or before the transition, when it is an approval (name, time, groups). */
+  approvals: EvidenceApprovalSummary[];
 };
+
+/** An approval as the decision evidence keeps it: who (name), when, and their groups (only for the per-rule check). */
+export type EvidenceApprovalSummary = { accountId: string; displayName: string; at: string; groups: string[] };
+
+/** Latest decision per approver at or before the transition; approvals only (what the evaluator can count). */
+function latestApprovals(approvals: BuiltEvidence['approvals']): EvidenceApprovalSummary[] {
+  const latest = new Map<string, BuiltEvidence['approvals'][number]>();
+  for (const a of approvals) {
+    if (a.late || !a.accountId) continue;
+    const cur = latest.get(a.accountId);
+    if (!cur || Date.parse(a.at) >= Date.parse(cur.at)) latest.set(a.accountId, a);
+  }
+  return [...latest.values()]
+    .filter((a) => a.decision === 'approved')
+    .map((a) => ({ accountId: a.accountId, displayName: a.displayName, at: a.at, groups: a.groups }));
+}
+
+/** The approvals for one rule's decision row: whether each approver is in the rule's group (no other group names). */
+export function approvalsFor(rule: Rule | undefined, list: EvidenceApprovalSummary[]): NonNullable<DecisionEvidence['approvals']> {
+  const wanted = rule?.requirement.group.toLowerCase();
+  return list.slice(0, MAX_APPROVERS).map((a) => ({
+    accountId: a.accountId,
+    displayName: a.displayName.slice(0, 200),
+    at: a.at,
+    inGroup: wanted !== undefined && a.groups.some((g) => g.toLowerCase() === wanted),
+  }));
+}
 
 /**
  * The validator's matching and evaluation, without logging or messages: shared by the workflow validator (which
@@ -236,7 +265,7 @@ export async function checkIssueAgainstRules(
   }));
   let scoped = outcomes.map((o) => o.ref);
   hooks.onScoped?.(scoped);
-  if (candidates.length === 0) return { outcomes, evaluated: false, approverAccountIds: [] };
+  if (candidates.length === 0) return { outcomes, evaluated: false, approverAccountIds: [], approvals: [] };
 
   // 2. The stored issue, with explicit fields so existing-but-empty fields come back null.
   const ruleFieldIds = [...new Set(candidates.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)))];
@@ -248,7 +277,7 @@ export async function checkIssueAgainstRules(
   const inScope = candidates.filter((r) => r.scope.projectKey === storedProject && inTypeScope(r, stored, requestTypeField));
   scoped = [...scoped, ...inScope.map(refOf)];
   hooks.onScoped?.(scoped);
-  if (inScope.length === 0) return { outcomes, evaluated: false, approverAccountIds: [] };
+  if (inScope.length === 0) return { outcomes, evaluated: false, approverAccountIds: [], approvals: [] };
 
   // 3. Fields: stored values, with transition-screen values overlaid ONLY for rule condition/exception fields.
   //    Identity (project, type, reporter, creator) always stays the stored value.
@@ -342,7 +371,8 @@ export async function checkIssueAgainstRules(
   const approverAccountIds = evidence
     ? [...new Set(evidence.approvals.filter((a) => a.decision === 'approved' && !a.late).map((a) => a.accountId))]
     : [];
-  return { outcomes: [...outcomes, ...inScope.map((r) => results.get(r)!)], evaluated: true, approverAccountIds };
+  const approvals = evidence ? latestApprovals(evidence.approvals) : [];
+  return { outcomes: [...outcomes, ...inScope.map((r) => results.get(r)!)], evaluated: true, approverAccountIds, approvals };
 }
 
 export async function validateTransition(payload: ValidatorPayload, deps: ValidatorDeps): Promise<ValidatorResult> {
@@ -405,13 +435,16 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     const ordered = checked.outcomes;
     const refusing = ordered.filter((o) => o.result === 'block' || o.result === 'indeterminate');
     const errorMessage = refusing.length ? await messageFor(refusing[0], deps, refusing.length - 1) : undefined;
-    const { approverAccountIds } = checked;
+    const { approverAccountIds, approvals } = checked;
     await write(
       ordered
         .filter((o) => o.result !== 'not_applicable')
         .map((o) => decision({
           ref: o.ref, result: o.result, reason: o.reason,
-          ev: { fieldValues: o.fieldValues ?? {}, approverAccountIds, timestamps: { transitionAt } },
+          ev: {
+            fieldValues: o.fieldValues ?? {}, approverAccountIds, timestamps: { transitionAt },
+            ...(o.rule && approvals.length ? { approvals: approvalsFor(o.rule, approvals) } : {}),
+          },
         })),
     );
     if (state.abandoned) throw new ValidatorTimeoutError();

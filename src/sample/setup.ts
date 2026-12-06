@@ -1086,7 +1086,7 @@ export async function sampleStatus(_input: unknown, context: unknown, deps: Samp
   }
   let latest = await deps.repo.getSample();
   if (!admin) return { state: statusOf(latest) === 'done' ? 'ready' : 'not_set_up' };
-  if (!latest) return { state: 'not_set_up' };
+  if (!latest) return { state: 'not_set_up', canSetUp: true };
   latest = await checkStale(deps, latest);
   const st = statusOf(latest);
   const state = st === 'done' ? 'ready' : st === 'running' ? 'running' : st === 'failed' ? 'failed' : st === 'stale' ? 'stale' : 'not_set_up';

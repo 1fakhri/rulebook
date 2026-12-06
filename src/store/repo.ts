@@ -42,6 +42,11 @@ export type DecisionEvidence = {
   fieldValues?: Record<string, unknown>;
   approverAccountIds?: string[];
   timestamps?: Record<string, string>;
+  /**
+   * The approvals Rulebook saw (each approver's latest decision at or before the transition, approvals only): name and
+   * time as Jira reported them, and whether the approver is in the rule's group. Absent on rows logged before Task 11.
+   */
+  approvals?: { accountId: string; displayName: string; at: string; inGroup: boolean }[];
 };
 
 export type Decision = {
@@ -64,8 +69,31 @@ export type DecisionFilter = {
   issueKey?: string;
   ruleId?: string;
   result?: DecisionResult;
+  /** Inclusive lower bound on `at` (ISO). */
+  from?: string;
+  /** Exclusive upper bound on `at` (ISO). */
+  to?: string;
+  /** Keyset cursor: only rows strictly after this one in newest-first order (at DESC, id DESC). */
+  before?: { at: string; id: string };
   limit?: number;
 };
+
+/** Per-policy figures for the Rulebook home's Policies table. */
+export type PolicyStats = {
+  activeRules: number;
+  /** Highest version among the policy's active rules, null when none is active. */
+  activeVersion: number | null;
+  /** Latest policy version number drafted (0 when none). */
+  latestVersion: number;
+  /** Latest of: a version drafted, a rule approved. */
+  lastChange: string | null;
+  /** Decisions logged since the given time. */
+  decisions: number;
+};
+
+export const MAX_POLICIES_LISTED = 50;
+/** Hard cap of one listPolicies call (the home asks for one more than it shows, to know there are more). */
+export const MAX_POLICIES_QUERY = 200;
 
 export type ReplayStatus = 'queued' | 'running' | 'done' | 'failed';
 export type Replay = {
@@ -144,6 +172,12 @@ export interface Repo {
   writeDraft(rule: Rule): Promise<boolean>;
   logDecision(d: Decision): Promise<string>;
   listDecisions(filter?: DecisionFilter): Promise<StoredDecision[]>;
+  /** Policies of this installation ordered by title then id, at most `limit` (default 50, max 200). */
+  listPolicies(limit?: number): Promise<Policy[]>;
+  /** Figures per policy id (policies with no rules, versions or decisions are absent); decisions counted from `since`. */
+  policyStats(since: string): Promise<Record<string, PolicyStats>>;
+  /** A rule row by id (its highest version, any status), or null. */
+  findRule(id: string): Promise<StoredRule | null>;
   createReplay(r: NewReplay): Promise<Replay>;
   updateReplay(id: string, patch: ReplayPatch): Promise<void>;
   getReplay(id: string): Promise<Replay | null>;

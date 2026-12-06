@@ -221,7 +221,17 @@ describe('validator on the governed transition', () => {
     expect(d.evidence.fieldValues).toEqual({ customfield_amount: 750, customfield_tier: 'Standard' });
     expect(d.evidence.approverAccountIds).toEqual([DANA]);
     expect(d.evidence.timestamps).toEqual({ transitionAt: NOW });
+    // The issue panel's evidence: who approved, when, and whether they are in the rule's group (no other group names).
+    expect(d.evidence.approvals).toEqual([{ accountId: DANA, displayName: 'Dana', at: '2026-07-10T09:30:00.000Z', inGroup: true }]);
     expect(JSON.stringify(d)).not.toContain('secret customer details');
+  });
+
+  it('an approver outside the rule group is recorded as not in the group', async () => {
+    const { deps, decisions } = await setup({ jsm: approved, deps: { getUserGroups: async () => ['Legal'] } });
+    expect((await validateTransition(payload(), deps)).result).toBe(false);
+    const [d] = await decisions();
+    expect(d.evidence.approvals).toEqual([{ accountId: DANA, displayName: 'Dana', at: '2026-07-10T09:30:00.000Z', inGroup: false }]);
+    expect(JSON.stringify(d.evidence)).not.toContain('Legal');
   });
 
   it('other platform errors fail open with the error class only', async () => {

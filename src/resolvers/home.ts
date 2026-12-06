@@ -1,0 +1,446 @@
+import { describeConditions } from '../domain/evaluate';
+import type { Condition, Rule } from '../domain/rules';
+import { PlatformError } from '../platform/http';
+import type { ApprovalRequestMark } from '../platform/jira';
+import {
+  HIDDEN_POLICY, ISSUE_KEY, RovoInputError, governingOutcomes, issueKeyOf, issueProjectOf, policyCiter, type Citation, type Input,
+  type RovoDeps,
+} from '../rovo/actions';
+import { AuthzError, callerFrom, isConsentError } from '../security/authz';
+import { LimitError } from '../security/limits';
+import {
+  MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type StoredDecision, type StoredRule,
+} from '../store/repo';
+import type { Result } from './editorTypes';
+import type {
+  ApprovalView, CheckView, CitationView, DecisionPage, DecisionResultView, DecisionView, FieldValueView, GovernedRuleView, IssueGovernance,
+  PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus,
+} from './homeTypes';
+
+/**
+ * Resolvers of the Jira issue panel ("which policy version governed this request, and what did Rulebook decide, on
+ * what evidence?") and the Rulebook home (Policies, Decisions).
+ *
+ * Identity is `req.context.accountId` only (callerFrom); nothing in the payload is trusted. Every answer is filtered to
+ * what the caller may see:
+ * - an issue: assertCanViewIssue first, before any store read; its project comes from the stored issue (as the caller);
+ * - a policy's title, sentence and decision reasons: only when the caller can view the policy page (policyCiter);
+ *   otherwise "A Rulebook policy v<n> §<N>" and a neutral reason;
+ * - audit rows: ONE JQL search as the caller per page of 50 (`key in (...)`); rows on issues they can't view are
+ *   dropped and never returned.
+ */
+
+export type HomeDeps = RovoDeps & {
+  /** Which of these keys the caller can view (one JQL search as the caller). */
+  visibleIssueKeys(keys: string[]): Promise<Set<string>>;
+  getMyDisplayName(): Promise<string>;
+  /** Display names as the caller; missing accounts are absent. */
+  getUserDisplayNames(accountIds: string[]): Promise<Record<string, string>>;
+  recentApprovalRequests(issueKey: string): Promise<ApprovalRequestMark[]>;
+  /** Posts the comment AS THE CALLER. */
+  postApprovalRequest(issueKey: string, text: string, ruleId: string): Promise<void>;
+};
+
+/** A refusal whose message is safe to show as is. */
+export class HomeInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HomeInputError';
+  }
+}
+
+export const HISTORY_LIMIT = 20;
+export const DECISION_PAGE = 50;
+export const REQUEST_REPEAT_MS = 10 * 60_000;
+export const NOT_BLOCKED_MESSAGE = "Rulebook hasn't refused a transition on this request, so no approval is needed.";
+export const RULE_GONE_MESSAGE = 'The rule that refused this request is no longer in force.';
+export const ALREADY_REQUESTED_MESSAGE = 'Approval was already requested on this request in the last 10 minutes.';
+export const HIDDEN_POLICY_LOWER = 'a Rulebook policy';
+export const CANT_COMMENT_MESSAGE = "You can't comment on this request, so Rulebook couldn't ask for approval. Ask someone who can.";
+
+const ID = /^[A-Za-z0-9-]{1,64}$/;
+const RESULTS: DecisionResult[] = ['pass', 'block', 'not_applicable', 'indeterminate', 'not_checked', 'override'];
+/** How a result reads in a neutral (page-gated) reason. */
+export const RESULT_WORDS: Record<DecisionResult, string> = {
+  pass: 'passed',
+  block: 'blocked',
+  not_applicable: 'did not apply',
+  indeterminate: "couldn't be checked, so it was refused",
+  not_checked: "not checked, so Rulebook let it through",
+  override: 'overridden',
+};
+/** Most severe first: a check's result is its most severe decision. */
+const SEVERITY: DecisionResult[] = ['block', 'indeterminate', 'not_checked', 'override', 'pass', 'not_applicable'];
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shared view building
+
+const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+function valueText(v: unknown, fieldName: string): string {
+  if (v === null || v === undefined || v === '') return 'empty';
+  if (typeof v === 'number') return /\bamount\b/i.test(fieldName) ? `$${NUMBER.format(v)}` : NUMBER.format(v);
+  if (typeof v === 'string' || typeof v === 'boolean') return String(v).slice(0, 200);
+  if (Array.isArray(v)) return v.map((x) => valueText(x, fieldName)).join(', ').slice(0, 200);
+  return JSON.stringify(v).slice(0, 80);
+}
+
+function citationView(rule: Pick<Rule, 'policyId' | 'version'>, c: Citation, pageId?: string): CitationView {
+  return { policyId: rule.policyId, policy: c.policy, visible: c.visible, version: rule.version, n: c.n, sentence: c.sentence, ...(c.visible && pageId ? { pageId } : {}) };
+}
+
+const citeText = (c: Pick<CitationView, 'version' | 'n'>) => `v${c.version} §${c.n ?? '?'}`;
+
+/**
+ * Decision rows as the caller may see them: citations page-gated, reasons neutral when the page is hidden, approvals
+ * (name, group, time) and the field values used. Rules are read from the store (any status: old decisions cite
+ * retired versions); names come from the evidence, else one user lookup as the caller.
+ */
+async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: ReturnType<typeof policyCiter>): Promise<DecisionView[]> {
+  const rulesByPolicy = new Map<string, Promise<StoredRule[]>>();
+  const ruleOf = async (d: StoredDecision): Promise<StoredRule | undefined> => {
+    if (!d.policyId || !d.ruleId) return undefined;
+    if (!rulesByPolicy.has(d.policyId)) rulesByPolicy.set(d.policyId, deps.repo.listRules(d.policyId).catch(() => []));
+    const list = await rulesByPolicy.get(d.policyId)!;
+    return list.find((r) => r.id === d.ruleId && (d.ruleVersion === undefined || r.version === d.ruleVersion));
+  };
+  const ids = new Set<string>();
+  for (const d of rows) {
+    if (d.actorAccountId) ids.add(d.actorAccountId);
+    if (!d.evidence?.approvals) for (const a of d.evidence?.approverAccountIds ?? []) ids.add(a);
+  }
+  const names = ids.size ? await deps.getUserDisplayNames([...ids]).catch(() => ({}) as Record<string, string>) : {};
+
+  const out: DecisionView[] = [];
+  for (const d of rows) {
+    const rule = await ruleOf(d);
+    let cite: CitationView | undefined;
+    if (rule) {
+      const c = await citer.cite(rule);
+      const p = await citer.policy(rule.policyId);
+      cite = citationView(rule, c, p.pageId);
+    }
+    let reason = d.reason;
+    if (cite && !cite.visible) reason = `Checked against ${HIDDEN_POLICY} ${citeText(cite)}: ${RESULT_WORDS[d.result]}.`;
+    else if (!cite && d.policyId && !(await citer.policy(d.policyId)).visible) reason = `Checked against ${HIDDEN_POLICY}: ${RESULT_WORDS[d.result]}.`;
+
+    const fieldNames = new Map<string, string>();
+    for (const c of [...(rule?.conditions ?? []), ...(rule?.exceptions ?? [])] as Condition[]) fieldNames.set(c.fieldId, c.fieldName);
+    const fieldValues: FieldValueView[] = Object.entries(d.evidence?.fieldValues ?? {})
+      .slice(0, 10)
+      .map(([id, v]) => {
+        const name = fieldNames.get(id) ?? id;
+        return { name, value: valueText(v, name) };
+      });
+
+    const group = rule?.requirement.group;
+    const approvals: ApprovalView[] = d.evidence?.approvals
+      ? d.evidence.approvals.slice(0, 20).map((a) => ({
+          displayName: a.displayName || 'A Jira user',
+          at: a.at,
+          inGroup: a.inGroup,
+          ...(a.inGroup && group ? { group } : {}),
+        }))
+      : (d.evidence?.approverAccountIds ?? []).slice(0, 20).map((id) => ({ displayName: names[id] ?? 'A Jira user' }));
+
+    out.push({
+      id: d.id,
+      issueKey: d.issueKey,
+      at: d.at,
+      result: d.result,
+      reason,
+      ...(d.ruleId ? { ruleId: d.ruleId } : {}),
+      ...(cite ? { cite } : {}),
+      ...(rule ? { transitionName: rule.scope.transitionName, group: rule.requirement.group } : {}),
+      ...(d.actorAccountId && names[d.actorAccountId] ? { actor: names[d.actorAccountId] } : {}),
+      approvals,
+      fieldValues,
+    });
+  }
+  return out;
+}
+
+/** Decisions of one issue grouped by transition (same time), newest first; each check takes its most severe result. */
+export function groupChecks(views: DecisionView[]): CheckView[] {
+  const checks: CheckView[] = [];
+  for (const v of views) {
+    const last = checks[checks.length - 1];
+    if (last && last.at === v.at) last.decisions.push(v);
+    else checks.push({ at: v.at, result: v.result, decisions: [v] });
+  }
+  for (const c of checks) {
+    c.result = SEVERITY.find((r) => c.decisions.some((d) => d.result === r)) ?? c.decisions[0].result;
+    c.decisions.sort((a, b) => SEVERITY.indexOf(a.result) - SEVERITY.indexOf(b.result));
+  }
+  return checks;
+}
+
+/** The block of the issue's latest check, when its rule (same id and version) is still active in the project. */
+async function blockingRule(deps: HomeDeps, rows: StoredDecision[], projectKey: string): Promise<StoredRule | null> {
+  const latest = rows[0];
+  if (!latest) return null;
+  const block = rows.find((d) => d.at === latest.at && d.result === 'block' && d.ruleId);
+  if (!block) return null;
+  const { rules } = await deps.repo.listActiveRulesForProject(projectKey);
+  return rules.find((r) => r.id === block.ruleId && (block.ruleVersion === undefined || r.version === block.ruleVersion)) ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue panel
+
+export async function getIssueGovernance(input: Input, context: unknown, deps: HomeDeps): Promise<IssueGovernance> {
+  const caller = callerFrom(context as Record<string, any>);
+  const issueKey = issueKeyOf(input);
+  await deps.assertCanViewIssue(caller.accountId, issueKey);
+  await deps.prepare?.();
+  const projectKey = await issueProjectOf(deps, issueKey);
+  const [listed, rows] = await Promise.all([
+    deps.repo.listActiveRulesForProject(projectKey),
+    deps.repo.listDecisions({ issueKey, limit: HISTORY_LIMIT }),
+  ]);
+  const { outcomes, unchecked } = await governingOutcomes(deps, issueKey, projectKey, listed.rules, deps.now().toISOString());
+  const citer = policyCiter(deps);
+
+  const governing = [...outcomes.map((o) => o.rule!), ...unchecked];
+  const governedBy: GovernedRuleView[] = [];
+  for (const rule of governing) {
+    const c = await citer.cite(rule);
+    const p = await citer.policy(rule.policyId);
+    governedBy.push({
+      ruleId: rule.id,
+      cite: citationView(rule, c, p.pageId),
+      transitionName: rule.scope.transitionName,
+      group: rule.requirement.group,
+      minCount: rule.requirement.minCount,
+      appliesTo: describeConditions(rule),
+    });
+  }
+
+  const checks = groupChecks(await decisionViews(deps, rows, citer));
+  const blocking = await blockingRule(deps, rows, projectKey);
+  return {
+    issueKey,
+    projectKey,
+    governedBy,
+    scopeUncertain: unchecked.length > 0,
+    lastCheck: checks[0] ?? null,
+    history: checks.slice(1),
+    canRequestApproval: blocking !== null,
+    ...(blocking ? { request: { group: blocking.requirement.group, transitionName: blocking.scope.transitionName } } : {}),
+  };
+}
+
+/**
+ * "Request <group> approval": ONE plain-text Jira comment as the caller, only while the issue's last check was
+ * refused by a rule that is still active. A repeat within 10 minutes is refused: Rulebook's own earlier comment (marked
+ * with an entity property) is looked for, and a store counter per issue and rule closes the race between two clicks.
+ */
+export async function requestApproval(input: Input, context: unknown, deps: HomeDeps): Promise<RequestApprovalResult> {
+  const caller = callerFrom(context as Record<string, any>);
+  const issueKey = issueKeyOf(input);
+  await deps.assertCanViewIssue(caller.accountId, issueKey);
+  await deps.prepare?.();
+  const projectKey = await issueProjectOf(deps, issueKey);
+  const rows = await deps.repo.listDecisions({ issueKey, limit: HISTORY_LIMIT });
+  const latest = rows[0];
+  if (!latest || !rows.some((d) => d.at === latest.at && d.result === 'block')) throw new HomeInputError(NOT_BLOCKED_MESSAGE);
+  const rule = await blockingRule(deps, rows, projectKey);
+  if (!rule) throw new HomeInputError(RULE_GONE_MESSAGE);
+
+  const now = deps.now();
+  const marks = await deps.recentApprovalRequests(issueKey);
+  if (marks.some((m) => m.ruleId === rule.id && now.getTime() - Date.parse(m.created) < REQUEST_REPEAT_MS)) {
+    throw new HomeInputError(ALREADY_REQUESTED_MESSAGE);
+  }
+  const bucket = `approval-request:${issueKey}:${rule.id}`;
+  const ws = windowStartIso(now, REQUEST_REPEAT_MS / 1000);
+  if ((await deps.repo.reserveLimit(bucket, ws)) > 1) {
+    await deps.repo.refundLimit(bucket, ws);
+    throw new HomeInputError(ALREADY_REQUESTED_MESSAGE);
+  }
+
+  try {
+    const c = await policyCiter(deps).cite(rule);
+    const name = await deps.getMyDisplayName();
+    const { group } = rule.requirement;
+    const text =
+      `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
+      `(${c.visible ? c.policy : HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
+    await deps.postApprovalRequest(issueKey, text, rule.id);
+    return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };
+  } catch (e) {
+    await deps.repo.refundLimit(bucket, ws).catch(() => {});
+    if (e instanceof PlatformError && (e.status === 401 || e.status === 403)) throw new HomeInputError(CANT_COMMENT_MESSAGE);
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Home: Policies
+
+/** Can the caller view each policy's page? One asUser check per distinct page, in parallel, failures read as "no". */
+async function viewablePolicies(deps: HomeDeps, policies: Policy[]): Promise<Policy[]> {
+  const byPage = new Map<string, Promise<boolean>>();
+  for (const p of policies) if (!byPage.has(p.pageId)) byPage.set(p.pageId, deps.canViewPage(p.pageId).catch(() => false));
+  const ok = await Promise.all(policies.map((p) => byPage.get(p.pageId)!));
+  return policies.filter((_, i) => ok[i]);
+}
+
+/**
+ * Transitions in the last 30 days that couldn't be checked (Rulebook let them through), counted once per transition
+ * (issue and time), only on issues the caller can view and only for policies they can see (or no policy at all, when
+ * Rulebook failed before matching one). At most the newest 100 issues are looked at (one JQL search).
+ */
+async function notCheckedCount(deps: HomeDeps, since: string, visiblePolicyIds: Set<string>): Promise<number> {
+  const rows = (await deps.repo.listDecisions({ result: 'not_checked', from: since, limit: 500 }))
+    .filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId));
+  if (rows.length === 0) return 0;
+  const keys = [...new Set(rows.map((d) => d.issueKey).filter((k) => ISSUE_KEY.test(k)))].slice(0, 100);
+  const visible = await deps.visibleIssueKeys(keys);
+  return new Set(rows.filter((d) => visible.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size;
+}
+
+async function focusOf(deps: HomeDeps, ruleId: string, visible: Set<string>): Promise<RuleFocus> {
+  const rule = await deps.repo.findRule(ruleId);
+  if (!rule) return { hidden: true };
+  if (visible.has(rule.policyId)) return { policyId: rule.policyId, ruleId: rule.id };
+  const policy = await deps.repo.getPolicy(rule.policyId);
+  if (policy && (await deps.canViewPage(policy.pageId).catch(() => false))) return { policyId: rule.policyId, ruleId: rule.id };
+  return { hidden: true };
+}
+
+export async function listPolicies(input: Input, context: unknown, deps: HomeDeps): Promise<PolicyList> {
+  callerFrom(context as Record<string, any>);
+  const focusRuleId = typeof input?.focusRuleId === 'string' && ID.test(input.focusRuleId) ? input.focusRuleId : undefined;
+  await deps.prepare?.();
+  const all = await deps.repo.listPolicies(MAX_POLICIES_LISTED + 1);
+  const truncated = all.length > MAX_POLICIES_LISTED;
+  const since = cutoffIso(deps.now(), 30);
+  const [visible, stats] = await Promise.all([viewablePolicies(deps, all.slice(0, MAX_POLICIES_LISTED)), deps.repo.policyStats(since)]);
+  const ids = new Set(visible.map((p) => p.id));
+
+  let notChecked30d = 0;
+  try {
+    notChecked30d = await notCheckedCount(deps, since, ids);
+  } catch (e) {
+    if (isConsentError(e)) throw e;
+    console.warn(`home: not-checked count unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
+  }
+
+  const policies: PolicyRow[] = visible.map((p) => {
+    const s = stats[p.id];
+    return {
+      id: p.id,
+      title: p.title,
+      pageId: p.pageId,
+      ...(p.projectKey ? { projectKey: p.projectKey } : {}),
+      version: s?.activeVersion ?? s?.latestVersion ?? 0,
+      inForce: (s?.activeRules ?? 0) > 0,
+      activeRules: s?.activeRules ?? 0,
+      lastChange: s?.lastChange ?? null,
+      decisions30d: s?.decisions ?? 0,
+    };
+  });
+  return {
+    policies,
+    notChecked30d,
+    truncated,
+    ...(focusRuleId ? { focus: await focusOf(deps, focusRuleId, ids) } : {}),
+  };
+}
+
+const conditionsText = (list: Condition[]) =>
+  list.map((c) => `${c.fieldName} ${c.op === 'in' ? 'is one of' : c.op === '!=' ? 'is not' : c.op === '=' ? 'is' : c.op} ${Array.isArray(c.value) ? c.value.join(', ') : valueText(c.value, c.fieldName)}`).join(' or ');
+
+/** The rules in force of one policy whose page the caller can view (else the generic refusal). */
+export async function getPolicyRules(input: Input, context: unknown, deps: HomeDeps): Promise<PolicyRules> {
+  callerFrom(context as Record<string, any>);
+  const policyId = typeof input?.policyId === 'string' && ID.test(input.policyId) ? input.policyId : '';
+  if (!policyId) throw new AuthzError();
+  await deps.prepare?.();
+  const policy = await deps.repo.getPolicy(policyId);
+  if (!policy || !(await deps.canViewPage(policy.pageId).catch(() => false))) throw new AuthzError();
+  const citer = policyCiter(deps);
+  const rules: PolicyRuleView[] = [];
+  for (const r of await deps.repo.listRules(policyId, 'active')) {
+    const c = await citer.cite(r);
+    const { group, minCount } = r.requirement;
+    rules.push({
+      id: r.id,
+      version: r.version,
+      n: c.n,
+      sentence: c.sentence,
+      transitionName: r.scope.transitionName,
+      ...(r.scope.issueTypeOrRequestType ? { issueType: r.scope.issueTypeOrRequestType } : {}),
+      appliesTo: describeConditions(r),
+      unless: conditionsText(r.exceptions),
+      requirement: `${minCount > 1 ? `${minCount} ` : ''}${group} approval${minCount > 1 ? 's' : ''} before ${r.scope.transitionName}`,
+    });
+  }
+  rules.sort((a, b) => (a.n ?? 999) - (b.n ?? 999));
+  return { policyId, rules };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Home: Decisions (the audit)
+
+const isoOf = (v: unknown): string | undefined => {
+  if (typeof v !== 'string' || v.length > 40) return undefined;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+};
+
+export function encodeCursor(d: { at: string; id: string }): string {
+  return Buffer.from(JSON.stringify({ at: d.at, id: d.id }), 'utf8').toString('base64url');
+}
+export function decodeCursor(v: unknown): { at: string; id: string } | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const bad = () => new HomeInputError('That page of decisions is no longer available. Reload the list.');
+  if (typeof v !== 'string' || v.length > 300) throw bad();
+  try {
+    const o = JSON.parse(Buffer.from(v, 'base64url').toString('utf8')) as { at?: unknown; id?: unknown };
+    if (typeof o.at === 'string' && o.at.length <= 40 && typeof o.id === 'string' && ID.test(o.id)) return { at: o.at, id: o.id };
+  } catch {
+    // fall through
+  }
+  throw bad();
+}
+
+export async function listDecisions(input: Input, context: unknown, deps: HomeDeps): Promise<DecisionPage> {
+  callerFrom(context as Record<string, any>);
+  const policyId = typeof input?.policyId === 'string' && ID.test(input.policyId) ? input.policyId : undefined;
+  const result = RESULTS.find((r) => r === input?.result) as DecisionResultView | undefined;
+  const from = isoOf(input?.from);
+  const to = isoOf(input?.to);
+  const before = decodeCursor(input?.cursor);
+  await deps.prepare?.();
+  const rows = await deps.repo.listDecisions({ policyId, result, from, to, before, limit: DECISION_PAGE });
+  // ONE search as the caller for the whole page; rows on issues they can't view are dropped here.
+  const visible = rows.length ? await deps.visibleIssueKeys(rows.map((d) => d.issueKey)) : new Set<string>();
+  const kept = rows.filter((d) => visible.has(d.issueKey));
+  const decisions = await decisionViews(deps, kept, policyCiter(deps));
+  return { decisions, nextCursor: rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Resolver wrapper
+
+const SAFE = [AuthzError, LimitError, RovoInputError, HomeInputError];
+export const HOME_GENERIC = "Rulebook couldn't do that right now. Try again in a moment.";
+
+/** `(req) => Result<T>`: typed refusals keep their plain message; the consent error reaches the platform. */
+export function homeResolver<T>(
+  fn: (input: Input, context: unknown, deps: HomeDeps) => Promise<T>,
+  depsFactory: () => HomeDeps,
+): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
+  return async (req) => {
+    try {
+      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, depsFactory()) };
+    } catch (e) {
+      if (isConsentError(e)) throw e;
+      if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
+      console.error(`home resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      return { ok: false, error: HOME_GENERIC };
+    }
+  };
+}

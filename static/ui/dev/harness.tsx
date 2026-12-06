@@ -6,7 +6,8 @@
  */
 import { createRoot } from 'react-dom/client';
 import { setScenario } from './bridgeMock';
-import { SCENARIOS } from './fixtures';
+import { SCENARIOS as CONFLUENCE } from './fixtures';
+import { JIRA_SCENARIOS } from './fixturesJira';
 import { boot } from '../src/boot';
 import { applyTheme } from '../src/theme';
 
@@ -15,18 +16,20 @@ const viewName = params.get('view');
 const stateName = params.get('state');
 const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
 const root = document.getElementById('root')!;
+const SCENARIOS = [...CONFLUENCE, ...JIRA_SCENARIOS];
+const GROUP_TITLE = { byline: 'Confluence byline panel', editor: 'Rule editor', panel: 'Jira issue panel', home: 'Rulebook home (Jira)' };
 
 function ListPage() {
-  const groups = (['byline', 'editor'] as const).map((v) => ({ v, list: SCENARIOS.filter((s) => s.view === v) }));
+  const groups = (['byline', 'editor', 'panel', 'home'] as const).map((v) => ({ v, list: SCENARIOS.filter((s) => s.view === v) }));
   return (
     <main style={{ padding: 'var(--ds-space-400)', maxWidth: 960 }}>
       <h1 style={{ font: 'var(--ds-font-heading-large)', margin: 0 }}>Rulebook UI states</h1>
       <p className="rb-meta" style={{ marginTop: 'var(--ds-space-100)' }}>
-        Sample data only (a made-up refund policy, project RFS). Byline at 400px; editor at 1440px and 390px.
+        Sample data only (a made-up refund policy, project RFS). Byline at 416px; editor and home at 1440px and 390px; issue panel at 600px and 390px.
       </p>
       {groups.map(({ v, list }) => (
         <section key={v} style={{ marginTop: 'var(--ds-space-400)' }}>
-          <h2 style={{ font: 'var(--ds-font-heading-small)' }}>{v === 'byline' ? 'Confluence byline panel' : 'Rule editor'}</h2>
+          <h2 style={{ font: 'var(--ds-font-heading-small)' }}>{GROUP_TITLE[v]}</h2>
           <ul style={{ paddingLeft: 'var(--ds-space-250)' }}>
             {list.map((s) => (
               <li key={s.name} style={{ marginTop: 'var(--ds-space-075)' }}>

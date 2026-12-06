@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { asUser, asApp } = vi.hoisted(() => ({
+  asUser: { requestJira: vi.fn(), requestConfluence: vi.fn() },
+  asApp: { requestJira: vi.fn(), requestConfluence: vi.fn() },
+}));
+vi.mock('@forge/api', () => {
+  const route = (s: TemplateStringsArray, ...v: unknown[]) =>
+    s.reduce((a, p, i) => a + p + (i < v.length ? encodeURIComponent(String(v[i])) : ''), '');
+  return { default: { asUser: () => asUser, asApp: () => asApp }, route, assumeTrustedRoute: (s: string) => s };
+});
+
+import {
+  APPROVAL_REQUEST_PROPERTY, getMyDisplayName, getUserDisplayNames, postApprovalRequest, recentApprovalRequests, visibleIssueKeys,
+} from '../../src/platform/jira';
+import { PlatformError } from '../../src/platform/http';
+
+const ok = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body });
+
+beforeEach(() => {
+  for (const c of [asUser, asApp]) {
+    c.requestJira.mockReset();
+    c.requestConfluence.mockReset();
+  }
+});
+
+describe('visibleIssueKeys (one JQL search as the caller)', () => {
+  it('sends one key-only search as the user and keeps only asked keys Jira returned', async () => {
+    asUser.requestJira.mockResolvedValueOnce(ok({ issues: [{ key: 'PAY-1' }, { key: 'OTHER-9' }] }));
+    const out = await visibleIssueKeys(['PAY-1', 'PAY-2', 'PAY-1', 'bad key) OR (x']);
+    expect([...out]).toEqual(['PAY-1']);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(1);
+    expect(asApp.requestJira).not.toHaveBeenCalled();
+    const [path, init] = asUser.requestJira.mock.calls[0];
+    expect(path).toBe('/rest/api/3/search/jql');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ jql: 'key in (PAY-1, PAY-2)', fields: ['key'], maxResults: 100 });
+  });
+
+  it('400 (none visible) is an empty set; other failures throw; nothing valid sends nothing', async () => {
+    asUser.requestJira.mockResolvedValueOnce(ok({ errorMessages: ['Issue does not exist or you do not have permission to see it.'] }, 400));
+    expect((await visibleIssueKeys(['PAY-1'])).size).toBe(0);
+    asUser.requestJira.mockResolvedValueOnce(ok({}, 500));
+    await expect(visibleIssueKeys(['PAY-1'])).rejects.toBeInstanceOf(PlatformError);
+    asUser.requestJira.mockClear();
+    expect((await visibleIssueKeys(['nope'])).size).toBe(0);
+    expect(asUser.requestJira).not.toHaveBeenCalled();
+  });
+});
+
+describe('approval request comments', () => {
+  it('posts the comment AS THE USER: plain ADF text, no mentions, with the Rulebook property', async () => {
+    asUser.requestJira.mockResolvedValueOnce(ok({ id: '1' }, 201));
+    await postApprovalRequest('PAY-1', 'Rulebook: Finance approval is needed before Pay refund.', 'rule-1');
+    expect(asApp.requestJira).not.toHaveBeenCalled();
+    const [path, init] = asUser.requestJira.mock.calls[0];
+    expect(path).toBe('/rest/api/3/issue/PAY-1/comment');
+    expect(JSON.parse(init.body)).toEqual({
+      body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Rulebook: Finance approval is needed before Pay refund.' }] }] },
+      properties: [{ key: APPROVAL_REQUEST_PROPERTY, value: { ruleId: 'rule-1' } }],
+    });
+    asUser.requestJira.mockResolvedValueOnce(ok({}, 403));
+    await expect(postApprovalRequest('PAY-1', 'x', 'rule-1')).rejects.toBeInstanceOf(PlatformError);
+  });
+
+  it("reads Rulebook's earlier requests from the comments' property", async () => {
+    asApp.requestJira.mockResolvedValueOnce(ok({
+      comments: [
+        { created: '2026-07-10T11:55:00.000+0000', properties: [{ key: APPROVAL_REQUEST_PROPERTY, value: { ruleId: 'rule-1' } }] },
+        { created: '2026-07-10T11:50:00.000+0000', properties: [] },
+        { created: '2026-07-10T11:40:00.000+0000', properties: [{ key: 'other', value: { ruleId: 'rule-1' } }] },
+      ],
+    }));
+    expect(await recentApprovalRequests('PAY-1')).toEqual([{ ruleId: 'rule-1', created: '2026-07-10T11:55:00.000Z' }]);
+    expect(String(asApp.requestJira.mock.calls[0][0])).toContain('/rest/api/3/issue/PAY-1/comment?orderBy=-created');
+  });
+});
+
+describe('names', () => {
+  it('reads display names as the user, ignoring malformed ids', async () => {
+    asUser.requestJira.mockResolvedValueOnce(ok({ values: [{ accountId: 'a1', displayName: 'Dana Cho' }] }));
+    expect(await getUserDisplayNames(['a1', 'a1', 'bad id&x=1'])).toEqual({ a1: 'Dana Cho' });
+    expect(String(asUser.requestJira.mock.calls[0][0])).toBe('/rest/api/3/user/bulk?maxResults=50&accountId=a1');
+    asUser.requestJira.mockClear();
+    expect(await getUserDisplayNames([])).toEqual({});
+    expect(asUser.requestJira).not.toHaveBeenCalled();
+    asUser.requestJira.mockResolvedValueOnce(ok({ displayName: 'Lee Lead' }));
+    expect(await getMyDisplayName()).toBe('Lee Lead');
+  });
+});

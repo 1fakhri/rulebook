@@ -1,4 +1,4 @@
-import type { ConditionView, Op, RuleView } from './types';
+import type { ConditionView, DecisionResultView, Op, RuleView } from './types';
 
 export const OP_LABEL: Record<Op, string> = { '>': '>', '>=': '≥', '<': '<', '<=': '≤', '=': '=', '!=': '≠', in: 'is one of' };
 export const OP_NAME: Record<Op, string> = {
@@ -48,3 +48,35 @@ export const STATUS_LABEL: Record<RuleView['status'], string> = { draft: 'Draft'
 export const STATUS_APPEARANCE: Record<RuleView['status'], 'default' | 'inprogress' | 'success'> = {
   draft: 'default', staged: 'inprogress', active: 'success',
 };
+
+/** Outcome lozenges: always a text label (ADS appearances success / removed / moved / default). */
+export const RESULT_LABEL: Record<DecisionResultView, string> = {
+  pass: 'Passed',
+  block: 'Blocked',
+  indeterminate: "Can't check",
+  not_checked: 'Not checked',
+  not_applicable: "Didn't apply",
+  override: 'Override',
+};
+export const RESULT_APPEARANCE: Record<DecisionResultView, 'success' | 'removed' | 'moved' | 'default'> = {
+  pass: 'success',
+  block: 'removed',
+  indeterminate: 'moved',
+  not_checked: 'moved',
+  not_applicable: 'default',
+  override: 'default',
+};
+
+/** "Nov 12, 2:04 PM" (the year when it isn't this year). */
+export function dateTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString('en-US', {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+/** "v1 §3" */
+export const citation = (c: { version: number; n: number | null }) => `v${c.version} §${c.n ?? '?'}`;

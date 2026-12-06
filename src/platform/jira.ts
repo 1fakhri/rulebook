@@ -1,5 +1,5 @@
-import { route } from '@forge/api';
-import { iso, jira, okJson, truncated, type As } from './http';
+import { assumeTrustedRoute, route } from '@forge/api';
+import { PlatformError, iso, jira, jiraPost, okJson, truncated, type As } from './http';
 
 export type JiraIssue = {
   id: string;
@@ -109,4 +109,79 @@ export async function getIssueProjectKey(key: string, as: As): Promise<string> {
   const body = await okJson<{ fields?: { project?: { key?: unknown } } }>(res, 'getIssueProjectKey');
   const k = body.fields?.project?.key;
   return typeof k === 'string' ? k : '';
+}
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
+const ACCOUNT_ID = /^[A-Za-z0-9:_-]{1,128}$/;
+export const MAX_VISIBILITY_KEYS = 100;
+
+/**
+ * Which of these issue keys the CALLER can view: ONE JQL search as the user (`key in (...)`, fields=key). Jira answers
+ * 200 with the visible issues (and a warning for the others) when at least one is visible, and 400 ("does not exist or
+ * you do not have permission") when none is: 400 is "none visible". Any other failure throws (the caller fails closed).
+ * Keys that don't look like issue keys are never sent and never visible.
+ */
+export async function visibleIssueKeys(keys: string[]): Promise<Set<string>> {
+  const wanted = [...new Set(keys.filter((k) => ISSUE_KEY.test(k)))];
+  if (wanted.length === 0) return new Set();
+  if (wanted.length > MAX_VISIBILITY_KEYS) throw new PlatformError(0, 'visibleIssueKeys', 'TRUNCATED');
+  const res = await jiraPost('user', route`/rest/api/3/search/jql`, {
+    jql: `key in (${wanted.join(', ')})`,
+    fields: ['key'],
+    maxResults: MAX_VISIBILITY_KEYS,
+  });
+  if (res.status === 400) return new Set();
+  const body = await okJson<{ issues?: { key?: unknown }[] }>(res, 'visibleIssueKeys');
+  const asked = new Set(wanted);
+  return new Set((body.issues ?? []).map((i) => i.key).filter((k): k is string => typeof k === 'string' && asked.has(k)));
+}
+
+/** The caller's display name (`/myself`, as the user). */
+export async function getMyDisplayName(): Promise<string> {
+  const res = await jira('user', route`/rest/api/3/myself`);
+  const body = await okJson<{ displayName?: unknown }>(res, 'getMyDisplayName');
+  return typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.trim() : 'a Jira user';
+}
+
+/** Display names of up to 50 accounts, as the caller (`/user/bulk`). Unknown or hidden accounts are simply absent. */
+export async function getUserDisplayNames(accountIds: string[]): Promise<Record<string, string>> {
+  const ids = [...new Set(accountIds.filter((a) => ACCOUNT_ID.test(a)))].slice(0, 50);
+  if (ids.length === 0) return {};
+  const query = ids.map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
+  const res = await jira('user', assumeTrustedRoute(`/rest/api/3/user/bulk?maxResults=50&${query}`));
+  const body = await okJson<{ values?: { accountId?: unknown; displayName?: unknown }[] }>(res, 'getUserDisplayNames');
+  const out: Record<string, string> = {};
+  for (const u of body.values ?? []) {
+    if (typeof u.accountId === 'string' && typeof u.displayName === 'string') out[u.accountId] = u.displayName;
+  }
+  return out;
+}
+
+/** Entity property that marks a comment Rulebook posted for "Request approval". */
+export const APPROVAL_REQUEST_PROPERTY = 'rulebook-approval-request';
+export type ApprovalRequestMark = { ruleId: string; created: string };
+
+/**
+ * The approval requests Rulebook posted on an issue (its newest 50 comments that carry the Rulebook property), read
+ * as the app so a comment restricted to a role still counts as a repeat.
+ */
+export async function recentApprovalRequests(key: string): Promise<ApprovalRequestMark[]> {
+  const res = await jira('app', route`/rest/api/3/issue/${key}/comment?orderBy=-created&maxResults=50&expand=properties`);
+  const body = await okJson<{ comments?: { created?: unknown; properties?: { key?: unknown; value?: unknown }[] }[] }>(res, 'recentApprovalRequests');
+  const out: ApprovalRequestMark[] = [];
+  for (const c of body.comments ?? []) {
+    const p = (c.properties ?? []).find((x) => x.key === APPROVAL_REQUEST_PROPERTY);
+    const ruleId = p && p.value && typeof p.value === 'object' ? (p.value as { ruleId?: unknown }).ruleId : undefined;
+    if (typeof ruleId === 'string' && typeof c.created === 'string') out.push({ ruleId, created: iso(c.created) });
+  }
+  return out;
+}
+
+/** Posts a plain-text comment AS THE CALLER (no mentions), marked with the Rulebook property for the repeat guard. */
+export async function postApprovalRequest(key: string, text: string, ruleId: string): Promise<void> {
+  const res = await jiraPost('user', route`/rest/api/3/issue/${key}/comment`, {
+    body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+    properties: [{ key: APPROVAL_REQUEST_PROPERTY, value: { ruleId } }],
+  });
+  if (!res.ok) throw new PlatformError(res.status, 'postApprovalRequest');
 }

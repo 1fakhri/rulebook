@@ -159,7 +159,9 @@ describe('sample setup, fix round 1', () => {
     const h = harness();
     h.state.admin = false;
     expect(await sampleStatus({}, ctx('viewer'), h.deps)).toEqual({ state: 'not_set_up' });
+    // An admin with no sample yet is told they can set one up (the home's first-run "Set up the sample").
     h.state.admin = true;
+    expect(await sampleStatus({}, ctx(), h.deps)).toEqual({ state: 'not_set_up', canSetUp: true });
     await setupSample(ctx(), h.deps);
     h.state.admin = false;
     expect(await sampleStatus({}, ctx('viewer'), h.deps)).toEqual({ state: 'ready' });
