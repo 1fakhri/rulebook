@@ -59,7 +59,11 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
           </span>
         </dd>
         <dt>Rules in force</dt>
-        <dd className="rb-num">{plural(health.rulesActive, 'rule')} across this site</dd>
+        {health.rulesActive === undefined ? (
+          <dd className="rb-subtlest">Visible to Jira admins</dd>
+        ) : (
+          <dd className="rb-num">{plural(health.rulesActive, 'rule')} across this site</dd>
+        )}
         <dt>Sample data</dt>
         <dd>
           {s ? (

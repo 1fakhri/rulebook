@@ -1,7 +1,7 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
 import { getAdminProjects, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
-import { canViewPage, getPageStorage } from './platform/confluence';
+import { canUserReadPage, canViewPage, getPageStorage } from './platform/confluence';
 import {
   getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory, getUserDisplayNames, getUserGroups,
   postApprovalRequest, recentApprovalRequests, visibleIssueKeys,
@@ -16,7 +16,7 @@ import {
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
-import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom } from './security/authz';
+import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom, isSiteAdmin } from './security/authz';
 import { guarded } from './security/limits';
 import { SqlRepo, ensureSchema } from './store/sqlRepo';
 import { validateTransition, type ValidatorPayload, type ValidatorResult } from './validator/governedTransition';
@@ -26,9 +26,13 @@ const resolver = new Resolver();
 // Resolver registry: later tasks add `resolver.define(name, handler)` entries here.
 resolver.define('ping', async () => ({ ok: true }));
 
-/** Health check: proves Forge SQL works live. Returns only a count and the app version, no content. */
+/**
+ * Health check: proves Forge SQL works live. Jira admins (global ADMINISTER, asked as the caller) get the active rule
+ * count and the app version; anyone else gets only `{ok: true}` and nothing touches the store (security review M1(d)).
+ */
 resolver.define('health', async (req) => {
-  callerFrom(req.context);
+  const caller = callerFrom(req.context);
+  if (!(await isSiteAdmin(caller.accountId))) return { ok: true };
   await ensureSchema();
   return { ok: true, rulesActive: await new SqlRepo().countActiveRules(), ...appVersionOf() };
 });
@@ -75,6 +79,7 @@ export const validate = async (payload: ValidatorPayload): Promise<ValidatorResu
     getApprovals,
     getUserGroups,
     getRequestTypeFieldId: getRequestTypeFieldIdCached,
+    canUserViewPage: canUserReadPage,
     now: () => new Date(),
     homeUrl,
   });

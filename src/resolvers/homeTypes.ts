@@ -122,4 +122,5 @@ export type DecisionPage = {
   nextCursor: string | null;
 };
 
-export type HomeHealth = { ok: true; rulesActive: number; appVersion?: string; environment?: string };
+/** rulesActive, appVersion and environment come only to Jira admins (health resolver). */
+export type HomeHealth = { ok: true; rulesActive?: number; appVersion?: string; environment?: string };

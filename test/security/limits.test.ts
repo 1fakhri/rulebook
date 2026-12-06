@@ -47,6 +47,20 @@ describe('limiter', () => {
     expect(await guarded(k('u2'), 'draft', ok)).toBe('done');
   });
 
+  it('read is 60/user/hour, then 600/install/hour; the user bucket is reserved first', async () => {
+    const { repo, guarded } = setup();
+    for (let i = 0; i < 60; i++) await guarded(k('u1'), 'read', ok);
+    await expect(guarded(k('u1'), 'read', ok)).rejects.toThrow(LimitError);
+    const w = windowStartIso(T0, 3600);
+    // u1's 61st try was refused by its user bucket and never reached the install bucket
+    expect(await repo.reserveLimit('read:install:install', w)).toBe(61);
+    await repo.refundLimit('read:install:install', w);
+    // 9 more users x 60 = 600 in the installation; then everyone is refused, a fresh user included
+    for (let u = 2; u <= 10; u++) for (let i = 0; i < 60; i++) await guarded(k(`u${u}`), 'read', ok);
+    await expect(guarded(k('fresh'), 'read', ok)).rejects.toThrow(LIMIT_MESSAGE);
+    expect(await repo.reserveLimit('read:user:fresh', w)).toBe(1); // its user point was handed back
+  });
+
   it('sample is once per installation per 10 minutes', async () => {
     const { guarded, setNow } = setup(); // 10:05 -> window 10:00-10:10
     await guarded(k('u1'), 'sample', ok);

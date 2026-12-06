@@ -17,9 +17,20 @@ import type { ActiveRules, Decision, DecisionEvidence, InvalidRuleRow, Repo, Sto
  *
  * Fails CLOSED (refuses, logs `indeterminate`) on issue-data causes: an empty or unreadable condition field,
  * truncated issue history or approvals, more than 20 approvers.
- * Fails OPEN (allows, logs `not_checked`) on everything else it can't check: other platform errors, store
- * errors, an invalid rule row (that rule only), an evaluator throw (that rule only), the time guard, a rule
- * field that doesn't exist on the issue (configuration), a payload without a destination status.
+ * Fails CLOSED with "can't be checked right now. Retry in a minute." (logs `indeterminate`) once rules for this
+ * transition are known (the store listed rules for this project and destination status) on anything outside our
+ * code: a platform call that throws (PlatformError of any status incl. 429/5xx, Forge fetch/rate-limit errors,
+ * network errors) and the time guard. An attacker can cause those (security review M1), so they never allow.
+ * Fails OPEN (allows, logs `not_checked`) only on our own errors and before any rule is known: the first store
+ * read (prepare, listActiveRulesForProject) failing or timing out, an invalid rule row (that rule only), an
+ * evaluator throw (that rule only), other errors of our code, a rule field that doesn't exist on the issue
+ * (configuration), a payload without a destination status.
+ *
+ * The result is decided first; decision writes are best-effort afterwards and never change it (a failing or slow
+ * logDecision still returns the computed refusal).
+ *
+ * The policy title appears in a refusal only when the acting user can view the policy page (checked as the app,
+ * once per page per invocation, bounded in time); otherwise HIDDEN_POLICY (security review L1).
  */
 
 export type ValidatorPayload = {
@@ -43,6 +54,11 @@ export type ValidatorDeps = {
   getUserGroups(accountId: string): Promise<string[]>;
   /** Id of the JSM Request Type field, or undefined without JSM. Only called when a rule is type-scoped. */
   getRequestTypeFieldId(): Promise<string | undefined>;
+  /**
+   * Whether this user can view this Confluence page (asked as the app). false or a throw = no. Without it the
+   * refusal never shows a policy title.
+   */
+  canUserViewPage?: (pageId: string, accountId: string) => Promise<boolean>;
   now: () => Date;
   /** Relative Jira URL of the Rulebook global page, or undefined when it can't be built. */
   homeUrl?: () => string | undefined;
@@ -50,8 +66,10 @@ export type ValidatorDeps = {
   prepare?: () => Promise<void>;
   evaluate?: (rule: Rule, ev: Evidence) => EvalResult;
   timeoutMs?: number;
-  /** Upper bound for the fail-open decision writes after a failure or timeout. */
+  /** Minimum budget for decision writes (and the platform-refusal message) after the result is known. */
   logTimeoutMs?: number;
+  /** Upper bound for the page-view check behind a policy title (then the title is hidden). */
+  pageCheckMs?: number;
 };
 
 /** Below the Forge function runtime limit (25 s), so the validator answers before the platform kills it. */
@@ -59,6 +77,10 @@ export const VALIDATOR_TIMEOUT_MS = 20_000;
 export const FORGE_RUNTIME_MS = 25_000;
 export const FAIL_OPEN_LOG_MS = 3_000;
 export const MAX_APPROVERS = 20;
+export const PAGE_CHECK_MS = 3_000;
+/** What a governing policy is called when the user can't view its page: no title. */
+export const HIDDEN_POLICY = 'A Rulebook policy';
+export const RETRY_TAIL = "can't be checked right now. Retry in a minute.";
 
 export class ValidatorTimeoutError extends Error {
   constructor() {
@@ -84,6 +106,12 @@ function errorClass(e: unknown): string {
 
 const isTruncated = (e: unknown): e is { what: string } =>
   isObj(e) && (e as { code?: unknown }).code === 'TRUNCATED' && (e as { name?: unknown }).name === 'PlatformError';
+
+/** Errors raised by the Forge platform client (by name: @forge/api's classes are not exported for instanceof). */
+const PLATFORM_ERROR_NAMES = new Set([
+  'PlatformError', 'ValidatorTimeoutError', 'FetchError', 'HttpError', 'ProxyRequestError', 'ApiNotReadyError',
+  'TooManyRequestsError', 'RateLimitError',
+]);
 
 /**
  * A transition-screen value overlaid on a stored field. Jira sends options/users sometimes as id-only objects:
@@ -154,11 +182,43 @@ function race<T>(p: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
   return Promise.race([p, t]).finally(() => clearTimeout(timer));
 }
 
-async function messageFor(o: Outcome, deps: ValidatorDeps, more: number): Promise<string> {
-  const rule = o.rule!;
-  const [policy, version] = await Promise.all([deps.repo.getPolicy(rule.policyId), deps.repo.getVersion(rule.policyId, rule.version)]);
+/** p, or `fallback` when p rejects or takes longer than ms. Never rejects. */
+async function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+  });
+  return Promise.race([p.catch(() => fallback), t]).finally(() => clearTimeout(timer));
+}
+
+/** Per-invocation context for refusal messages: the acting user and the page-view answers already asked. */
+type MessageCtx = { actor?: string; views: Map<string, Promise<boolean>> };
+
+/**
+ * "Rulebook: <title> v<n> §<N>", best-effort: a store failure gives HIDDEN_POLICY / §?, never a throw. The title is
+ * shown only when the acting user can view the policy page (one bounded check per page per invocation).
+ */
+async function headFor(rule: Rule, deps: ValidatorDeps, ctx: MessageCtx): Promise<string> {
+  const [policy, version] = await Promise.all([
+    deps.repo.getPolicy(rule.policyId).catch(() => null),
+    deps.repo.getVersion(rule.policyId, rule.version).catch(() => null),
+  ]);
   const idx = (version?.sentences ?? []).findIndex((s) => isObj(s) && s.id === rule.sentenceIds[0]);
-  const head = `Rulebook: ${policy?.title ?? 'Rulebook policy'} v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`;
+  let title = HIDDEN_POLICY;
+  const check = deps.canUserViewPage;
+  if (policy?.title && policy.pageId && ctx.actor && check) {
+    if (!ctx.views.has(policy.pageId)) {
+      const actor = ctx.actor;
+      ctx.views.set(policy.pageId, within(Promise.resolve().then(() => check(policy.pageId, actor)), deps.pageCheckMs ?? PAGE_CHECK_MS, false));
+    }
+    if ((await ctx.views.get(policy.pageId)!) === true) title = policy.title;
+  }
+  return `Rulebook: ${title} v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`;
+}
+
+/** The refusal text for one outcome, given its head ("Rulebook: <title> v<n> §<N>"). */
+function messageFor(o: Outcome, deps: ValidatorDeps, head: string, more: number): string {
+  const rule = o.rule!;
   const tail = more > 0 ? ` (and ${more} more)` : '';
   const field = o.missing ?? 'a required field';
   switch (o.kind) {
@@ -251,7 +311,14 @@ export async function checkIssueAgainstRules(
   listed: ActiveRules,
   target: CheckTarget,
   deps: CheckDeps,
-  hooks: { onScoped?: (refs: RuleRef[]) => void } = {},
+  hooks: {
+    onScoped?: (refs: RuleRef[]) => void;
+    /**
+     * The rules whose outcome still depends on platform calls: the candidates (project + destination status, from
+     * the store) before the issue is read, then the in-scope rules, then those that need the approval evidence.
+     */
+    onPending?: (rules: StoredRule[]) => void;
+  } = {},
 ): Promise<CheckResult> {
   const evaluate = deps.evaluate ?? evaluateRule;
   const transitionAt = target.at;
@@ -266,6 +333,7 @@ export async function checkIssueAgainstRules(
   let scoped = outcomes.map((o) => o.ref);
   hooks.onScoped?.(scoped);
   if (candidates.length === 0) return { outcomes, evaluated: false, approverAccountIds: [], approvals: [] };
+  hooks.onPending?.(candidates);
 
   // 2. The stored issue, with explicit fields so existing-but-empty fields come back null.
   const ruleFieldIds = [...new Set(candidates.flatMap((r) => [...r.conditions, ...r.exceptions].map((c) => c.fieldId)))];
@@ -278,6 +346,7 @@ export async function checkIssueAgainstRules(
   scoped = [...scoped, ...inScope.map(refOf)];
   hooks.onScoped?.(scoped);
   if (inScope.length === 0) return { outcomes, evaluated: false, approverAccountIds: [], approvals: [] };
+  hooks.onPending?.(inScope);
 
   // 3. Fields: stored values, with transition-screen values overlaid ONLY for rule condition/exception fields.
   //    Identity (project, type, reporter, creator) always stays the stored value.
@@ -339,6 +408,7 @@ export async function checkIssueAgainstRules(
   // 5. Evidence for the rest.
   let evidence: BuiltEvidence | undefined;
   if (needEvidence.length) {
+    hooks.onPending?.(needEvidence);
     let cause: string | undefined;
     const [h, j] = await Promise.allSettled([deps.getTransitionsHistory(key), deps.getApprovals(key)]);
     if ((h.status === 'rejected' && isTruncated(h.reason)) || (j.status === 'rejected' && isTruncated(j.reason))) {
@@ -382,7 +452,10 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
   const started = Date.now();
   const transitionAt = deps.now().toISOString();
   const actorAccountId = payload.user?.accountId || undefined;
-  const state = { abandoned: false, scoped: [] as RuleRef[] };
+  const timeoutMs = deps.timeoutMs ?? VALIDATOR_TIMEOUT_MS;
+  const logMs = deps.logTimeoutMs ?? FAIL_OPEN_LOG_MS;
+  const state = { scoped: [] as RuleRef[], invalid: [] as RuleRef[], pending: [] as StoredRule[] };
+  const msgCtx: MessageCtx = { actor: actorAccountId, views: new Map() };
 
   const decision = (o: { ref?: RuleRef; result: Outcome['result']; reason: string; ev?: DecisionEvidence }): Decision => ({
     issueKey: key,
@@ -396,15 +469,67 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     actorAccountId,
     at: transitionAt,
   });
-  /** Real decision writes: stop as soon as the time guard has fired (its not_checked rows take over). */
-  const write = async (ds: Decision[]) => {
-    for (const d of ds) {
-      if (state.abandoned) return;
-      await deps.repo.logDecision(d);
+
+  /** Time left before the Forge runtime kills the function (a small margin kept for the return). */
+  const runtimeLeft = () => FORGE_RUNTIME_MS - 500 - (Date.now() - started);
+
+  /**
+   * Best-effort decision writes, after the result is decided: a write that throws is logged and skipped; once
+   * `budgetMs` has passed no further write starts (a stalled write that wakes up later writes nothing more).
+   */
+  const writeAll = async (ds: Decision[], budgetMs: number): Promise<void> => {
+    if (ds.length === 0) return;
+    const w = { stop: false };
+    try {
+      await race(
+        (async () => {
+          for (const d of ds) {
+            if (w.stop) return;
+            try {
+              await deps.repo.logDecision(d);
+            } catch (err) {
+              console.error(`validator: decision log failed (${errorClass(err)})`);
+            }
+          }
+        })(),
+        Math.max(0, budgetMs),
+        () => { w.stop = true; },
+      );
+    } catch {
+      console.error('validator: decision log stopped by the time guard');
     }
   };
 
-  const run = async (): Promise<ValidatorResult> => {
+  // Every platform call goes through `platform`: whatever it throws is a platform failure (not our code), whatever
+  // its class (PlatformError, Forge fetch errors, network errors, malformed answers).
+  const platformErrors = new WeakSet<object>();
+  const tag = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+    try {
+      return await f(...a);
+    } catch (e) {
+      const err = e !== null && typeof e === 'object' ? e : new Error(String(e));
+      platformErrors.add(err);
+      throw err;
+    }
+  };
+  const platform: CheckDeps = {
+    getIssue: tag(deps.getIssue),
+    getTransitionsHistory: tag(deps.getTransitionsHistory),
+    getApprovals: tag(deps.getApprovals),
+    getUserGroups: tag(deps.getUserGroups),
+    getRequestTypeFieldId: tag(deps.getRequestTypeFieldId),
+    evaluate: deps.evaluate,
+  };
+  const isPlatformFailure = (e: unknown) =>
+    (e !== null && typeof e === 'object' && platformErrors.has(e)) ||
+    e instanceof ValidatorTimeoutError ||
+    (e instanceof Error && PLATFORM_ERROR_NAMES.has(e.name));
+
+  /** The decided result: `refusing` is the first refusing outcome (none = allow) and how many more refuse. */
+  type Computed = { refusing?: Outcome; more: number; decisions: Decision[] };
+  const allow = (decisions: Decision[] = []): Computed => ({ more: 0, decisions });
+
+  const run = async (): Promise<Computed> => {
     await deps.prepare?.();
 
     // 1. Scope from the store and the payload, before any Jira call. The key prefix is the project key;
@@ -412,66 +537,76 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     const projectKey = key.slice(0, dash);
     const listed = await deps.repo.listActiveRulesForProject(projectKey);
     const invalidHere = listed.invalid.filter((i) => i.projectKey === projectKey);
-    if (listed.rules.length === 0 && invalidHere.length === 0) return { result: true };
+    state.invalid = invalidHere.map(refOf);
+    if (listed.rules.length === 0 && invalidHere.length === 0) return allow();
     const toStatusId = str(payload.transition?.to?.id);
-    if (!toStatusId) {
-      await write([decision({ result: 'not_checked', reason: "Couldn't match the transition." })]);
-      return { result: true };
-    }
+    if (!toStatusId) return allow([decision({ result: 'not_checked', reason: "Couldn't match the transition." })]);
     const tid = payload.transition?.id;
     const transitionId = tid === undefined || tid === null || tid === '' ? undefined : String(tid);
 
     // 2-5. Match and evaluate (shared with the Rovo check-policy dry run).
     const checked = await checkIssueAgainstRules(
-      key, projectKey, listed, { toStatusId, transitionId, modifiedFields: payload.modifiedFields, at: transitionAt }, deps,
-      { onScoped: (refs) => { state.scoped = refs; } },
+      key, projectKey, listed, { toStatusId, transitionId, modifiedFields: payload.modifiedFields, at: transitionAt }, platform,
+      { onScoped: (refs) => { state.scoped = refs; }, onPending: (rules) => { state.pending = rules; } },
     );
-    if (!checked.evaluated) {
-      await write(checked.outcomes.map((o) => decision({ ref: o.ref, result: o.result, reason: o.reason })));
-      return { result: true };
-    }
+    if (!checked.evaluated) return allow(checked.outcomes.map((o) => decision({ ref: o.ref, result: o.result, reason: o.reason })));
 
-    // 6. Message (first refusing rule, in listing order), then the decision log.
+    // 6. Decide (first refusing rule, in listing order, gives the message), then the decision rows to write.
     const ordered = checked.outcomes;
     const refusing = ordered.filter((o) => o.result === 'block' || o.result === 'indeterminate');
-    const errorMessage = refusing.length ? await messageFor(refusing[0], deps, refusing.length - 1) : undefined;
     const { approverAccountIds, approvals } = checked;
-    await write(
-      ordered
-        .filter((o) => o.result !== 'not_applicable')
-        .map((o) => decision({
-          ref: o.ref, result: o.result, reason: o.reason,
-          ev: {
-            fieldValues: o.fieldValues ?? {}, approverAccountIds, timestamps: { transitionAt },
-            ...(o.rule && approvals.length ? { approvals: approvalsFor(o.rule, approvals) } : {}),
-          },
-        })),
-    );
-    if (state.abandoned) throw new ValidatorTimeoutError();
-    return errorMessage ? { result: false, errorMessage } : { result: true };
+    const decisions = ordered
+      .filter((o) => o.result !== 'not_applicable')
+      .map((o) => decision({
+        ref: o.ref, result: o.result, reason: o.reason,
+        ev: {
+          fieldValues: o.fieldValues ?? {}, approverAccountIds, timestamps: { transitionAt },
+          ...(o.rule && approvals.length ? { approvals: approvalsFor(o.rule, approvals) } : {}),
+        },
+      }));
+    return { refusing: refusing[0], more: Math.max(0, refusing.length - 1), decisions };
   };
 
+  let computed: Computed;
   try {
-    return await race(run(), deps.timeoutMs ?? VALIDATOR_TIMEOUT_MS, () => {
-      state.abandoned = true;
-    });
+    computed = await race(run(), timeoutMs, () => {});
   } catch (e) {
-    state.abandoned = true;
-    const reason = `Couldn't check: ${errorClass(e)}.`;
-    const targets: (RuleRef | undefined)[] = state.scoped.length ? state.scoped : [undefined];
-    const budget = Math.max(0, Math.min(deps.logTimeoutMs ?? FAIL_OPEN_LOG_MS, FORGE_RUNTIME_MS - (Date.now() - started)));
-    try {
-      await race(
-        (async () => {
-          for (const ref of targets) await deps.repo.logDecision(decision({ ref, result: 'not_checked', reason }));
-        })(),
-        budget,
-        () => {},
-      );
-    } catch (logErr) {
-      console.error(`validator: decision log failed (${errorClass(logErr)})`);
+    const cls = errorClass(e);
+    const budget = Math.max(0, Math.min(logMs, runtimeLeft()));
+
+    // After rules for this transition are known, a platform failure or the time guard refuses (M1).
+    if (state.pending.length && isPlatformFailure(e)) {
+      const rules = state.pending;
+      const pendingIds = new Set(rules.map((r) => r.id));
+      const reason = `Couldn't check right now: ${cls}.`;
+      const fallback = `Rulebook: ${HIDDEN_POLICY} v${rules[0].version} §? ${RETRY_TAIL}`;
+      const [errorMessage] = await Promise.all([
+        within(headFor(rules[0], deps, msgCtx).then((h) => `${h} ${RETRY_TAIL}`), budget, fallback),
+        writeAll([
+          ...state.invalid.filter((r) => !pendingIds.has(r.id))
+            .map((ref) => decision({ ref, result: 'not_checked', reason: "Couldn't check: rule data is invalid." })),
+          ...rules.map((r) => decision({ ref: refOf(r), result: 'indeterminate', reason })),
+        ], budget),
+      ]);
+      console.warn(`validator: refused ${key}, can't check right now (${cls})`);
+      return { result: false, errorMessage };
     }
+
+    // Our own code errors, and anything before a rule is known (first store read): fail open.
+    const reason = `Couldn't check: ${cls}.`;
+    const targets: (RuleRef | undefined)[] = state.scoped.length ? state.scoped : [undefined];
+    await writeAll(targets.map((ref) => decision({ ref, result: 'not_checked', reason })), budget);
     console.warn(`validator: failed open on ${key} (${reason})`);
     return { result: true };
   }
+
+  // The result is decided; neither the message's reads nor the writes can change it. Both get what is left of the
+  // time guard, at least the log budget, never past the Forge runtime limit.
+  const budget = () => Math.max(0, Math.min(Math.max(timeoutMs - (Date.now() - started), logMs), runtimeLeft()));
+  const { refusing, more } = computed;
+  const [head] = await Promise.all([
+    refusing ? within(headFor(refusing.rule!, deps, msgCtx), budget(), `Rulebook: ${HIDDEN_POLICY} v${refusing.rule!.version} §?`) : undefined,
+    writeAll(computed.decisions, budget()),
+  ]);
+  return refusing ? { result: false, errorMessage: messageFor(refusing, deps, head!, more) } : { result: true };
 }

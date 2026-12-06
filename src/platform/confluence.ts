@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { confluence, iso, okJson, truncated, type As } from './http';
+import { confluence, iso, okJson, request, truncated, type As } from './http';
 
 export type PageStorage = {
   id: string;
@@ -51,6 +51,27 @@ export async function canViewPage(pageId: string, as: As = 'user'): Promise<bool
   try {
     const res = await confluence(as, route`/wiki/api/v2/pages/${pageId}`);
     return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Can this user read this page? Asked as the app: `POST /wiki/rest/api/content/{id}/permission/check` with
+ * `{subject: {type: 'user', identifier: accountId}, operation: 'read'}` (scope read:content.permission:confluence).
+ * Checks site, space and page restrictions. Fails closed: any non-2xx answer, request error or a body without
+ * `hasPermission: true` is "no".
+ */
+export async function canUserReadPage(pageId: string, accountId: string): Promise<boolean> {
+  if (!/^\d{1,20}$/.test(pageId) || !accountId) return false;
+  try {
+    const res = await request('app', 'confluence', 'POST', route`/wiki/rest/api/content/${pageId}/permission/check`, {
+      subject: { type: 'user', identifier: accountId },
+      operation: 'read',
+    });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { hasPermission?: unknown } | null;
+    return body?.hasPermission === true;
   } catch {
     return false;
   }

@@ -59,13 +59,13 @@ export const api = {
   listPolicies: (focusRuleId?: string) => call<PolicyList>('listPolicies', focusRuleId ? { focusRuleId } : {}),
   getPolicyRules: (policyId: string) => call<PolicyRules>('getPolicyRules', { policyId }),
   listDecisions: (filter: DecisionFilterInput = {}) => call<DecisionPage>('listDecisions', { ...filter }),
-  /** The health resolver answers `{ok, rulesActive, appVersion}` without a `data` wrapper. */
+  /** The health resolver answers `{ok, rulesActive, appVersion}` without a `data` wrapper (only `{ok}` to non-admins). */
   health: async (): Promise<Result<HomeHealth>> => {
     const r = (await call<unknown>('health')) as Record<string, unknown>;
     if (r.ok !== true) return { ok: false, error: typeof r.error === 'string' ? r.error : GENERIC_ERROR };
     const version = typeof r.appVersion === 'string' ? r.appVersion : undefined;
     const environment = typeof r.environment === 'string' ? r.environment : undefined;
-    return { ok: true, data: { ok: true, rulesActive: Number(r.rulesActive ?? 0), appVersion: version, environment } };
+    return { ok: true, data: { ok: true, rulesActive: typeof r.rulesActive === 'number' ? r.rulesActive : undefined, appVersion: version, environment } };
   },
 };
 

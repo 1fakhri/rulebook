@@ -7,7 +7,7 @@ import type { JsmApprovals } from '../src/platform/jsm';
 import { PlatformError } from '../src/platform/http';
 import { MemoryRepo } from '../src/store/memoryRepo';
 import type { Policy, StoredDecision } from '../src/store/repo';
-import { validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
+import { HIDDEN_POLICY, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
 import { AMOUNT_RULE, POLICY_XHTML } from './fixtures/policies';
 
 const NOW = '2026-07-10T12:00:00.000Z';
@@ -35,6 +35,7 @@ const indeterminateMessage = (fieldName: string) =>
 const unreadableMessage = (fieldName: string) =>
   `${head} can't be checked because ${fieldName} has a value Rulebook can't read. Set ${fieldName} on the issue, then retry.`;
 const adminMessage = (reason: string) => `${head} can't be checked: ${reason}. Ask a Jira admin.`;
+const retryMessage = `${head} can't be checked right now. Retry in a minute.`;
 
 const issue = (fields: Record<string, unknown> = {}): JiraIssue => ({
   id: '1',
@@ -85,6 +86,7 @@ async function setup(opts: { rules?: Rule[]; issue?: JiraIssue; jsm?: JsmApprova
     getApprovals: async () => opts.jsm ?? none,
     getUserGroups: async (id) => (id === DANA ? ['Finance'] : []),
     getRequestTypeFieldId: async () => 'customfield_10010',
+    canUserViewPage: async () => true,
     now: () => new Date(NOW),
     homeUrl: () => HOME,
     ...opts.deps,
@@ -207,10 +209,30 @@ describe('validator on the governed transition', () => {
     expect((await validateTransition(payload(), c.deps)).result).toBe(false);
   });
 
-  it('logging failure still returns result true', async () => {
+  it('a logging failure never changes the result: a block is still refused, a pass still passes', async () => {
     const { deps, repo } = await setup();
     repo.logDecision = async () => { throw new Error('db down'); };
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+    const b = await setup({ jsm: approved });
+    b.repo.logDecision = async () => { throw new Error('db down'); };
+    expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
+  });
+
+  it('a hanging decision write still returns the refusal, within the log budget', async () => {
+    const { deps, repo } = await setup({ deps: { logTimeoutMs: 20, timeoutMs: 20 } });
+    repo.logDecision = () => new Promise(() => {});
+    const t = Date.now();
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it('a failing policy read for the message still refuses (hidden title, no section)', async () => {
+    const { deps, repo } = await setup();
+    repo.getPolicy = async () => { throw new Error('db down'); };
+    repo.getVersion = async () => { throw new Error('db down'); };
+    const out = await validateTransition(payload(), deps);
+    expect(out.result).toBe(false);
+    expect(out.errorMessage).toMatch(new RegExp(`^Rulebook: ${HIDDEN_POLICY} v${VERSION} §\\? requires Finance approval`));
   });
 
   it('decision evidence contains only the used field values', async () => {
@@ -234,12 +256,74 @@ describe('validator on the governed transition', () => {
     expect(JSON.stringify(d.evidence)).not.toContain('Legal');
   });
 
-  it('other platform errors fail open with the error class only', async () => {
+  it('a platform error after rules are known refuses with retry and logs indeterminate (403, 429, 500)', async () => {
+    for (const status of [403, 429, 500]) {
+      const { deps, decisions } = await setup({
+        deps: { getTransitionsHistory: async () => { throw new PlatformError(status, 'getTransitionsHistory'); } },
+      });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
+      const ds = await decisions();
+      expect(ds).toHaveLength(1);
+      expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: "Couldn't check right now: PlatformError.", ruleId: RULE.id });
+    }
+  });
+
+  it('a Jira 429 or 500 on the issue read (before type scope is confirmed) refuses', async () => {
+    for (const status of [429, 500]) {
+      const { deps, decisions } = await setup({ deps: { getIssue: async () => { throw new PlatformError(status, 'getIssue'); } } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
+      expect(await decisions()).toEqual([expect.objectContaining({ result: 'indeterminate', ruleId: RULE.id })]);
+    }
+  });
+
+  it('network and Forge client errors from a platform call refuse, whatever their class', async () => {
+    class FetchError extends Error { name = 'FetchError'; }
+    const cases: Partial<ValidatorDeps>[] = [
+      { getApprovals: async () => { throw new TypeError('fetch failed'); } },
+      { getUserGroups: async () => { throw new FetchError('socket hang up'); } },
+      { getRequestTypeFieldId: async () => { throw 'string thrown'; } }, // eslint-disable-line no-throw-literal
+    ];
+    const typed: Rule = { ...RULE, scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund' } };
+    for (const d of cases) {
+      const { deps, decisions } = await setup({ rules: [typed], jsm: approved, deps: d });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
+      expect((await decisions())[0]).toMatchObject({ result: 'indeterminate' });
+    }
+  });
+
+  it('only rules still waiting on Jira are logged indeterminate; the message cites the first of them', async () => {
+    // rule-small does not apply (amount 750 is not over 1000) and needs no history; RULE needs the approvals.
+    const small: Rule = { ...RULE, id: 'rule-small', conditions: [{ ...RULE.conditions[0], value: 1000 }] };
     const { deps, decisions } = await setup({
-      deps: { getTransitionsHistory: async () => { throw new PlatformError(403, 'getTransitionsHistory'); } },
+      rules: [small, RULE],
+      deps: { getApprovals: async () => { throw new PlatformError(429, 'getApprovals'); } },
     });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
+    expect((await decisions()).map((d) => `${d.ruleId}:${d.result}`)).toEqual([`${RULE.id}:indeterminate`]);
+  });
+
+  it('a failing first store read (before any rule is known) fails open', async () => {
+    const { deps, repo, decisions } = await setup();
+    repo.listActiveRulesForProject = async () => { throw new Error('sql unavailable'); };
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: PlatformError." });
+    expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: "Couldn't check: Error." })]);
+    const b = await setup();
+    b.repo.listActiveRulesForProject = async () => { throw new PlatformError(500, 'sql'); };
+    expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
+  });
+
+  it('the time guard during the first store read fails open', async () => {
+    const { deps, repo } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20 } });
+    repo.listActiveRulesForProject = () => new Promise(() => {});
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+  });
+
+  it('our own code error after rules are known fails open (not a platform failure)', async () => {
+    // A bug in our code (here: an evaluator answer the validator can't use) throws a TypeError outside any platform
+    // call; the rules are known, but this is our error, so the transition is allowed and logged not_checked.
+    const { deps, decisions } = await setup({ deps: { evaluate: () => null as never } });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: TypeError.", ruleId: RULE.id });
   });
 
   it('truncated history fails closed with the ask-an-admin message and logs indeterminate', async () => {
@@ -285,12 +369,12 @@ describe('validator on the governed transition', () => {
     expect(seen).toEqual([DANA]);
   });
 
-  it('times out and fails open', async () => {
+  it('the time guard after rules are known refuses with retry and logs indeterminate', async () => {
     const { deps, decisions } = await setup({ deps: { timeoutMs: 20, getIssue: () => new Promise(() => {}) } });
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
     const ds = await decisions();
     expect(ds).toHaveLength(1);
-    expect(ds[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: ValidatorTimeoutError." });
+    expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: "Couldn't check right now: ValidatorTimeoutError." });
   });
 
   it('omits the View rule link when the home url is unavailable', async () => {
@@ -378,9 +462,9 @@ describe('validator on the governed transition', () => {
     expect(ds.find((d) => d.ruleId === RULE.id)).toMatchObject({ result: 'block' });
   });
 
-  it('a timeout mid-logging writes no real decisions after the not_checked ones', async () => {
+  it('writes stop at the log deadline and the computed refusal stands', async () => {
     const r2: Rule = { ...RULE, id: 'rule-second' };
-    const { repo, deps } = await setup({ rules: [RULE, r2], deps: { timeoutMs: 30 } });
+    const { repo, deps } = await setup({ rules: [RULE, r2], deps: { timeoutMs: 30, logTimeoutMs: 20 } });
     const order: string[] = [];
     const real = repo.logDecision.bind(repo);
     let first = true;
@@ -393,17 +477,70 @@ describe('validator on the governed transition', () => {
       }
       return id;
     };
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    await sleep(150); // let the stalled run wake up
-    expect(order).toEqual([`${RULE.id}:block`, `${RULE.id}:not_checked`, 'rule-second:not_checked']);
+    const out = await validateTransition(payload(), deps);
+    expect(out.result).toBe(false);
+    expect(out.errorMessage).toContain('(and 1 more)');
+    await sleep(150); // let the stalled write wake up: no write starts after the deadline
+    expect(order).toEqual([`${RULE.id}:block`]);
+  });
+
+  it('logging after a refusal on a platform failure is bounded in time', async () => {
+    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20, getIssue: () => new Promise(() => {}) } });
+    repo.logDecision = () => new Promise(() => {});
+    const t = Date.now();
+    expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
+    expect(Date.now() - t).toBeLessThan(1000);
   });
 
   it('fail-open logging is bounded in time', async () => {
-    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20, getIssue: () => new Promise(() => {}) } });
+    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20 } });
+    repo.listActiveRulesForProject = () => new Promise(() => {});
     repo.logDecision = () => new Promise(() => {});
     const t = Date.now();
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
     expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  describe('policy title only for actors who can view the page (L1)', () => {
+    const hiddenBlock = blockMessage(RULE).replace(`Rulebook: ${POLICY.title} `, `Rulebook: ${HIDDEN_POLICY} `);
+
+    it('shows the title when the actor can view the page, asking once per page with the actor and page id', async () => {
+      const r2: Rule = { ...RULE, id: 'rule-second' };
+      const asked: string[] = [];
+      const { deps } = await setup({ rules: [RULE, r2], deps: { canUserViewPage: async (p, a) => { asked.push(`${p}:${a}`); return true; } } });
+      expect((await validateTransition(payload(), deps)).errorMessage).toContain(`Rulebook: ${POLICY.title} v${VERSION}`);
+      expect(asked).toEqual([`${POLICY.pageId}:acc-payer`]);
+    });
+
+    it("hides the title when the actor can't view the page", async () => {
+      const { deps } = await setup({ deps: { canUserViewPage: async () => false } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: hiddenBlock });
+    });
+
+    it('hides the title when the payload has no actor (and never asks)', async () => {
+      let asked = 0;
+      const { deps } = await setup({ deps: { canUserViewPage: async () => { asked++; return true; } } });
+      expect(await validateTransition(payload({ user: undefined }), deps)).toEqual({ result: false, errorMessage: hiddenBlock });
+      expect(asked).toBe(0);
+    });
+
+    it('hides the title when the check throws, hangs or is not wired', async () => {
+      const a = await setup({ deps: { canUserViewPage: async () => { throw new PlatformError(403, 'permissionCheck'); } } });
+      expect((await validateTransition(payload(), a.deps)).errorMessage).toBe(hiddenBlock);
+      const b = await setup({ deps: { canUserViewPage: () => new Promise(() => {}), pageCheckMs: 20 } });
+      expect((await validateTransition(payload(), b.deps)).errorMessage).toBe(hiddenBlock);
+      const c = await setup({ deps: { canUserViewPage: undefined } });
+      expect((await validateTransition(payload(), c.deps)).errorMessage).toBe(hiddenBlock);
+    });
+
+    it('the retry refusal on a platform failure is page-gated too', async () => {
+      const { deps } = await setup({
+        deps: { canUserViewPage: async () => false, getIssue: async () => { throw new PlatformError(429, 'getIssue'); } },
+      });
+      expect(await validateTransition(payload(), deps)).toEqual({
+        result: false, errorMessage: `Rulebook: ${HIDDEN_POLICY} v${VERSION} §${SECTION} can't be checked right now. Retry in a minute.`,
+      });
+    });
   });
 
   it('requests only the fields it needs, so existing-but-empty fields come back null', async () => {

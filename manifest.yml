@@ -144,6 +144,9 @@ permissions:
     - read:workflow:jira
     - read:project:jira
     - read:space:confluence
+    # Validator refusals show a policy title only to users who can read the page (security review L1):
+    # POST /wiki/rest/api/content/{id}/permission/check, as the app.
+    - read:content.permission:confluence
     # Sample setup (src/sample/setup.ts): fields, workflow, scheme, project, roles, groups (classic), issues and
     # transitions, and the sample space and policy page.
     - manage:jira-configuration

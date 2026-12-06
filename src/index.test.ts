@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const defined = vi.hoisted(() => new Map<string, (req: unknown) => unknown>());
+const env = vi.hoisted(() => ({ sqlUp: false, admin: false, sqlQueries: 0, permissionUrls: [] as string[] }));
 vi.mock('@forge/resolver', () => ({
   default: class {
     define(name: string, fn: (req: unknown) => unknown) {
@@ -12,14 +13,24 @@ vi.mock('@forge/resolver', () => ({
   },
 }));
 vi.mock('@forge/api', () => ({
-  default: {},
-  route: () => '',
+  default: {
+    asUser: () => ({
+      requestJira: async (url: string) => {
+        env.permissionUrls.push(url);
+        return { ok: true, status: 200, json: async () => ({ permissions: { ADMINISTER: { havePermission: env.admin } } }) };
+      },
+    }),
+  },
+  route: (s: TemplateStringsArray, ...v: unknown[]) => s.reduce((a, p, i) => a + p + (i < v.length ? String(v[i]) : ''), ''),
   assumeTrustedRoute: () => '',
   getAppContext: () => ({ appAri: { appId: 'app-1' }, environmentAri: { environmentId: 'env-1' }, appVersion: '7.1.0', environmentType: 'PRODUCTION' }),
 }));
 vi.mock('@forge/sql', () => ({
-  migrationRunner: { enqueue: () => ({ run: async () => { throw new Error('sql unavailable'); } }) },
-  sql: { prepare: () => ({ bindParams: () => ({ execute: async () => ({ rows: [{ n: 2 }] }) }) }) },
+  migrationRunner: (() => {
+    const runner = { enqueue: () => runner, run: async () => { if (!env.sqlUp) throw new Error('sql unavailable'); } };
+    return runner;
+  })(),
+  sql: { prepare: () => ({ bindParams: () => ({ execute: async () => { env.sqlQueries++; return { rows: [{ n: 2 }] }; } }) }) },
 }));
 
 describe('index wiring', () => {
@@ -42,6 +53,24 @@ describe('index wiring', () => {
   it('health requires a caller', async () => {
     await import('./index');
     await expect(Promise.resolve(defined.get('health')!({ context: {} }))).rejects.toThrow();
+  });
+
+  it('health gives a non-admin only {ok:true} and never touches the store', async () => {
+    await import('./index');
+    Object.assign(env, { sqlUp: true, admin: false, sqlQueries: 0, permissionUrls: [] });
+    expect(await defined.get('health')!({ context: { accountId: 'acc-1' } })).toEqual({ ok: true });
+    expect(env.sqlQueries).toBe(0);
+    expect(env.permissionUrls).toEqual(['/rest/api/3/mypermissions?permissions=ADMINISTER']);
+    env.sqlUp = false;
+  });
+
+  it('health gives a Jira admin the active rule count and the app version', async () => {
+    await import('./index');
+    Object.assign(env, { sqlUp: true, admin: true, sqlQueries: 0, permissionUrls: [] });
+    expect(await defined.get('health')!({ context: { accountId: 'acc-admin' } })).toEqual({
+      ok: true, rulesActive: 2, appVersion: '7.1.0', environment: 'PRODUCTION',
+    });
+    Object.assign(env, { sqlUp: false, admin: false });
   });
 
   it('registers the editor resolvers; an anonymous caller gets the plain refusal', async () => {

@@ -295,6 +295,57 @@ describe('saveDraftRules', () => {
   });
 });
 
+describe('read limiter (check-policy, read-policy-page)', () => {
+  const read = (deps: RovoDeps, context: unknown = CONTEXT) => readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, context, deps);
+  const check = (deps: RovoDeps, issueKey = 'PAY-1') => checkPolicy({ issueKey }, CONTEXT, deps);
+
+  it('both run under the read limiter, keyed by the caller from the Forge context', async () => {
+    const { deps, guardedCalls } = setup();
+    await read(deps);
+    await check(deps);
+    expect(guardedCalls).toEqual([{ user: LEAD, kind: 'read' }, { user: LEAD, kind: 'read' }]);
+  });
+
+  it('the 61st read by one user in an hour is refused before any Jira call, whichever action', async () => {
+    const { deps, authzCalls } = setup();
+    for (let i = 0; i < 30; i++) {
+      await read(deps);
+      await check(deps);
+    }
+    const before = authzCalls.length;
+    const err = await check(deps).catch((e) => e);
+    expect(err).toBeInstanceOf(LimitError);
+    await expect(read(deps)).rejects.toThrow(LIMIT_MESSAGE);
+    expect(authzCalls.length).toBe(before); // refused by the limiter: no permission check, no Jira call
+    // the action wrapper gives the agent the plain limit copy
+    const { rovoCheckPolicy } = { rovoCheckPolicy: rovoAction(checkPolicy, () => deps) };
+    expect(await rovoCheckPolicy({ issueKey: 'PAY-1' }, CONTEXT)).toEqual({ error: LIMIT_MESSAGE });
+  });
+
+  it('the installation is capped at 600 reads an hour across users', async () => {
+    const { deps, repo } = setup();
+    const w = '2026-07-10T12:00:00.000Z';
+    for (let i = 0; i < 600; i++) await repo.reserveLimit('read:install:install', w);
+    await expect(check(deps)).rejects.toThrow(LimitError);
+  });
+
+  it('bad input and an anonymous caller are refused before the limiter (never charged)', async () => {
+    const { deps, guardedCalls, authzCalls } = setup();
+    await expect(checkPolicy({ issueKey: 'not a key' }, CONTEXT, deps)).rejects.toThrow(RovoInputError);
+    await expect(readPolicyPage({ pageId: 'x', projectKey: 'PAY' }, CONTEXT, deps)).rejects.toThrow(RovoInputError);
+    await expect(read(deps, {})).rejects.toThrow(AuthzError);
+    expect(guardedCalls).toEqual([]);
+    expect(authzCalls).toEqual([]);
+  });
+
+  it('a refusal after the permission check (a Jira call) counts: no refund', async () => {
+    const { deps, repo } = setup({ canView: false, admin: false });
+    for (let i = 0; i < 3; i++) await expect(check(deps)).rejects.toThrow(AuthzError);
+    for (let i = 0; i < 2; i++) await expect(read(deps)).rejects.toThrow(AuthzError);
+    expect(await repo.reserveLimit(`read:user:${LEAD}`, NOW /* NOW is the start of its hour window */)).toBe(6);
+  });
+});
+
 describe('readPolicyPage', () => {
   it('returns sentences and the catalogs, after the project-admin check', async () => {
     const { deps, authzCalls } = setup();

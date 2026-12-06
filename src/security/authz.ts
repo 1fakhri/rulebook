@@ -114,6 +114,20 @@ export async function assertCanViewIssue(accountId: string, issueKey: string): P
   if (res.status !== 200) deny('viewIssue', accountId, `status ${res.status}`);
 }
 
+/**
+ * Whether the caller has Administer Jira (global ADMINISTER), as the caller. Never throws except the consent error:
+ * any failure reads as "no". For routes that answer non-admins with less instead of refusing (health).
+ */
+export async function isSiteAdmin(accountId: string): Promise<boolean> {
+  try {
+    await assertSiteAdmin(accountId);
+    return true;
+  } catch (e) {
+    if (isConsentError(e)) throw e;
+    return false;
+  }
+}
+
 /** Administer Jira (global ADMINISTER), as the caller: sample setup creates site-wide configuration. */
 export async function assertSiteAdmin(accountId: string): Promise<void> {
   let res;

@@ -12,7 +12,7 @@ import {
   getIssue, getIssueProjectKey, getRequestTypeFieldId, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups, resetRequestTypeFieldIdCache,
 } from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
-import { canViewPage, getPageStorage, getPageVersions } from '../../src/platform/confluence';
+import { canUserReadPage, canViewPage, getPageStorage, getPageVersions } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
 import {
   MAX_FIELDS, ProjectLookupError, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
@@ -397,6 +397,25 @@ describe('catalogs (Task 8)', () => {
     expect(urlOf(requestJira, 1)).toBe('/rest/servicedeskapi/servicedesk/projectKey:RFS/requesttype?start=0&limit=50');
     requestJira.mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(fail(404));
     expect(await getIssueTypeCatalog('RFS')).toEqual(['Task', 'Refund']);
+  });
+
+  it('canUserReadPage asks the permission check as the app for that user, and fails closed', async () => {
+    requestConfluence.mockResolvedValueOnce(ok({ hasPermission: true }));
+    expect(await canUserReadPage('98304', 'acc-1')).toBe(true);
+    expect(urlOf(requestConfluence)).toBe('/wiki/rest/api/content/98304/permission/check');
+    const init = requestConfluence.mock.calls[0][1];
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ subject: { type: 'user', identifier: 'acc-1' }, operation: 'read' });
+    requestConfluence
+      .mockResolvedValueOnce(ok({ hasPermission: false }))
+      .mockResolvedValueOnce(ok({}))
+      .mockResolvedValueOnce(fail(403))
+      .mockRejectedValueOnce(new Error('net'));
+    for (let i = 0; i < 4; i++) expect(await canUserReadPage('98304', 'acc-1')).toBe(false);
+    requestConfluence.mockReset();
+    expect(await canUserReadPage('1; x', 'acc-1')).toBe(false);
+    expect(await canUserReadPage('98304', '')).toBe(false);
+    expect(requestConfluence).not.toHaveBeenCalled();
   });
 
   it('canViewPage and getIssueProjectKey', async () => {

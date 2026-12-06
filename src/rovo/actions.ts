@@ -7,7 +7,7 @@ import { PlatformError } from '../platform/http';
 import { AuthzError, callerFrom, type Caller } from '../security/authz';
 import { LimitError, REFUSED, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { StoreError, newId, type Policy, type Repo, type StoredRule } from '../store/repo';
-import { checkIssueAgainstRules, type CheckDeps, type Outcome } from '../validator/governedTransition';
+import { HIDDEN_POLICY, checkIssueAgainstRules, type CheckDeps, type Outcome } from '../validator/governedTransition';
 
 /**
  * Rovo actions of the Rulebook agent (manifest `action` modules, functions wired in src/index.ts).
@@ -17,6 +17,11 @@ import { checkIssueAgainstRules, type CheckDeps, type Outcome } from '../validat
  *   Nothing here activates a rule: a person approves drafts in the Rulebook editor.
  * - check-policy (GET, reusable by other agents): "is this issue allowed under policy, and why?", a dry run of the
  *   workflow validator that never logs a decision.
+ *
+ * Limits: read-policy-page and check-policy make many Jira calls as the app, so they run under the `read` limiter
+ * (60/user/hour, then 600/install/hour; security review M1(c), L4). Input checks run before the limiter and are never
+ * charged. Inside it the first step is a Jira call (the caller's permission check), so every refusal comes after a
+ * Jira call and counts; nothing is refunded (REFUSED is only for refusals before any Jira call, and there are none).
  *
  * Identity: a Forge function receives `(payload, context)`. The payload is the action inputs (chosen by the LLM,
  * so never trusted for identity) plus a platform `context` object (cloudId, moduleKey, jira/confluence). The
@@ -30,7 +35,7 @@ export const POLICY_LINK_MESSAGE = 'This policy is linked to another project.';
 export const PAGE_TOO_LONG_MESSAGE = 'This page is too long for Rulebook (limit 200 sentences).';
 export { UNKNOWN_SENTENCE_MESSAGE };
 /** What a governing policy is called when the caller can't view its page: no title, no sentence text. */
-export const HIDDEN_POLICY = 'A Rulebook policy';
+export { HIDDEN_POLICY };
 export const GENERIC_MESSAGE = "Rulebook couldn't do that right now. Try again in a moment.";
 
 export const MAX_DRAFT_RULES = 50;
@@ -166,18 +171,27 @@ export type ReadPolicyPageResult = {
   groups: string[];
 };
 
+/** Runs a read action under the `read` limiter. `run` starts with a Jira call, so it never returns REFUSED. */
+async function readGuarded<T>(deps: RovoDeps, caller: Caller, run: () => Promise<T>): Promise<T> {
+  await deps.prepare?.(); // the limiter's counters live in Forge SQL
+  const result = await deps.guarded<T>({ user: caller.accountId }, 'read', run);
+  if (result === REFUSED) throw new AuthzError();
+  return result;
+}
+
 export async function readPolicyPage(input: Input, context: unknown, deps: RovoDeps): Promise<ReadPolicyPageResult> {
   const caller = rovoCaller(context);
   const pageId = pageIdOf(input);
   const projectKey = projectKeyOf(input);
-  await deps.assertProjectAdmin(caller.accountId, projectKey);
-  const { page, sentences } = await readPage(deps, pageId);
-  await deps.prepare?.();
-  await assertLink(deps, pageId, projectKey);
-  const [fields, transitions, issueTypes, groups] = await Promise.all([
-    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
-  ]);
-  return { pageId, projectKey, title: page.title, pageVersion: page.version.number, sentences, fields, transitions, issueTypes, groups };
+  return readGuarded(deps, caller, async () => {
+    await deps.assertProjectAdmin(caller.accountId, projectKey);
+    const { page, sentences } = await readPage(deps, pageId);
+    await assertLink(deps, pageId, projectKey);
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+    ]);
+    return { pageId, projectKey, title: page.title, pageVersion: page.version.number, sentences, fields, transitions, issueTypes, groups };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -455,8 +469,11 @@ export function policyCiter(deps: Pick<RovoDeps, 'repo' | 'canViewPage'>) {
 export async function checkPolicy(input: Input, context: unknown, deps: RovoDeps): Promise<CheckPolicyResult> {
   const caller = rovoCaller(context);
   const issueKey = issueKeyOf(input);
+  return readGuarded(deps, caller, () => checkPolicyRun(caller, issueKey, deps));
+}
+
+async function checkPolicyRun(caller: Caller, issueKey: string, deps: RovoDeps): Promise<CheckPolicyResult> {
   await deps.assertCanViewIssue(caller.accountId, issueKey);
-  await deps.prepare?.();
 
   const projectKey = await issueProjectOf(deps, issueKey);
   const [listed, decisions] = await Promise.all([
