@@ -15,13 +15,26 @@ import type { Repo } from '../store/repo';
  * groups once per run (R4). After each chunk it writes progress. A chunk that fails is recorded (its keys and a plain
  * reason) and the replay carries on; the result is marked partial. Jira's 429 is retried with backoff.
  *
+ * Time: the run checks its budget (780 s of the 900 s timeout) before each chunk and each request, and when it is spent
+ * finishes done and partial with "Stopped after <n> of <total> requests (time limit)."
+ *
  * Never throws: an unexpected error fails the replay (status failed, plain reason), so the platform never redelivers a
- * half-done run. A redelivered event for a finished replay does nothing.
+ * half-done run. A run first claims the replay (claimReplay: queued, or running but silent for 16 minutes), so a
+ * redelivered event never restarts a live run; a finished replay is left alone.
  */
 
 export const REPLAY_QUEUE = 'rulebook-replay';
 export const REPLAY_CHUNK = 100;
 export const MAX_REPLAY_ISSUES = 1000;
+/** Open requests count when created in the last 90 days (ruling R1 as amended in fix round 1). */
+export const OPEN_DAYS = 90;
+/** The consumer stops reading at this point (the function timeout is 900 s) and finishes with a partial result. */
+export const TIME_BUDGET_MS = 780_000;
+/** A queued or running replay not updated for this long is stale: reported failed, and a redelivery may claim it. */
+export const STALE_MS = 16 * 60_000;
+export const TIME_LIMIT_REASON = (n: number, total: number) => `Stopped after ${n} of ${total} requests (time limit).`;
+export const REQUEST_TYPE_UNREADABLE = "Couldn't read the request type field; type-scoped rules weren't previewed.";
+export const OLDER_OPEN_NOTE = "Open requests created more than 90 days ago aren't previewed.";
 
 export type ReplayInput = {
   v: 1;
@@ -32,6 +45,10 @@ export type ReplayInput = {
   windowDays: number;
   windowStart: string;
   windowEnd: string;
+  /** Open requests created before this aren't previewed. */
+  openSince: string;
+  /** Plain notes for the result (older open requests skipped). */
+  notes: string[];
   oldRules: Rule[];
   newRules: Rule[];
   fields: FieldSpec[];
@@ -59,23 +76,50 @@ export type ConsumerDeps = {
   getRequestTypeFieldId(): Promise<string | undefined>;
   now(): Date;
   sleep(ms: number): Promise<void>;
+  /** Test hook: the time budget (default TIME_BUDGET_MS). */
+  budgetMs?: number;
 };
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
 const STATUS_ID = /^\d{1,18}$/;
 const jqlDate = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '/');
 
-/**
- * The window (ruling R1): issues of the project that entered a governed status since the window start, or that are
- * open (not Done and not in a governed status now). The JQL date is a day early (JQL dates are in the reader's time
- * zone); the consumer keeps only requests whose FIRST governed transition is inside the exact window.
- */
-export function windowJql(projectKey: string, statusIds: string[], windowStart: string): string {
+function checked(projectKey: string, statusIds: string[]): void {
   if (!PROJECT_KEY.test(projectKey)) throw new Error('bad project key');
   if (statusIds.length === 0 || !statusIds.every((s) => STATUS_ID.test(s))) throw new Error('bad status id');
-  const since = jqlDate(new Date(Date.parse(windowStart) - 86_400_000));
-  const changed = statusIds.map((s) => `status CHANGED TO ${s} AFTER "${since}"`).join(' OR ');
-  return `project = "${projectKey}" AND (${changed} OR (statusCategory != Done AND status NOT IN (${statusIds.join(', ')}))) ORDER BY created ASC`;
+}
+const dayBefore = (iso: string) => jqlDate(new Date(Date.parse(iso) - 86_400_000));
+const pastClause = (statusIds: string[], windowStart: string) =>
+  statusIds.map((s) => `status CHANGED TO ${s} AFTER "${dayBefore(windowStart)}"`).join(' OR ');
+const openClause = (statusIds: string[], openSince: string) =>
+  `statusCategory != Done AND status NOT IN (${statusIds.join(', ')}) AND created >= "${dayBefore(openSince)}"`;
+
+/**
+ * Past requests (ruling R1): issues of the project that entered a governed status since the window start. The JQL date
+ * is a day early (JQL dates are in the reader's time zone); the consumer keeps only requests whose FIRST governed
+ * transition is inside the exact window.
+ */
+export function pastJql(projectKey: string, statusIds: string[], windowStart: string): string {
+  checked(projectKey, statusIds);
+  return `project = "${projectKey}" AND (${pastClause(statusIds, windowStart)})`;
+}
+
+/** Open requests (R1 as amended): not Done, not in a governed status, created since `openSince` (a day early). */
+export function openJql(projectKey: string, statusIds: string[], openSince: string): string {
+  checked(projectKey, statusIds);
+  return `project = "${projectKey}" AND ${openClause(statusIds, openSince)}`;
+}
+
+/** Open requests created before `openSince`: counted only to say they were skipped. */
+export function olderOpenJql(projectKey: string, statusIds: string[], openSince: string): string {
+  checked(projectKey, statusIds);
+  return `project = "${projectKey}" AND statusCategory != Done AND status NOT IN (${statusIds.join(', ')}) AND created < "${jqlDate(new Date(openSince))}"`;
+}
+
+/** What the consumer reads: past and open requests in one search. */
+export function windowJql(projectKey: string, statusIds: string[], windowStart: string, openSince: string): string {
+  checked(projectKey, statusIds);
+  return `project = "${projectKey}" AND (${pastClause(statusIds, windowStart)} OR (${openClause(statusIds, openSince)})) ORDER BY created ASC`;
 }
 
 const statusOf = (e: unknown): number | undefined => {
@@ -115,9 +159,19 @@ function parseInput(raw: unknown): ReplayInput | null {
 
 const pct = (done: number, expected: number) => Math.min(99, Math.round((done / Math.max(expected, done, 1)) * 100));
 
+/** Thrown inside a chunk when the time budget is spent: the chunk is not counted, the run finishes partial. */
+class OutOfTime extends Error {
+  constructor() {
+    super('replay time budget spent');
+    this.name = 'OutOfTime';
+  }
+}
+
 export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<void> {
   const started = deps.now().getTime();
   const elapsed = () => deps.now().getTime() - started;
+  const budget = deps.budgetMs ?? TIME_BUDGET_MS;
+  const outOfTime = () => elapsed() >= budget;
   try {
     await deps.prepare?.();
     const replay = await deps.repo.getReplay(replayId);
@@ -128,17 +182,35 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
       await deps.repo.updateReplay(replayId, { status: 'failed', result });
       return;
     }
-    await deps.repo.updateReplay(replayId, { status: 'running', progress: 0 });
+    // One run per replay: a redelivered event only takes over a run that has gone stale.
+    if (!(await deps.repo.claimReplay(replayId, new Date(started - STALE_MS).toISOString()))) return;
 
-    const rules = [...input.newRules, ...input.oldRules];
+    const rows: ReplayRowView[] = [];
+    const failed: ReplayFailure[] = [];
+    let partial = false;
+    let oldRules = input.oldRules;
+    let newRules = input.newRules;
+    let requestTypeFieldId: string | undefined;
+    if ([...newRules, ...oldRules].some((r) => r.scope.issueTypeOrRequestType)) {
+      try {
+        requestTypeFieldId = await withBackoff(() => deps.getRequestTypeFieldId(), deps.sleep);
+      } catch {
+        // Without it a request-type scope can't be matched: leave those rules out of both sides rather than guess.
+        oldRules = oldRules.filter((r) => !r.scope.issueTypeOrRequestType);
+        newRules = newRules.filter((r) => !r.scope.issueTypeOrRequestType);
+        failed.push({ keys: [], reason: REQUEST_TYPE_UNREADABLE });
+        partial = true;
+      }
+    }
+    const rules = [...newRules, ...oldRules];
     const typed = rules.some((r) => r.scope.issueTypeOrRequestType);
-    const requestTypeFieldId = typed ? await withBackoff(() => deps.getRequestTypeFieldId(), deps.sleep).catch(() => undefined) : undefined;
     const fieldIds = input.fields.map((f) => f.id);
     const searchFields = [
       ...new Set(['status', 'project', 'issuetype', 'reporter', 'creator', 'created', ...fieldIds,
         ...(input.requestDateFieldId ? [input.requestDateFieldId] : []), ...(requestTypeFieldId ? [requestTypeFieldId] : [])]),
     ];
-    const changelogFields = ['status', ...fieldIds.filter((f) => f !== 'status')];
+    // The issue type is read as of the transition too when a rule is limited to one.
+    const changelogFields = [...new Set(['status', ...fieldIds, ...(typed ? ['issuetype'] : [])])];
     const groups = new Map<string, string[]>();
     const now = deps.now().toISOString();
     const window = { start: input.windowStart, end: input.windowEnd };
@@ -147,6 +219,7 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
       const logs = await withBackoff(() => deps.bulkChangelogs(issues.map((i) => i.id), changelogFields), deps.sleep);
       const datas = [];
       for (const issue of issues) {
+        if (outOfTime()) throw new OutOfTime();
         const project = issue.fields.project as { projectTypeKey?: unknown } | undefined;
         const jsm = project?.projectTypeKey === 'service_desk'
           ? await withBackoff(() => deps.getApprovals(issue.key), deps.sleep)
@@ -161,18 +234,25 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
       }
       const groupsByUser = Object.fromEntries(groups);
       const items = datas
-        .map((d) => itemFromIssue(d, { rules, fields: input.fields, groupsByUser, window, now, requestTypeFieldId, requestDateFieldId: input.requestDateFieldId }))
+        .map((d) => itemFromIssue(d, {
+          rules, fields: input.fields, groupsByUser, window, now, openSince: input.openSince, requestTypeFieldId, requestDateFieldId: input.requestDateFieldId,
+        }))
         .filter((i): i is BuiltItem => i !== null);
       const details = new Map(items.map((i) => [i.key, i.details]));
-      return replayRules(input.oldRules, input.newRules, items).perItem.map((row) => ({ ...details.get(row.key)!, ...row }));
+      return replayRules(oldRules, newRules, items).perItem.map((row) => ({ ...details.get(row.key)!, ...row }));
     };
 
-    const rows: ReplayRowView[] = [];
-    const failed: ReplayFailure[] = [];
     let processed = 0;
     let token: string | undefined;
-    let partial = false;
+    const stopForTime = () => {
+      failed.push({ keys: [], reason: TIME_LIMIT_REASON(processed, input.expected) });
+      partial = true;
+    };
     for (;;) {
+      if (outOfTime()) {
+        stopForTime();
+        break;
+      }
       let page: SearchPage;
       try {
         page = await withBackoff(() => deps.searchPage(input.jql, searchFields, token), deps.sleep);
@@ -186,6 +266,10 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
       try {
         rows.push(...(await chunk(page.issues)));
       } catch (e) {
+        if (e instanceof OutOfTime) {
+          stopForTime();
+          break;
+        }
         failed.push({ keys: page.issues.map((i) => i.key), reason: plainReason(e) });
         partial = true;
       }
@@ -193,8 +277,8 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
       await deps.repo.updateReplay(replayId, { progress: pct(processed, input.expected) }).catch(() => {}); // progress is best-effort
       token = page.nextPageToken;
       if (!token) break;
-      if (processed >= MAX_REPLAY_ISSUES) {
-        failed.push({ keys: [], reason: 'More than 1,000 requests matched; only the first 1,000 were previewed.' });
+      if (processed >= 2 * MAX_REPLAY_ISSUES) {
+        failed.push({ keys: [], reason: 'More than 2,000 requests matched; only the first 2,000 were previewed.' });
         partial = true;
         break;
       }

@@ -7,8 +7,9 @@ import { PlatformError } from '../../src/platform/http';
 import type { ReplayInput, StoredReplayResult } from '../../src/queue/replayConsumer';
 import { fallbackCandidates } from '../../src/resolvers/editor';
 import {
-  NARROW_WINDOW, PROPOSED_TOO_LONG, START_FAILED, getReplay, startReplay, type ReplayDeps,
+  NARROW_WINDOW, PREVIEW_EXPIRED, PREVIEW_STALE, PROPOSED_TOO_LONG, START_FAILED, TOO_MANY_OPEN, getReplay, startReplay, type ReplayDeps,
 } from '../../src/resolvers/replay';
+import { OLDER_OPEN_NOTE } from '../../src/queue/replayConsumer';
 import type { ReplayRowView } from '../../src/resolvers/replayTypes';
 import { buildRule } from '../../src/rules/builder';
 import { planReplayRules } from '../../src/rules/replayPlan';
@@ -46,10 +47,12 @@ function activeRules(): Rule[] {
   });
 }
 
-type Opts = { canEdit?: boolean; admin?: boolean; count?: number; draft?: string | 'missing'; pushFails?: boolean; visible?: (k: string) => boolean };
+type Opts = {
+  canEdit?: boolean; admin?: boolean; count?: number; open?: number; older?: number; draft?: string | 'missing'; pushFails?: boolean; visible?: (k: string) => boolean;
+};
 
 async function setup(initial: Opts = {}) {
-  const opts: Opts = { count: 145, draft: EDITED, ...initial };
+  const opts: Opts = { count: 140, open: 5, older: 0, draft: EDITED, ...initial };
   const repo = new MemoryRepo(() => new Date(NOW));
   const limiter = createLimiter(repo, () => new Date(NOW));
   const order: string[] = [];
@@ -95,8 +98,10 @@ async function setup(initial: Opts = {}) {
     },
     now: () => new Date(NOW),
     listAdminProjects: async () => [],
-    countIssues: vi.fn(async () => {
+    countIssues: vi.fn(async (jql: string) => {
       order.push('count');
+      if (jql.includes('created <')) return opts.older!;
+      if (jql.includes('created >=')) return opts.open!;
       return opts.count!;
     }),
     getDateFieldId: async () => 'customfield_20003',
@@ -115,13 +120,13 @@ async function setup(initial: Opts = {}) {
 
 describe('startReplay', () => {
   it('rejects windows over 1000', async () => {
-    const { repo, deps, order } = await setup({ count: 1001 });
+    const { repo, deps, order } = await setup({ count: 1001, open: 0 });
     await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(NARROW_WINDOW);
     expect(NARROW_WINDOW).toBe('Narrow the window (limit 1,000 requests).');
     expect(order).not.toContain('guarded:replay'); // refused before the limiter: nothing reserved
     expect(order).not.toContain('push');
     // a window of exactly 1000 is fine
-    const ok = await setup({ count: 1000 });
+    const ok = await setup({ count: 1000, open: 0 });
     await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, ok.deps)).resolves.toMatchObject({ expected: 1000 });
     expect(await repo.getReplay('x')).toBeNull();
   });
@@ -129,7 +134,7 @@ describe('startReplay', () => {
   it('previews the page draft: checks, counts, reserves, stores the rule sets and pushes one event', async () => {
     const { repo, deps, order, pushed } = await setup();
     const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
-    expect(order).toEqual(['editPage', 'projectAdmin', 'count', 'guarded:replay', 'push']);
+    expect(order).toEqual(['editPage', 'projectAdmin', 'count', 'count', 'count', 'guarded:replay', 'push']);
     expect(pushed).toEqual([out.replayId]);
     expect(out).toMatchObject({ expected: 145, windowDays: 30, windowEnd: NOW, windowStart: '2026-11-07T10:00:00.000Z' });
     expect(out.sentences).toEqual([
@@ -143,9 +148,29 @@ describe('startReplay', () => {
     expect(input.newRules.find((r) => r.conditions[0].value === 5000)!.id).toBe('active-2'); // unchanged sentence: same rule
     expect(input.jql).toContain('project = "RFS"');
     expect(input.jql).toContain('status CHANGED TO 10400 AFTER "2026/11/06"');
-    expect((deps.countIssues as any).mock.calls[0][0]).toBe(input.jql);
+    expect(input.jql).toContain('created >= "2026/09/07"'); // open requests: created in the last 90 days
+    expect(input.openSince).toBe('2026-09-08T10:00:00.000Z');
+    const counted = (deps.countIssues as any).mock.calls.map((c: string[]) => c[0]);
+    expect(counted).toEqual([
+      'project = "RFS" AND (status CHANGED TO 10400 AFTER "2026/11/06")',
+      'project = "RFS" AND statusCategory != Done AND status NOT IN (10400) AND created >= "2026/09/07"',
+      'project = "RFS" AND statusCategory != Done AND status NOT IN (10400) AND created < "2026/09/08"',
+    ]);
+    expect(out.notes).toEqual([]); // no older open requests: no note
     expect(input.requestDateFieldId).toBe('customfield_20003');
     expect(input.fields.map((f) => f.id)).toEqual(['customfield_20001', 'customfield_20002']);
+  });
+
+  it('refuses more than 1,000 open requests before the limiter, and notes older open requests only when there are some', async () => {
+    const many = await setup({ open: 1001 });
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, many.deps)).rejects.toThrow(TOO_MANY_OPEN);
+    expect(TOO_MANY_OPEN).toBe('Too many open requests to preview (limit 1,000).');
+    expect(many.order).not.toContain('guarded:replay');
+    const older = await setup({ older: 3 });
+    const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, older.deps);
+    expect(out.notes).toEqual([OLDER_OPEN_NOTE]);
+    expect(OLDER_OPEN_NOTE).toBe("Open requests created more than 90 days ago aren't previewed.");
+    expect(await getReplay({ replayId: out.replayId }, CONTEXT, older.deps)).toMatchObject({ notes: [OLDER_OPEN_NOTE] });
   });
 
   it('refuses a caller who cannot edit the page, or is not a project admin, before the count and the limiter', async () => {
@@ -279,6 +304,24 @@ describe('getReplay', () => {
       partial: true, elapsedMs: 4200,
     });
     expect(view.result!.failed).toEqual([{ keys: ['RFS-300'], reason: "Jira didn't answer for these requests (HTTP 500)." }]);
+  });
+
+  it('reports a queued or running replay silent for over 16 minutes as failed (without changing it)', async () => {
+    const { repo, deps, replayId } = await started();
+    deps.now = () => new Date(Date.parse(NOW) + 15 * 60_000);
+    expect(await getReplay({ replayId }, CONTEXT, deps)).toMatchObject({ status: 'queued' });
+    deps.now = () => new Date(Date.parse(NOW) + 17 * 60_000);
+    expect(await getReplay({ replayId }, CONTEXT, deps)).toMatchObject({ status: 'failed', error: PREVIEW_STALE });
+    expect((await repo.getReplay(replayId))!.status).toBe('queued');
+    expect(PREVIEW_STALE).toBe('The preview took too long and stopped. Try a shorter window.');
+  });
+
+  it('refuses replays older than 14 days (after the creator check)', async () => {
+    const { deps, replayId } = await started();
+    deps.now = () => new Date(Date.parse(NOW) + 15 * 86_400_000);
+    await expect(getReplay({ replayId }, CONTEXT, deps)).rejects.toThrow(PREVIEW_EXPIRED);
+    expect(PREVIEW_EXPIRED).toBe('This preview has expired. Run it again.');
+    await expect(getReplay({ replayId }, { accountId: 'acc-other' }, deps)).rejects.toThrow(AuthzError);
   });
 
   it('a failed replay gives its plain reason', async () => {

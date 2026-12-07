@@ -120,7 +120,7 @@ modules:
     - key: main
       engine: mysql
   consumer:
-    # The as-of replay (src/queue/replayConsumer.ts): startReplay pushes {replayId}; one run reads up to 1,000 requests.
+    # The as-of replay (src/queue/replayConsumer.ts): startReplay pushes {replayId}; one run stops reading at 780 s.
     - key: rulebook-replay-consumer
       queue: rulebook-replay
       resolver:

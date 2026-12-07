@@ -3,7 +3,8 @@ import type { ChangeHistory } from '../../src/domain/replay';
 import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import {
-  REPLAY_CHUNK, runReplay, windowJql, withBackoff, type ConsumerDeps, type ReplayInput, type StoredReplayResult,
+  REPLAY_CHUNK, REQUEST_TYPE_UNREADABLE, olderOpenJql, openJql, pastJql, runReplay, windowJql, withBackoff,
+  type ConsumerDeps, type ReplayInput, type StoredReplayResult,
 } from '../../src/queue/replayConsumer';
 import { JUDGE, SAMPLE_GROUP, SAMPLE_SEED, generateSample, historyOf, sampleRule } from '../../src/sample/data';
 import { MemoryRepo } from '../../src/store/memoryRepo';
@@ -31,6 +32,7 @@ function sampleSite(projectTypeKey = 'business') {
         [AMOUNT]: r.amount,
         [PLAN]: { value: r.plan },
         [DATE]: r.requestDate,
+        created: '2025-12-20T00:00:00.000Z',
         reporter: { accountId: r.requesterIsJudge ? JUDGE : 'rulebook-app' },
         creator: { accountId: 'rulebook-app' },
         status: { statusCategory: { key: r.open ? 'new' : 'done' } },
@@ -48,11 +50,13 @@ function sampleSite(projectTypeKey = 'business') {
 const input = (over: Partial<ReplayInput> = {}): ReplayInput => ({
   v: 1,
   projectKey: 'RFS',
-  jql: windowJql('RFS', [PAID], '2025-12-03T00:00:00.000Z'),
+  jql: windowJql('RFS', [PAID], '2025-12-03T00:00:00.000Z', '2025-10-04T00:00:00.000Z'),
   expected: 145,
   windowDays: 30,
   windowStart: '2025-12-03T00:00:00.000Z',
   windowEnd: NOW,
+  openSince: '2025-10-04T00:00:00.000Z',
+  notes: [],
   oldRules: [sampleRule(500, ids)],
   newRules: [sampleRule(300, ids)],
   fields: [{ id: AMOUNT, name: 'Amount', type: 'number' }, { id: PLAN, name: 'Customer plan', type: 'option' }],
@@ -63,7 +67,8 @@ const input = (over: Partial<ReplayInput> = {}): ReplayInput => ({
 });
 
 function setup(site = sampleSite()) {
-  const repo = new MemoryRepo(() => new Date(NOW));
+  const clock = { ms: Date.parse(NOW) };
+  const repo = new MemoryRepo(() => new Date(clock.ms));
   const calls = { search: 0, changelog: 0, approvals: 0, groups: [] as string[], sleeps: [] as number[] };
   const progress: number[] = [];
   const update = repo.updateReplay.bind(repo);
@@ -94,22 +99,22 @@ function setup(site = sampleSite()) {
       return accountId === JUDGE ? [SAMPLE_GROUP] : [];
     }),
     getRequestTypeFieldId: async () => undefined,
-    now: () => new Date(NOW),
+    now: () => new Date(clock.ms),
     sleep: async (ms: number) => {
       calls.sleeps.push(ms);
     },
   };
-  const start = async (over: Partial<ReplayInput> = {}) => {
+  const start = async (over: Partial<ReplayInput> = {}, row: { status?: 'queued' | 'running'; createdAt?: string } = {}) => {
     await repo.createReplay({
       id: 'rp1', policyId: 'p1', fromVersion: 1, draftHash: 'h', windowStart: '2025-12-03T00:00:00.000Z', windowEnd: NOW,
-      createdBy: 'acc-lead', input: input(over),
+      createdBy: 'acc-lead', input: input(over), ...row,
     });
   };
   const result = async () => {
     const r = (await repo.getReplay('rp1'))!;
     return { replay: r, result: r.result as StoredReplayResult };
   };
-  return { site, repo, deps, calls, progress, start, result };
+  return { site, repo, deps, calls, progress, start, result, clock };
 }
 
 describe('replay consumer', () => {
@@ -124,7 +129,7 @@ describe('replay consumer', () => {
     expect(calls.changelog).toBe(2);
     expect((deps.bulkChangelogs as any).mock.calls[0][0]).toHaveLength(100);
     expect((deps.bulkChangelogs as any).mock.calls[0][1]).toEqual(['status', AMOUNT, PLAN]);
-    expect(progress).toEqual([0, 69, 99, 100]); // running, after chunk 1 (100 of 145), after chunk 2 (capped until done), done
+    expect(progress).toEqual([69, 99, 100]); // after chunk 1 (100 of 145), after chunk 2 (capped until done), done (the claim set 0)
     expect(res.rows).toHaveLength(145);
     expect(res.partial).toBe(false);
     expect(res.failed).toEqual([]);
@@ -205,6 +210,65 @@ describe('replay consumer', () => {
     expect(calls.search).toBe(0);
   });
 
+  it('stops at the time budget between chunks and finishes partial with a plain note', async () => {
+    const { deps, clock, start, result } = setup();
+    const inner = deps.getUserGroups;
+    deps.getUserGroups = async (accountId) => {
+      clock.ms += 800_000; // the end of the first chunk spends the 780 s budget
+      return inner(accountId);
+    };
+    await start();
+    await runReplay('rp1', deps);
+    const { replay, result: res } = await result();
+    expect(replay.status).toBe('done');
+    expect(res.partial).toBe(true);
+    expect(res.rows).toHaveLength(100);
+    expect(res.failed).toEqual([{ keys: [], reason: 'Stopped after 100 of 145 requests (time limit).' }]);
+  });
+
+  it('stops at the time budget inside a chunk (checked per request); that chunk is not counted', async () => {
+    const { deps, clock, start, result } = setup(sampleSite('service_desk'));
+    deps.getApprovals = async () => {
+      clock.ms += 10_000;
+      return { present: false, entries: [] };
+    };
+    await start();
+    await runReplay('rp1', deps);
+    const { replay, result: res } = await result();
+    expect(replay.status).toBe('done');
+    expect(res.rows).toEqual([]);
+    expect(res.failed).toEqual([{ keys: [], reason: 'Stopped after 0 of 145 requests (time limit).' }]);
+  });
+
+  it('a redelivered event leaves a fresh running replay alone, and takes over a stale one', async () => {
+    const fresh = setup();
+    await fresh.start({}, { status: 'running', createdAt: new Date(Date.parse(NOW) - 5 * 60_000).toISOString() });
+    await runReplay('rp1', fresh.deps);
+    expect(fresh.calls.search).toBe(0);
+    expect((await fresh.result()).replay.status).toBe('running');
+
+    const stale = setup();
+    await stale.start({}, { status: 'running', createdAt: new Date(Date.parse(NOW) - 17 * 60_000).toISOString() });
+    await runReplay('rp1', stale.deps);
+    expect(stale.calls.search).toBe(2);
+    expect((await stale.result()).replay.status).toBe('done');
+  });
+
+  it('records a note and leaves type-scoped rules out when the request type field cannot be read', async () => {
+    const { deps, start, result } = setup();
+    deps.getRequestTypeFieldId = async () => {
+      throw new PlatformError(500, 'getRequestTypeFieldId');
+    };
+    const typed = { ...sampleRule(300, ids), scope: { ...sampleRule(300, ids).scope, issueTypeOrRequestType: 'Refund' } };
+    await start({ newRules: [typed, { ...sampleRule(5000, ids), id: 's5000' }] });
+    await runReplay('rp1', deps);
+    const { replay, result: res } = await result();
+    expect(replay.status).toBe('done');
+    expect(res.partial).toBe(true);
+    expect(res.failed).toEqual([{ keys: [], reason: REQUEST_TYPE_UNREADABLE }]);
+    expect(res.rows.filter((r) => r.after === 'block')).toEqual([]); // the $300 rule was not previewed (only $5,000 remained)
+  });
+
   it('fails a replay whose stored input is unreadable', async () => {
     const { repo, deps } = setup();
     await repo.createReplay({ id: 'rp2', policyId: 'p1', fromVersion: 1, draftHash: 'h', windowStart: 'a', windowEnd: 'b', input: { v: 9 } });
@@ -213,16 +277,25 @@ describe('replay consumer', () => {
   });
 });
 
-describe('windowJql', () => {
-  it('past requests that entered a governed status since the window start (a day early), and open ones', () => {
-    expect(windowJql('RFS', ['10400'], '2026-11-07T09:00:00.000Z')).toBe(
-      'project = "RFS" AND (status CHANGED TO 10400 AFTER "2026/11/06" OR (statusCategory != Done AND status NOT IN (10400))) ORDER BY created ASC',
+describe('window JQL', () => {
+  const OPEN = '2026-09-08T09:00:00.000Z';
+  it('past requests since the window start and open ones created in the last 90 days (dates a day early)', () => {
+    expect(windowJql('RFS', ['10400'], '2026-11-07T09:00:00.000Z', OPEN)).toBe(
+      'project = "RFS" AND (status CHANGED TO 10400 AFTER "2026/11/06" OR (statusCategory != Done AND status NOT IN (10400) AND created >= "2026/09/07")) ORDER BY created ASC',
     );
-    expect(windowJql('RFS', ['1', '2'], '2026-11-07T00:00:00.000Z')).toContain(
-      '(status CHANGED TO 1 AFTER "2026/11/06" OR status CHANGED TO 2 AFTER "2026/11/06" OR (statusCategory != Done AND status NOT IN (1, 2)))',
+    expect(windowJql('RFS', ['1', '2'], '2026-11-07T00:00:00.000Z', OPEN)).toContain(
+      '(status CHANGED TO 1 AFTER "2026/11/06" OR status CHANGED TO 2 AFTER "2026/11/06" OR (statusCategory != Done AND status NOT IN (1, 2) AND created >= "2026/09/07"))',
     );
-    expect(() => windowJql('RFS', ['10400 OR 1=1'], '2026-11-07T00:00:00.000Z')).toThrow();
-    expect(() => windowJql('rfs"', ['1'], '2026-11-07T00:00:00.000Z')).toThrow();
+    expect(pastJql('RFS', ['10400'], '2026-11-07T09:00:00.000Z')).toBe('project = "RFS" AND (status CHANGED TO 10400 AFTER "2026/11/06")');
+    expect(openJql('RFS', ['10400'], OPEN)).toBe('project = "RFS" AND statusCategory != Done AND status NOT IN (10400) AND created >= "2026/09/07"');
+    expect(olderOpenJql('RFS', ['10400'], OPEN)).toBe('project = "RFS" AND statusCategory != Done AND status NOT IN (10400) AND created < "2026/09/08"');
+    const all: ((key: string, ids: string[]) => string)[] = [
+      (k, i) => windowJql(k, i, OPEN, OPEN), (k, i) => pastJql(k, i, OPEN), (k, i) => openJql(k, i, OPEN), (k, i) => olderOpenJql(k, i, OPEN),
+    ];
+    for (const f of all) {
+      expect(() => f('RFS', ['10400 OR 1=1'])).toThrow();
+      expect(() => f('rfs"', ['1'])).toThrow();
+    }
   });
 });
 

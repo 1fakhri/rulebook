@@ -39,8 +39,8 @@ describe('SqlRepo replays (Task 12)', () => {
     await new SqlRepo(() => new Date('2026-12-01T00:00:00.000Z')).createReplay({
       id: 'rp1', policyId: 'p1', fromVersion: 2, draftHash: 'h', windowStart: 'a', windowEnd: 'b', createdBy: 'acc-lead', input: { jql: 'x' },
     });
-    expect(executed[0].query).toContain('created_by, input_json');
-    expect(executed[0].params.slice(-2)).toEqual(['acc-lead', JSON.stringify({ jql: 'x' })]);
+    expect(executed[0].query).toContain('created_by, input_json, updated_at');
+    expect(executed[0].params.slice(-3)).toEqual(['acc-lead', JSON.stringify({ jql: 'x' }), '2026-12-01T00:00:00.000Z']);
     selectRows = [{
       id: 'rp1', policy_id: 'p1', from_version: 2, draft_hash: 'h', window_start: 'a', window_end: 'b', status: 'queued', progress: 0,
       result_json: null, created_at: 'c', created_by: 'acc-lead', input_json: '{"jql":"x"}',
@@ -50,6 +50,24 @@ describe('SqlRepo replays (Task 12)', () => {
     const old = await new SqlRepo().getReplay('rp1');
     expect(old).not.toHaveProperty('createdBy');
     expect(old).not.toHaveProperty('input');
+    expect(old).not.toHaveProperty('updatedAt');
+  });
+
+  it('updateReplay stamps updated_at; claimReplay is one conditional update (queued, or running and stale)', async () => {
+    const repo = new SqlRepo(() => new Date('2026-12-01T00:20:00.000Z'));
+    selectRows = [{ id: 'rp1' }];
+    await repo.updateReplay('rp1', { progress: 40 });
+    expect(executed[1].query).toBe('UPDATE replays SET progress = ?, updated_at = ? WHERE id = ?');
+    expect(executed[1].params).toEqual([40, '2026-12-01T00:20:00.000Z', 'rp1']);
+    executed.length = 0;
+    affected = 1;
+    expect(await repo.claimReplay('rp1', '2026-12-01T00:04:00.000Z')).toBe(true);
+    expect(executed).toHaveLength(1);
+    expect(executed[0].query).toContain("SET status = 'running', progress = 0, updated_at = ?");
+    expect(executed[0].query).toContain("status = 'queued' OR (status = 'running' AND COALESCE(updated_at, created_at) < ?)");
+    expect(executed[0].params).toEqual(['2026-12-01T00:20:00.000Z', 'rp1', '2026-12-01T00:04:00.000Z']);
+    affected = 0;
+    expect(await repo.claimReplay('rp1', '2026-12-01T00:04:00.000Z')).toBe(false);
   });
 });
 

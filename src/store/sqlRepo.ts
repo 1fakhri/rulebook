@@ -83,6 +83,7 @@ function toReplay(r: Row): Replay {
     result: r.result_json == null ? undefined : parse(r.result_json), createdAt: r.created_at,
     ...(r.created_by != null ? { createdBy: String(r.created_by) } : {}),
     ...(r.input_json != null ? { input: parse(r.input_json) } : {}),
+    ...(r.updated_at != null ? { updatedAt: String(r.updated_at) } : {}),
   };
 }
 
@@ -386,12 +387,12 @@ export class SqlRepo implements Repo {
     const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
     await q(
       `INSERT INTO replays (id, policy_id, from_version, draft_hash, window_start, window_end, status, progress,
-         result_json, created_at, created_by, input_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         result_json, created_at, created_by, input_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       full.id, full.policyId, full.fromVersion, full.draftHash, full.windowStart, full.windowEnd, full.status,
       full.progress, full.result === undefined ? null : JSON.stringify(full.result), full.createdAt,
-      nn(full.createdBy), full.input === undefined ? null : JSON.stringify(full.input),
+      nn(full.createdBy), full.input === undefined ? null : JSON.stringify(full.input), full.createdAt,
     );
-    return full;
+    return { ...full, updatedAt: full.createdAt };
   }
 
   async updateReplay(id: string, patch: ReplayPatch) {
@@ -403,7 +404,18 @@ export class SqlRepo implements Repo {
     const exists = await q('SELECT id FROM replays WHERE id = ? LIMIT 1', id);
     if (!exists[0]) throw new StoreError('NOT_FOUND', `Replay ${id} not found`);
     if (sets.length === 0) return;
+    sets.push('updated_at = ?');
+    params.push(this.now().toISOString());
     await q(`UPDATE replays SET ${sets.join(', ')} WHERE id = ?`, ...params, id);
+  }
+
+  async claimReplay(id: string, staleBefore: string) {
+    const n = await exec(
+      `UPDATE replays SET status = 'running', progress = 0, updated_at = ?
+       WHERE id = ? AND (status = 'queued' OR (status = 'running' AND COALESCE(updated_at, created_at) < ?))`,
+      this.now().toISOString(), id, staleBefore,
+    );
+    return n > 0;
   }
 
   async getReplay(id: string) {

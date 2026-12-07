@@ -130,4 +130,9 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v012_replay_input',
     statement: 'ALTER TABLE replays ADD COLUMN input_json LONGTEXT NULL',
   },
+  {
+    // Last write to a replay (progress, status): stale runs are reported failed and may be claimed again.
+    name: 'v013_replay_updated_at',
+    statement: 'ALTER TABLE replays ADD COLUMN updated_at VARCHAR(32) NULL',
+  },
 ];

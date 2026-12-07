@@ -111,8 +111,10 @@ export type Replay = {
   createdBy?: string;
   /** What the replay evaluates, for the consumer (v012). */
   input?: unknown;
+  /** Last write (create, progress, status; v013). Absent on older rows: createdAt stands in. */
+  updatedAt?: string;
 };
-export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
+export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status' | 'updatedAt'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
 export type ReplayPatch = Partial<Pick<Replay, 'status' | 'progress' | 'result'>>;
 
 export type SampleSetup = {
@@ -185,6 +187,12 @@ export interface Repo {
   createReplay(r: NewReplay): Promise<Replay>;
   updateReplay(id: string, patch: ReplayPatch): Promise<void>;
   getReplay(id: string): Promise<Replay | null>;
+  /**
+   * Claims a replay for a consumer run in ONE conditional write: queued -> running, or a running replay whose last
+   * update (updated_at, else created_at) is before `staleBefore` -> running again. Sets progress 0 and updated_at.
+   * Returns false when the replay is missing, finished, or running and fresh (another run owns it).
+   */
+  claimReplay(id: string, staleBefore: string): Promise<boolean>;
   /** One row per project_key: re-recording updates pageId/details and keeps the original id and createdAt. */
   recordSample(s: NewSample): Promise<SampleSetup>;
   /** Latest sample setup (optionally for one project). */

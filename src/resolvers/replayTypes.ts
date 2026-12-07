@@ -49,6 +49,8 @@ export type StartReplayResult = {
   windowEnd: string;
   sentences: ReplaySentenceView[];
   notPreviewed: ReplayNotPreviewed[];
+  /** Plain notes ("Open requests created more than 90 days ago aren't previewed."). */
+  notes: string[];
 };
 
 export type ReplayFailure = { keys: string[]; reason: string };
@@ -63,6 +65,7 @@ export type ReplayView = {
   expected: number;
   sentences: ReplaySentenceView[];
   notPreviewed: ReplayNotPreviewed[];
+  notes: string[];
   /** Present once the replay finished (done, or failed with a partial result). Counts cover the rows shown. */
   result?: {
     total: number;

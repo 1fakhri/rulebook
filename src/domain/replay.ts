@@ -96,9 +96,14 @@ export type FieldSpec = FieldCatalog[number];
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** A changelog string back to the shape Jira returns for the field (what evaluateRule reads). */
-function valueFrom(id: string | null, text: string | null, type: FieldSpec['type'] | undefined, current: unknown): unknown {
+/** The issue type, read as of the transition when a rule is limited to one (inTypeScope compares `issuetype.name`). */
+export const ISSUE_TYPE_FIELD = 'issuetype';
+
+/** A changelog string back to the shape Jira returns for the field (what evaluateRule and inTypeScope read). */
+function valueFrom(fieldId: string, id: string | null, text: string | null, type: FieldSpec['type'] | undefined, current: unknown): unknown {
   if (text === null || text === undefined || text.trim() === '') return null;
+  // The issue type changelog carries ids in from/to and names in fromString/toString.
+  if (fieldId === ISSUE_TYPE_FIELD) return { name: text, ...(id ? { id } : {}) };
   const kind = type ?? (typeof current === 'number' ? 'number' : isObj(current) || Array.isArray(current) ? 'option' : 'text');
   if (kind === 'number') {
     const n = Number(text.replace(/,/g, '').trim());
@@ -128,7 +133,7 @@ export function reconstructAsOf(issue: JiraIssue, changelog: ChangeHistory[], at
   for (const h of after) {
     for (const it of h.items) {
       if (!types.has(it.fieldId)) continue;
-      out[it.fieldId] = valueFrom(it.from, it.fromString, types.get(it.fieldId), issue.fields[it.fieldId]);
+      out[it.fieldId] = valueFrom(it.fieldId, it.from, it.fromString, types.get(it.fieldId), issue.fields[it.fieldId]);
     }
   }
   return out;
@@ -178,6 +183,8 @@ export type ItemContext = {
   window: { start: string; end: string };
   /** Open requests are judged as if the transition happened now. */
   now: string;
+  /** Open requests created before this are left out (ruling R1 as amended: the last 90 days). */
+  openSince?: string;
   requestTypeFieldId?: string;
   /** A date field named "Request date": the row's date when the issue has it (R1), else the transition date. */
   requestDateFieldId?: string;
@@ -234,9 +241,16 @@ export function fieldsUsed(rules: Rule[], catalog: FieldSpec[]): FieldSpec[] {
   return [...out.values()];
 }
 
+/** Created at or after `since` (always true without `since`; an issue without a readable created date is left out). */
+function createdSince(issue: JiraIssue, since?: string): boolean {
+  if (!since) return true;
+  const created = Date.parse(typeof issue.fields.created === 'string' ? issue.fields.created : '');
+  return Number.isFinite(created) && created >= Date.parse(since);
+}
+
 /**
  * One issue as a replay item, or null when it isn't in the replay: past when it FIRST entered a governed status inside
- * the window; open when it never entered one and isn't Done; anything else (first entered before the window, closed
+ * the window; open when it never entered one, isn't Done and (with `openSince`) was created since then; anything else (first entered before the window, closed
  * without the governed transition) is left out.
  */
 export function itemFromIssue(data: IssueData, ctx: ItemContext): BuiltItem | null {
@@ -257,15 +271,19 @@ export function itemFromIssue(data: IssueData, ctx: ItemContext): BuiltItem | nu
   const past = statuses.filter((s) => first.has(s) && inWindow(first.get(s)!));
   let open: boolean;
   if (past.length) open = false;
-  else if (first.size === 0 && !data.done) open = true;
+  else if (first.size === 0 && !data.done && createdSince(issue, ctx.openSince)) open = true;
   else return null;
 
   const specs = fieldsUsed(ctx.rules, ctx.fields);
+  // Fields read as of the transition: the rules' fields, plus the issue type when a rule is limited to one.
+  const asOfSpecs = ctx.rules.some((r) => r.scope.issueTypeOrRequestType)
+    ? [...specs, { id: ISSUE_TYPE_FIELD, name: 'Issue type', type: 'text' as const }]
+    : specs;
   const fieldsAt = new Map<string, Record<string, unknown>>();
   const evidenceCache = new Map<string, BuiltEvidence | null>();
   const fieldsFor = (status: string): Record<string, unknown> => {
     if (open) return issue.fields;
-    if (!fieldsAt.has(status)) fieldsAt.set(status, { ...issue.fields, ...reconstructAsOf(issue, changelog, first.get(status)!, specs) });
+    if (!fieldsAt.has(status)) fieldsAt.set(status, { ...issue.fields, ...reconstructAsOf(issue, changelog, first.get(status)!, asOfSpecs) });
     return fieldsAt.get(status)!;
   };
   const evidenceAt = (status: string): BuiltEvidence | null => {

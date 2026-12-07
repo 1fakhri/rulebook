@@ -265,14 +265,23 @@ export class MemoryRepo implements Repo {
     return best;
   }
   async createReplay(r: NewReplay) {
-    const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
+    const base: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
+    const full: Replay = { ...base, updatedAt: base.createdAt };
     this.replays.set(full.id, clone(full));
     return full;
   }
   async updateReplay(id: string, patch: ReplayPatch) {
     const r = this.replays.get(id);
     if (!r) throw new StoreError('NOT_FOUND', `Replay ${id} not found`);
-    this.replays.set(id, clone({ ...r, ...patch }));
+    this.replays.set(id, clone({ ...r, ...patch, updatedAt: this.now().toISOString() }));
+  }
+  async claimReplay(id: string, staleBefore: string) {
+    const r = this.replays.get(id);
+    if (!r) return false;
+    const last = r.updatedAt ?? r.createdAt;
+    if (!(r.status === 'queued' || (r.status === 'running' && last < staleBefore))) return false;
+    this.replays.set(id, clone({ ...r, status: 'running', progress: 0, updatedAt: this.now().toISOString() }));
+    return true;
   }
   async getReplay(id: string) {
     const r = this.replays.get(id);

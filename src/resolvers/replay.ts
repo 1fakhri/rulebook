@@ -4,12 +4,14 @@ import type { Rule } from '../domain/rules';
 import { MAX_BODY_BYTES, PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
-import { MAX_REPLAY_ISSUES, windowJql, type ReplayInput, type StoredReplayResult } from '../queue/replayConsumer';
+import {
+  MAX_REPLAY_ISSUES, OLDER_OPEN_NOTE, OPEN_DAYS, STALE_MS, olderOpenJql, openJql, pastJql, windowJql, type ReplayInput, type StoredReplayResult,
+} from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { planReplayRules } from '../rules/replayPlan';
 import { AuthzError, callerFrom } from '../security/authz';
 import { REFUSED } from '../security/limits';
-import { newId } from '../store/repo';
+import { DEFAULT_REPLAY_RETENTION_DAYS, newId } from '../store/repo';
 import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
 import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from './replayTypes';
 
@@ -22,7 +24,8 @@ import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from
  * window counted by JQL, refused over 1,000 BEFORE the limiter; then guarded('replay') around storing the replay and
  * pushing one queue event. A push the queue refuses refunds the limiter (nothing costly ran).
  *
- * getReplay: only the replay's creator (R3), while they can still view the policy page; rows filtered at read time to the issues the caller can view, one JQL
+ * getReplay: only the replay's creator (R3), while they can still view the policy page, for 14 days; a run silent for
+ * 16 minutes reads as failed; rows filtered at read time to the issues the caller can view, one JQL
  * check (as the caller) per 50 keys; the counts are recomputed over the rows shown.
  */
 
@@ -40,6 +43,9 @@ export type ReplayDeps = EditorDeps & {
 };
 
 export const NARROW_WINDOW = 'Narrow the window (limit 1,000 requests).';
+export const TOO_MANY_OPEN = 'Too many open requests to preview (limit 1,000).';
+export const PREVIEW_STALE = 'The preview took too long and stopped. Try a shorter window.';
+export const PREVIEW_EXPIRED = 'This preview has expired. Run it again.';
 export const PROPOSED_TOO_LONG = 'This text is too long to preview (limit 60 KB and 200 sentences).';
 export const START_FAILED = "Rulebook couldn't start the preview just now. Try again in a moment.";
 export const NOTHING_TO_PREVIEW = 'There are no rules to preview yet: draft and approve rules for this policy first.';
@@ -109,18 +115,25 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
   });
   if (plan.oldRules.length === 0 && plan.newRules.length === 0) throw new EditorInputError(NOTHING_TO_PREVIEW);
 
-  // The window, counted BEFORE the limiter: a refused window costs the caller nothing.
+  // Past and open requests, each counted BEFORE the limiter: a refused window costs the caller nothing.
   const end = deps.now();
   const windowEnd = end.toISOString();
   const windowStart = new Date(end.getTime() - windowDays * 86_400_000).toISOString();
+  const openSince = new Date(end.getTime() - OPEN_DAYS * 86_400_000).toISOString();
   const statuses = [...new Set([...plan.oldRules, ...plan.newRules].map((r) => r.scope.toStatusId))];
-  const jql = windowJql(projectKey, statuses, windowStart);
-  const expected = await deps.countIssues(jql);
-  if (expected > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW);
+  const past = await deps.countIssues(pastJql(projectKey, statuses, windowStart));
+  if (past > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW);
+  const open = await deps.countIssues(openJql(projectKey, statuses, openSince));
+  if (open > MAX_REPLAY_ISSUES) throw new EditorInputError(TOO_MANY_OPEN);
+  // Only say older open requests were skipped when there are some (one cheap count; best-effort).
+  const older = await deps.countIssues(olderOpenJql(projectKey, statuses, openSince)).catch(() => 0);
+  const notes = older > 0 ? [OLDER_OPEN_NOTE] : [];
+  const expected = past + open;
+  const jql = windowJql(projectKey, statuses, windowStart, openSince);
   const requestDateFieldId = await deps.getDateFieldId(REQUEST_DATE_FIELD).catch(() => undefined);
 
   const replayInput: ReplayInput = {
-    v: 1, projectKey, jql, expected, windowDays, windowStart, windowEnd,
+    v: 1, projectKey, jql, expected, windowDays, windowStart, windowEnd, openSince, notes,
     oldRules: plan.oldRules, newRules: plan.newRules,
     fields: fieldsUsed([...plan.newRules, ...plan.oldRules], fields),
     ...(requestDateFieldId ? { requestDateFieldId } : {}),
@@ -144,7 +157,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
     return replayId;
   });
   if (started === REFUSED) throw new EditorInputError(START_FAILED);
-  return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed };
+  return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed, notes };
 }
 
 /** The keys the caller can view: one check per 50 keys, a few at a time. A failing check hides its keys (fail closed). */
@@ -170,6 +183,8 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
   // The stored sentences quote the page: the creator must still be able to view it.
   const policy = await deps.repo.getPolicy(replay.policyId);
   if (!policy || !(await deps.canViewPage(policy.pageId).catch(() => false))) throw new AuthzError();
+  const now = deps.now().getTime();
+  if (Date.parse(replay.createdAt) < now - DEFAULT_REPLAY_RETENTION_DAYS * 86_400_000) throw new EditorInputError(PREVIEW_EXPIRED);
   const stored = (replay.input ?? {}) as Partial<ReplayInput>;
   const view: ReplayView = {
     replayId,
@@ -180,7 +195,12 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
     expected: stored.expected ?? 0,
     sentences: stored.sentences ?? [],
     notPreviewed: stored.notPreviewed ?? [],
+    notes: stored.notes ?? [],
   };
+  // A run that stopped writing (killed at the function timeout, or never picked up) is reported failed; not mutated.
+  if ((replay.status === 'queued' || replay.status === 'running') && Date.parse(replay.updatedAt ?? replay.createdAt) < now - STALE_MS) {
+    return { ...view, status: 'failed', error: PREVIEW_STALE };
+  }
   const result = replay.result as StoredReplayResult | undefined;
   if (!result || (replay.status !== 'done' && replay.status !== 'failed')) return view;
   if (result.error) view.error = result.error;

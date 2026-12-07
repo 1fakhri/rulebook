@@ -218,3 +218,51 @@ describe('replay', () => {
     expect(res.blockedAfter).toBe(0);
   });
 });
+
+describe('replay (fix round 1)', () => {
+  it('a field edit in the SAME changelog entry as the status change counts as applied at the transition', () => {
+    const both: ChangeHistory = {
+      at: t(10), accountId: 'acc-dana', displayName: 'Dana',
+      items: [
+        { fieldId: 'status', from: null, fromString: null, to: PAID, toString: 'Paid' },
+        { fieldId: AMOUNT, from: null, fromString: '800', to: null, toString: '200' },
+      ],
+    };
+    expect(reconstructAsOf(issue({ [AMOUNT]: 200 }), [both], t(10), FIELDS)[AMOUNT]).toBe(200);
+    const d = data({ [AMOUNT]: 200, [PLAN]: { value: 'Pro' }, status: { statusCategory: { key: 'done' } } }, [both]);
+    const item = itemFromIssue(d, CTX())!;
+    expect(item.details.amount).toBe(200);
+    expect(replayRules([rule(500)], [rule(300)], [item]).perItem[0]).toMatchObject({ before: 'not_applicable', after: 'not_applicable' });
+  });
+
+  it('a field first filled in after the transition was empty at the time: the rule cannot be checked', () => {
+    const d = data(
+      { [AMOUNT]: 900, [PLAN]: { value: 'Pro' }, status: { statusCategory: { key: 'done' } } },
+      [status(10, PAID, 'Paid'), edit(20, AMOUNT, null, '900')],
+    );
+    const item = itemFromIssue(d, CTX())!;
+    expect(item.details.amount).toBeUndefined();
+    const row = replayRules([rule(500)], [rule(300)], [item]).perItem[0];
+    expect(row).toMatchObject({ before: 'indeterminate', after: 'indeterminate', reason: 'Amount is empty' });
+  });
+
+  it('reads the issue type as of the transition for a type-scoped rule', () => {
+    const typeEdit: ChangeHistory = {
+      at: t(20), accountId: 'acc-editor', displayName: 'Editor',
+      items: [{ fieldId: 'issuetype', from: '10001', fromString: 'Refund', to: '10002', toString: 'Task' }],
+    };
+    const now = { [AMOUNT]: 900, [PLAN]: { value: 'Pro' }, issuetype: { id: '10002', name: 'Task' }, status: { statusCategory: { key: 'done' } } };
+    expect(reconstructAsOf(issue(now), [typeEdit], t(10), [{ id: 'issuetype', type: 'text' }]).issuetype).toEqual({ name: 'Refund', id: '10001' });
+    const refundOnly: Rule = { ...rule(300), scope: { ...rule(300).scope, issueTypeOrRequestType: 'Refund' } };
+    const item = itemFromIssue(data(now, [status(10, PAID, 'Paid'), typeEdit]), CTX({ rules: [refundOnly] }))!;
+    // A Refund when it was paid (a Task only since): the Refund-only rule governs it.
+    expect(replayRules([], [refundOnly], [item]).perItem[0].after).toBe('block');
+  });
+
+  it('leaves out open requests created before openSince', () => {
+    const open = (created: string) => data({ [AMOUNT]: 400, status: { statusCategory: { key: 'new' } }, created }, [], false);
+    expect(itemFromIssue(open(t(-60 * 24 * 100)), CTX({ openSince: t(-60 * 24 * 90) }))).toBeNull();
+    expect(itemFromIssue(open(t(1)), CTX({ openSince: t(-60 * 24 * 90) }))?.open).toBe(true);
+    expect(itemFromIssue(data({ [AMOUNT]: 400, status: { statusCategory: { key: 'new' } } }, [], false), CTX({ openSince: t(0) }))).toBeNull();
+  });
+});
