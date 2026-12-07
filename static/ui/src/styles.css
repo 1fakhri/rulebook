@@ -3,7 +3,12 @@
  * (@atlaskit/tokens CSS variables, bundled from src/generated/ads-tokens.css): no raw colours here.
  */
 
-html,
+/* The root keeps the browser's 16px: ADS tokens are rem-based, so a font on <html> would shrink every token (it did:
+ * body text rendered at 12.25px and chips at 10.5px). The body font goes on <body> only. */
+html {
+  margin: 0;
+  background: var(--ds-surface);
+}
 body {
   margin: 0;
   background: var(--ds-surface);
