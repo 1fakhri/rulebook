@@ -150,6 +150,7 @@ export function Home({ host }: { host: Host }) {
               <Policies
                 host={host}
                 list={list}
+                sample={sample}
                 onSeeNotChecked={() => {
                   setPreset({ result: 'not_checked', from: new Date(Date.now() - 30 * 86_400_000).toISOString() });
                   setView('decisions');

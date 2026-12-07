@@ -15,7 +15,7 @@ const EXAMPLE = {
  * "Add a policy page": the home's primary action. Policies start in Confluence, so this is a plain how-to (no new
  * backend), in a native modal dialog (focus kept inside, Escape closes, focus returns to the button).
  */
-export function AddPolicy() {
+export function AddPolicy({ appearance = 'primary' }: { appearance?: 'primary' | 'default' }) {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -29,7 +29,7 @@ export function AddPolicy() {
 
   return (
     <>
-      <Button ref={opener} appearance="primary" onClick={() => setOpen(true)}>
+      <Button ref={opener} appearance={appearance} onClick={() => setOpen(true)}>
         Add a policy page
       </Button>
       <dialog

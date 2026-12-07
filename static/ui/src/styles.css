@@ -1398,3 +1398,7 @@ button.rb-pq-chip:hover {
   margin: 0 auto;
   text-align: left;
 }
+.rb-empty-steps {
+  text-align: left;
+  display: inline-block;
+}

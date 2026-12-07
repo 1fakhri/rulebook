@@ -276,6 +276,10 @@ export const JIRA_SCENARIOS: Scenario[] = [
     extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
   },
   {
+    ...base, view: 'home', name: 'no-policies-sample-ready', title: 'No policies, sample ready', note: 'The sample exists but no page is turned into rules yet: "No policies yet" with both paths.',
+    extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(SAMPLE_READY) }),
+  },
+  {
     ...base, view: 'home', name: 'policies-none-visible', title: 'Policies exist, none viewable', note: 'Not first run: the nav stays so Decisions is reachable.',
     extension: home(), responses: homeResponses({ listPolicies: ok({ ...NO_POLICIES, anyPolicies: true }), sampleStatus: ok({ state: 'not_set_up' }) }),
   },

@@ -12,7 +12,8 @@ import { RuleSentence } from '../../components/RuleSentence';
 import { plural, shortDate } from '../../format';
 import { AddPolicy } from './AddPolicy';
 import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
-import type { PolicyList, PolicyRow, PolicyRules } from '../../types';
+import type { PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
+import { router } from '@forge/bridge';
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
 
@@ -66,7 +67,12 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
   );
 }
 
-export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: PolicyList; onSeeNotChecked: () => void }) {
+export function Policies({ host, list, sample, onSeeNotChecked }: {
+  host: Host;
+  list: PolicyList;
+  sample: SampleStatusResult | null;
+  onSeeNotChecked: () => void;
+}) {
   const focus = list.focus && 'policyId' in list.focus ? list.focus : undefined;
   const [open, setOpen] = useState<Set<string>>(() => new Set(focus ? [focus.policyId] : []));
   const [rules, setRules] = useState<Record<string, RulesState>>({});
@@ -94,6 +100,35 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
     const state = rules[id];
     if (opening && (!state || 'error' in state)) void loadRules(id);
   };
+
+  if (list.policies.length === 0 && !list.anyPolicies) {
+    // Nothing on the site yet (the first-run screen is skipped because a sample exists or is being set up).
+    const samplePage = sample?.view?.links?.page;
+    return (
+      <div className="rb-empty rb-stack-200">
+        <h3 className="rb-section-title">No policies yet</h3>
+        <p className="rb-p">A policy appears here once its Confluence page is turned into rules and you approve them.</p>
+        <ol className="rb-steps rb-empty-steps">
+          <li>
+            <span className="rb-strong">{samplePage ? 'Open the sample policy page' : 'Open a policy page in Confluence'}</span>, choose Rulebook in the
+            page byline, then <span className="rb-strong">Turn into rules</span>.
+          </li>
+          <li>
+            Or <span className="rb-strong">use your own page</span>: one requirement per sentence, such as “Refunds over $500 require Finance
+            approval before Pay refund.”
+          </li>
+        </ol>
+        <div className="rb-row">
+          {samplePage ? (
+            <Button appearance="primary" onClick={() => void router.open(host.siteUrl ? `${host.siteUrl}${samplePage}` : samplePage)}>
+              Open the sample page
+            </Button>
+          ) : null}
+          <AddPolicy appearance={samplePage ? 'default' : 'primary'} />
+        </div>
+      </div>
+    );
+  }
 
   if (list.policies.length === 0) {
     return (
