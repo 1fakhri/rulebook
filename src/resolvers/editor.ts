@@ -119,7 +119,7 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
   if (!policy) {
     return {
       pageId, title: page.title, pageVersion: page.version.number, policy: null, rules: empty, needsHuman: [], sentences: plain,
-      removedSentences: [], coverage: { mapped: 0, total: sentences.length, needsHuman: 0, text: coverageText(0, sentences.length, 0) },
+      removedSentences: [], coverage: { version: null, mapped: 0, total: sentences.length, needsHuman: 0, text: coverageText(0, sentences.length, 0) },
       pageChanged: false, draftPending: false, canEdit: canEditPage, catalogs: null,
     };
   }
@@ -155,8 +155,11 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
 
   const view = (r: StoredRule) => ruleView(r, citesOf(r, current, renamed, draftedById));
   const rules = { draft: draft.map(view), staged: staged.map(view), active: active.map(view) };
+  // Coverage counts the version being shown (the waiting draft, else the version in force), never a mix of versions.
+  const shownVersion = draft.length || staged.length ? latest : activeVersion;
   const mappedIds = new Set<string>();
   for (const r of [...rules.draft, ...rules.staged, ...rules.active]) {
+    if (r.version !== shownVersion) continue;
     for (const c of r.cites) if (c.n !== null) mappedIds.add(sentences[c.n - 1].id);
   }
   const needsHuman = version?.needsHuman ?? [];
@@ -189,7 +192,7 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
     sentences: views,
     removedSentences,
     coverage: {
-      mapped: mappedIds.size, total: sentences.length, needsHuman: needsHuman.length,
+      version: shownVersion ?? null, mapped: mappedIds.size, total: sentences.length, needsHuman: needsHuman.length,
       text: coverageText(mappedIds.size, sentences.length, needsHuman.length),
     },
     pageChanged,
@@ -351,7 +354,7 @@ export function fallbackCandidates(sentences: Sentence[], cat: BuildCatalogs, pr
   for (const s of sentences) {
     const parsed = parseSentence(s, cat.fields, cat.transitions, { groups: cat.groups, projectKey });
     if (parsed.rule) candidates.push(candidateOf(parsed.rule));
-    else if (parsed.needsHuman && NORMATIVE.test(s.text)) needsHuman.push(`${quote(s.text)}: ${parsed.needsHuman}.`);
+    else if (parsed.needsHuman && NORMATIVE.test(s.text)) needsHuman.push(`${quote(s.text.trim().replace(/[.!?]+$/, ''))}: ${parsed.needsHuman}.`);
   }
   return { candidates, needsHuman };
 }

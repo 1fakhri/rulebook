@@ -1,70 +1,17 @@
+import { conditionWords, conditionsWords, requirementWords } from './ruleWords';
 import type { Condition, Evidence, Rule } from './rules';
 
 export type EvalResult = { result: 'pass' | 'block' | 'not_applicable' | 'indeterminate'; reason: string; missing?: string };
 
-/*
- * Plain wording for conditions, shared by the validator refusal and the evaluator reasons.
- * - Number comparisons read as a noun phrase: "amounts over $500", "refund amounts at least $5,000", "days open under 3".
- *   An amount field (its name contains "amount") is formatted as dollars.
- * - Everything else reads as a clause: "Customer plan is Enterprise", "Region is one of EU, UK".
- */
-const NUMERIC_TEXT: Partial<Record<Condition['op'], string>> = { '>': 'over', '>=': 'at least', '<': 'under', '<=': 'at most' };
-const CLAUSE_TEXT: Record<Condition['op'], string> = {
-  '>': 'is over',
-  '>=': 'is at least',
-  '<': 'is under',
-  '<=': 'is at most',
-  '=': 'is',
-  '!=': 'is not',
-  in: 'is one of',
-};
-/** Last words that are countable nouns, so the phrase can be plural ("amounts over $500"). */
-const PLURAL_NOUNS = new Set(['amount', 'total', 'cost', 'value', 'price', 'fee', 'payment', 'refund', 'invoice', 'expense', 'claim', 'request']);
-
-const isAmountField = (name: string) => /\bamount\b/i.test(name);
-
-// One formatter for every call: toLocaleString builds a new Intl formatter each time, which is slow in hot loops.
-const NUMBER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-
-function formatNumber(n: number, money: boolean): string {
-  const text = NUMBER_FORMAT.format(n);
-  return money ? `$${text}` : text;
-}
-
-function formatValue(c: Condition): string {
-  const one = (v: unknown) => (typeof v === 'number' ? formatNumber(v, isAmountField(c.fieldName)) : String(v));
-  return Array.isArray(c.value) ? c.value.map(one).join(', ') : one(c.value);
-}
-
-/** "Refund amount" -> "refund amounts"; acronyms and mixed-case words keep their case ("SLA hours"). */
-function nounPhrase(fieldName: string): string {
-  const words = fieldName.trim().split(/\s+/).map((w) => (/^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w));
-  const last = words[words.length - 1] ?? '';
-  if (PLURAL_NOUNS.has(last.toLowerCase())) words[words.length - 1] = `${last}s`;
-  return words.join(' ');
-}
-
-/** A condition as a clause: "Customer plan is Enterprise", "Amount is over $500". */
-function describe(c: Condition): string {
-  return `${c.fieldName} ${CLAUSE_TEXT[c.op]} ${formatValue(c)}`;
-}
-
 /**
- * The rule's conditions as the object of "for": "amounts over $500", "amounts over $500 where Customer plan is
- * Enterprise", "requests where Customer plan is Enterprise"; '' when the rule has no conditions.
+ * The rule's conditions in THE wording (src/domain/ruleWords.ts): "Amount is over $500 and Customer plan is
+ * Enterprise"; '' when the rule has no conditions. The refusal, the reasons and every UI surface read the same phrase.
  */
 export function describeConditions(rule: Pick<Rule, 'conditions'>): string {
-  const numeric: string[] = [];
-  const clauses: string[] = [];
-  for (const c of rule.conditions) {
-    const word = NUMERIC_TEXT[c.op];
-    if (word && typeof c.value === 'number') numeric.push(`${nounPhrase(c.fieldName)} ${word} ${formatValue(c)}`);
-    else clauses.push(describe(c));
-  }
-  const where = clauses.length ? ` where ${clauses.join(' and ')}` : '';
-  if (numeric.length) return `${numeric.join(' and ')}${where}`;
-  return clauses.length ? `requests${where}` : '';
+  return conditionsWords(rule.conditions);
 }
+
+const describe = conditionWords;
 
 function scalarEq(a: unknown, b: unknown): boolean {
   if (typeof b === 'number' || typeof a === 'number') {
@@ -172,7 +119,7 @@ export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
 
   const { group, minCount } = rule.requirement;
   const cond = describeConditions(rule);
-  const lead = cond ? `For ${cond}, ` : 'This rule always applies: ';
+  const lead = cond ? `When ${cond}, ` : 'This rule always applies: ';
   const at = Date.parse(ev.transitionAt);
   const wanted = group.toLowerCase();
   // Per approver, only the latest decision at or before the transition counts.
@@ -190,7 +137,7 @@ export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
     if (!a.groups.some((g) => g.toLowerCase() === wanted)) continue;
     counted.add(a.accountId);
   }
-  const need = `${minCount} ${group} approval${minCount > 1 ? 's' : ''} before ${rule.scope.transitionName}`;
+  const need = requirementWords(rule);
   if (counted.size >= minCount) {
     return { result: 'pass', reason: `${lead}${need} is required, and it was given.` };
   }

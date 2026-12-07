@@ -421,6 +421,9 @@ export type Citation = {
   citation: string;
   /** The cited sentence's text, '' when hidden or not found. */
   sentence: string;
+  /** Every sentence the rule cites, in order: numbers (null when not found) and texts ('' when hidden or not found). */
+  ns: (number | null)[];
+  sentences: string[];
 };
 
 /**
@@ -452,15 +455,22 @@ export function policyCiter(deps: Pick<RovoDeps, 'repo' | 'canViewPage'>) {
   const cite = async (rule: Pick<Rule, 'policyId' | 'version' | 'sentenceIds'>): Promise<Citation> => {
     const p = await policyOf(rule.policyId);
     const sentences = await sentencesOf(rule.policyId, rule.version);
-    const idx = sentences.findIndex((s) => isObj(s) && s.id === rule.sentenceIds[0]);
-    const cited = idx >= 0 ? (sentences[idx] as { text?: unknown }).text : undefined;
-    const n = idx >= 0 ? idx + 1 : null;
+    const found = rule.sentenceIds.slice(0, 10).map((id) => {
+      const idx = sentences.findIndex((s) => isObj(s) && s.id === id);
+      const text = idx >= 0 ? (sentences[idx] as { text?: unknown }).text : undefined;
+      return { n: idx >= 0 ? idx + 1 : null, text: p.visible && typeof text === 'string' ? text : '' };
+    });
+    const first = found[0] ?? { n: null, text: '' };
+    const ns = found.length ? found.map((f) => f.n) : [null];
     return {
       policy: p.title,
       visible: p.visible,
-      n,
-      citation: `v${rule.version} §${n ?? '?'}`,
-      sentence: p.visible && typeof cited === 'string' ? cited : '',
+      n: first.n,
+      // Every source sentence: "v1 §2 §3".
+      citation: `v${rule.version} ${ns.map((n) => `§${n ?? '?'}`).join(' ')}`,
+      sentence: first.text,
+      ns,
+      sentences: found.map((f) => f.text),
     };
   };
   return { cite, policy: policyOf };

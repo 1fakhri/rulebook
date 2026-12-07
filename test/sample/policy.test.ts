@@ -54,11 +54,11 @@ describe('sample policy page', () => {
     const cat = { sentences: new Map(sentences.map((s) => [s.id, s])), fields: FIELDS, transitions: TRANSITIONS, issueTypes: ['Task'], groups: GROUPS };
     const out = fallbackCandidates(sentences, cat, 'RFS');
     expect(out.candidates).toHaveLength(POLICY_SENTENCES.filter((s) => s.expect === 'rule').length);
-    const listed = (note: RegExp) => POLICY_SENTENCES.filter((s) => note.test(s.note)).every((s) => out.needsHuman.some((n) => n.includes(s.text)));
+    const listed = (note: RegExp) => POLICY_SENTENCES.filter((s) => note.test(s.note)).every((s) => out.needsHuman.some((n) => n.includes(s.text.replace(/\.$/, ''))));
     expect(listed(/ambiguous/)).toBe(true);
     const notRules = POLICY_SENTENCES.filter((s) => s.note.startsWith('not a rule'));
     expect(notRules.length).toBeGreaterThan(0);
-    expect(notRules.some((s) => out.needsHuman.some((n) => n.includes(s.text)))).toBe(false);
+    expect(notRules.some((s) => out.needsHuman.some((n) => n.includes(s.text.replace(/\.$/, ''))))).toBe(false);
   });
 
   it('a group name with parentheses matches word by word, and an ambiguous one goes to a human', () => {

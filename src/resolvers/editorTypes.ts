@@ -63,7 +63,8 @@ export type PolicyState = {
   sentences: SentenceView[];
   /** Sentences of the drafted version that are gone from the current page. */
   removedSentences: { id: string; text: string }[];
-  coverage: { mapped: number; total: number; needsHuman: number; text: string };
+  /** Coverage of the shown version (the waiting draft, else the version in force). */
+  coverage: { version: number | null; mapped: number; total: number; needsHuman: number; text: string };
   /** The current page differs from the version the latest rules were drafted from. */
   pageChanged: boolean;
   /** Drafted or staged rules exist that differ from the rules in force (and some rules are in force). */

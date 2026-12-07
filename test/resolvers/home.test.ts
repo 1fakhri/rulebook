@@ -4,13 +4,14 @@ import { splitSentences } from '../../src/domain/sentences';
 import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import {
-  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, DECISION_PAGE, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
+  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, outcomeClause, DECISION_PAGE, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
   getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from '../../src/resolvers/home';
 import { HIDDEN_POLICY } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
 import type { Decision, Policy, Repo } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
 
@@ -180,13 +181,14 @@ describe('getIssueGovernance', () => {
     expect(out.projectKey).toBe('PAY');
     const visible = out.governedBy.find((g) => g.ruleId === R1.id)!;
     expect(visible.cite).toMatchObject({ policy: 'Refund policy', visible: true, version: 1, n: N_REFUND, sentence: REFUND.text, pageId: '1001' });
-    expect(visible).toMatchObject({ transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'refund amounts over $500' });
+    expect(visible).toMatchObject({ transitionName: 'Pay refund', group: 'Finance', minCount: 1 });
+    expect(ruleSentence(visible.rule!)).toBe('When Refund amount is over $500, unless Customer tier is Enterprise, require 1 Finance approval before Pay refund.');
     const hidden = out.governedBy.find((g) => g.ruleId === R2.id)!;
-    expect(hidden.cite).toEqual({ policyId: HIDDEN.id, policy: HIDDEN_POLICY, visible: false, version: 1, n: N_EXEMPT, sentence: '' });
+    expect(hidden.cite).toEqual({ policyId: HIDDEN.id, policy: HIDDEN_POLICY, visible: false, version: 1, n: N_EXEMPT, sentence: '', ns: [N_EXEMPT], sentences: [''] });
     // Policy content stays out of a hidden rule: no transition, group or conditions.
     expect(hidden.transitionName).toBeUndefined();
     expect(hidden.group).toBeUndefined();
-    expect(hidden.appliesTo).toBeUndefined();
+    expect(hidden.rule).toBeUndefined();
     expect(JSON.stringify(hidden)).not.toMatch(/Legal|Approve/);
     expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
     expect(JSON.stringify(out)).not.toContain(EXEMPT.text);
@@ -209,7 +211,8 @@ describe('getIssueGovernance', () => {
     expect(JSON.stringify(out)).not.toContain('PAY-2');
 
     const [block, hidden] = out.lastCheck!.decisions;
-    expect(block.reason).toContain('only 0 valid approvals');
+    expect(block.reason).toBe('No Finance approval found.');
+    expect(ruleSentence(block.rule!)).toContain('require 1 Finance approval before Pay refund');
     expect(block.cite?.policy).toBe('Refund policy');
     expect(block.approvals).toEqual([{ displayName: 'Dana Cho', at: minutesAgo(45), inGroup: false }]);
     expect(block.fieldValues).toEqual([{ id: 'customfield_amount', name: 'Refund amount', value: '$750' }, { id: 'customfield_tier', name: 'Customer tier', value: 'Standard' }]);
@@ -411,10 +414,9 @@ describe('getPolicyRules', () => {
   it("returns a visible policy's rules in force with their sentences; refuses a hidden one like a missing one", async () => {
     const { deps } = await setup();
     const out = await getPolicyRules({ policyId: VISIBLE_POLICY.id }, CONTEXT, deps);
-    expect(out.rules).toEqual([{
-      id: R1.id, version: 1, n: N_REFUND, sentence: REFUND.text, transitionName: 'Pay refund', appliesTo: 'refund amounts over $500',
-      unless: 'Customer tier is Enterprise', requirement: 'Finance approval before Pay refund',
-    }]);
+    expect(out.rules).toHaveLength(1);
+    expect(out.rules[0]).toMatchObject({ id: R1.id, version: 1, n: N_REFUND, sentence: REFUND.text, ns: [N_REFUND], sentences: [REFUND.text] });
+    expect(ruleSentence(out.rules[0].rule)).toBe('When Refund amount is over $500, unless Customer tier is Enterprise, require 1 Finance approval before Pay refund.');
     await expect(getPolicyRules({ policyId: HIDDEN.id }, CONTEXT, deps)).rejects.toThrow(AuthzError);
     await expect(getPolicyRules({ policyId: 'nope' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
   });
@@ -504,6 +506,49 @@ describe('listDecisions (audit)', () => {
     expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], scanned: 0, nextCursor: null });
     expect(searches).toEqual([]);
     await expect(listDecisions({ cursor: 'not-a-cursor' }, CONTEXT, deps)).rejects.toThrow(HomeInputError);
+  });
+});
+
+describe('decision wording (one rule sentence + an outcome clause)', () => {
+  it('cites every source sentence of a rule', async () => {
+    const both: Rule = { ...R1, sentenceIds: [REFUND.id, EXEMPT.id] };
+    const { deps } = await setup({ rules: [both, R2] });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    const g = out.governedBy.find((x) => x.ruleId === R1.id)!;
+    expect(g.cite.ns).toEqual([N_REFUND, N_EXEMPT]);
+    expect(g.cite.sentences).toEqual([REFUND.text, EXEMPT.text]);
+  });
+
+  it('outcome clauses: pass, block (none / some of N), did not apply, and plain copy for unchecked rows old and new', () => {
+    const rule = { requirement: { group: 'Finance', minCount: 2 } };
+    const ev = (inGroup: boolean[]) => ({ fieldValues: {}, approverAccountIds: [], timestamps: {}, approvals: inGroup.map((g, i) => ({ accountId: `a${i}`, displayName: 'X', at: NOW, inGroup: g })) });
+    expect(outcomeClause({ result: 'block', reason: 'x', evidence: ev([false]) }, rule)).toBe('No Finance approval found.');
+    expect(outcomeClause({ result: 'block', reason: 'x', evidence: ev([true, false]) }, rule)).toBe('Only 1 of 2 Finance approvals found.');
+    expect(outcomeClause({ result: 'block', reason: 'but only 1 valid approval was found.', evidence: { fieldValues: {}, approverAccountIds: [], timestamps: {} } }, rule))
+      .toBe('Only 1 of 2 Finance approvals found.');
+    expect(outcomeClause({ result: 'pass', reason: 'x', evidence: ev([true]) }, { requirement: { group: 'Finance', minCount: 1 } })).toBe('Finance approval found.');
+    expect(outcomeClause({ result: 'not_applicable', reason: 'The rule does not apply because the condition "Amount is over $500" is not met.', evidence: undefined as never }))
+      .toBe("Didn't apply: “Amount is over $500” wasn't true.");
+    expect(outcomeClause({ result: 'not_applicable', reason: 'The rule does not apply because of the exception "Customer plan is Enterprise".', evidence: undefined as never }))
+      .toBe("Didn't apply: the exception “Customer plan is Enterprise” matched.");
+    expect(outcomeClause({ result: 'not_checked', reason: "Couldn't check: PlatformError.", evidence: undefined as never })).toBe(NOT_CHECKED_INTERNAL);
+    expect(outcomeClause({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL, evidence: undefined as never })).toBe(NOT_CHECKED_INTERNAL);
+    expect(outcomeClause({ result: 'indeterminate', reason: "Couldn't check right now: PlatformError.", evidence: undefined as never })).toBe(NOT_CHECKED_PLATFORM);
+    expect(outcomeClause({ result: 'indeterminate', reason: 'Refund amount is empty', evidence: undefined as never }))
+      .toBe('Not checked: Refund amount is empty, so Rulebook refused the transition.');
+  });
+
+  it('an old raw error reason never reaches the view', async () => {
+    const { deps } = await setup({ decisions: [decision({ at: daysAgo(1), result: 'not_checked', reason: "Couldn't check: TypeError." })] });
+    const [d] = (await listDecisions({}, CONTEXT, deps)).decisions;
+    expect(d.reason).toBe(NOT_CHECKED_INTERNAL);
+    expect(JSON.stringify(d)).not.toContain('TypeError');
+  });
+
+  it('policy coverage: sentences of the version in force that its rules cite', async () => {
+    const { deps } = await setup();
+    const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
+    expect(row.coverage).toEqual({ mapped: 1, total: SENTENCES.length });
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Rule } from '../src/domain/rules';
 import { describeConditions, evaluateRule } from '../src/domain/evaluate';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, requirementWords } from '../src/domain/ruleWords';
 import { splitSentences } from '../src/domain/sentences';
 import type { JiraIssue } from '../src/platform/jira';
 import type { JsmApprovals } from '../src/platform/jsm';
@@ -28,7 +29,7 @@ const SECTION = SENTENCES.findIndex((s) => s.id === SENTENCE.id) + 1;
 const head = `Rulebook: ${POLICY.title} v${VERSION} §${SECTION}`;
 const link = (r: Rule) => ` View rule → ${HOME}#rule=${r.id}`;
 const blockMessage = (r: Rule) =>
-  `${head} requires ${r.requirement.group} approval before ${r.scope.transitionName} for ${describeConditions(r)}. ` +
+  `${head} requires ${requirementWords(r)} when ${describeConditions(r)}. ` +
   `No ${r.requirement.group} approval before ${r.scope.transitionName}.${link(r)}`;
 const indeterminateMessage = (fieldName: string) =>
   `${head} can't be checked because ${fieldName} is empty. Fill it in and retry.`;
@@ -124,7 +125,7 @@ describe('validator on the governed transition', () => {
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
     const ds = await decisions();
     expect(ds).toHaveLength(1);
-    expect(ds[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: EvaluatorBoom.", ruleId: RULE.id });
+    expect(ds[0]).toMatchObject({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL, ruleId: RULE.id });
     expect(JSON.stringify(ds[0])).not.toContain('secret detail');
   });
 
@@ -232,7 +233,7 @@ describe('validator on the governed transition', () => {
     repo.getVersion = async () => { throw new Error('db down'); };
     const out = await validateTransition(payload(), deps);
     expect(out.result).toBe(false);
-    expect(out.errorMessage).toMatch(new RegExp(`^Rulebook: ${HIDDEN_POLICY} v${VERSION} §\\? requires Finance approval`));
+    expect(out.errorMessage).toMatch(new RegExp(`^Rulebook: ${HIDDEN_POLICY} v${VERSION} §\\? requires 1 Finance approval`));
   });
 
   it('decision evidence contains only the used field values', async () => {
@@ -264,7 +265,7 @@ describe('validator on the governed transition', () => {
       expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
       const ds = await decisions();
       expect(ds).toHaveLength(1);
-      expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: "Couldn't check right now: PlatformError.", ruleId: RULE.id });
+      expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_PLATFORM, ruleId: RULE.id });
     }
   });
 
@@ -306,7 +307,7 @@ describe('validator on the governed transition', () => {
     const { deps, repo, decisions } = await setup();
     repo.listActiveRulesForProject = async () => { throw new Error('sql unavailable'); };
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: "Couldn't check: Error." })]);
+    expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL })]);
     const b = await setup();
     b.repo.listActiveRulesForProject = async () => { throw new PlatformError(500, 'sql'); };
     expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
@@ -323,7 +324,7 @@ describe('validator on the governed transition', () => {
     // call; the rules are known, but this is our error, so the transition is allowed and logged not_checked.
     const { deps, decisions } = await setup({ deps: { evaluate: () => null as never } });
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: "Couldn't check: TypeError.", ruleId: RULE.id });
+    expect((await decisions())[0]).toMatchObject({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL, ruleId: RULE.id });
   });
 
   it('truncated history fails closed with the ask-an-admin message and logs indeterminate', async () => {
@@ -374,7 +375,7 @@ describe('validator on the governed transition', () => {
     expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: retryMessage });
     const ds = await decisions();
     expect(ds).toHaveLength(1);
-    expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: "Couldn't check right now: ValidatorTimeoutError." });
+    expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_PLATFORM });
   });
 
   it('omits the View rule link when the home url is unavailable', async () => {
@@ -446,7 +447,7 @@ describe('validator on the governed transition', () => {
     const ds = await decisions();
     expect(ds.map((d) => `${d.ruleId}:${d.result}`).sort()).toEqual(['rule-bad:not_checked', `${RULE.id}:block`].sort());
     expect(ds.find((d) => d.ruleId === 'rule-bad')).toMatchObject({
-      reason: "Couldn't check: rule data is invalid.", policyId: POLICY.id, ruleVersion: VERSION,
+      reason: NOT_CHECKED_INVALID, policyId: POLICY.id, ruleVersion: VERSION,
     });
   });
 
@@ -458,7 +459,7 @@ describe('validator on the governed transition', () => {
     });
     expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: blockMessage(RULE) });
     const ds = await decisions();
-    expect(ds.find((d) => d.ruleId === 'rule-throws')).toMatchObject({ result: 'not_checked', reason: "Couldn't check: TypeError." });
+    expect(ds.find((d) => d.ruleId === 'rule-throws')).toMatchObject({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL });
     expect(ds.find((d) => d.ruleId === RULE.id)).toMatchObject({ result: 'block' });
   });
 

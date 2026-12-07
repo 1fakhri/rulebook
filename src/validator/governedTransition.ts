@@ -1,4 +1,5 @@
 import { describeConditions, evaluateRule, type EvalResult } from '../domain/evaluate';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, requirementWords } from '../domain/ruleWords';
 import { buildEvidence, type BuiltEvidence } from '../domain/evidence';
 import type { Evidence, Rule } from '../domain/rules';
 import type { HistoryEntry, JiraIssue } from '../platform/jira';
@@ -231,7 +232,7 @@ function messageFor(o: Outcome, deps: ValidatorDeps, head: string, more: number)
     case 'empty':
       return `${head} can't be checked because ${field} is empty. Fill it in and retry.${tail}`;
     default: {
-      const cond = describeConditions(rule) || 'every issue';
+      const cond = describeConditions(rule);
       const missing = (o.missing ?? o.reason).replace(/\.$/, '');
       let home: string | undefined;
       try {
@@ -240,7 +241,7 @@ function messageFor(o: Outcome, deps: ValidatorDeps, head: string, more: number)
         home = undefined;
       }
       return (
-        `${head} requires ${rule.requirement.group} approval before ${rule.scope.transitionName} for ${cond}. ${missing}.` +
+        `${head} requires ${requirementWords(rule)}${cond ? ` when ${cond}` : ''}. ${missing}.` +
         tail + (home ? ` View rule → ${home}#rule=${rule.id}` : '')
       );
     }
@@ -328,7 +329,7 @@ export async function checkIssueAgainstRules(
     (r) => r.scope.toStatusId === toStatusId && (transitionId === undefined || r.scope.transitionId === transitionId),
   );
   const outcomes: Outcome[] = invalidHere.map((i) => ({
-    ref: refOf(i), result: 'not_checked', reason: "Couldn't check: rule data is invalid.",
+    ref: refOf(i), result: 'not_checked', reason: NOT_CHECKED_INVALID,
   }));
   let scoped = outcomes.map((o) => o.ref);
   hooks.onScoped?.(scoped);
@@ -375,7 +376,10 @@ export async function checkIssueAgainstRules(
   const set = (rule: StoredRule, o: Omit<Outcome, 'ref' | 'rule' | 'fieldValues'>) =>
     results.set(rule, { ref: refOf(rule), rule, fieldValues: usedFieldValues(rule, fields), ...o });
   const fromEval = (rule: StoredRule, r: EvalResult | Error) => {
-    if (r instanceof Error) return set(rule, { result: 'not_checked', reason: `Couldn't check: ${errorClass(r)}.` });
+    if (r instanceof Error) {
+      console.warn(`validator: rule ${rule.id} not checked (${errorClass(r)})`); // the class stays in the logs, not the audit
+      return set(rule, { result: 'not_checked', reason: NOT_CHECKED_INTERNAL });
+    }
     if (r.result === 'indeterminate') {
       const cond = rule.conditions.find((c) => c.fieldName === r.missing && unreadable.has(c.fieldId));
       const kind: MessageKind = cond ? 'unreadable' : /is not a number$/.test(r.reason) ? 'nan' : 'empty';
@@ -578,13 +582,13 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     if (state.pending.length && isPlatformFailure(e)) {
       const rules = state.pending;
       const pendingIds = new Set(rules.map((r) => r.id));
-      const reason = `Couldn't check right now: ${cls}.`;
+      const reason = NOT_CHECKED_PLATFORM;
       const fallback = `Rulebook: ${HIDDEN_POLICY} v${rules[0].version} §? ${RETRY_TAIL}`;
       const [errorMessage] = await Promise.all([
         within(headFor(rules[0], deps, msgCtx).then((h) => `${h} ${RETRY_TAIL}`), budget, fallback),
         writeAll([
           ...state.invalid.filter((r) => !pendingIds.has(r.id))
-            .map((ref) => decision({ ref, result: 'not_checked', reason: "Couldn't check: rule data is invalid." })),
+            .map((ref) => decision({ ref, result: 'not_checked', reason: NOT_CHECKED_INVALID })),
           ...rules.map((r) => decision({ ref: refOf(r), result: 'indeterminate', reason })),
         ], budget),
       ]);
@@ -593,10 +597,10 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
     }
 
     // Our own code errors, and anything before a rule is known (first store read): fail open.
-    const reason = `Couldn't check: ${cls}.`;
+    const reason = NOT_CHECKED_INTERNAL;
     const targets: (RuleRef | undefined)[] = state.scoped.length ? state.scoped : [undefined];
     await writeAll(targets.map((ref) => decision({ ref, result: 'not_checked', reason })), budget);
-    console.warn(`validator: failed open on ${key} (${reason})`);
+    console.warn(`validator: failed open on ${key} (${cls})`);
     return { result: true };
   }
 

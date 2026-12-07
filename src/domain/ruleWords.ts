@@ -1,0 +1,129 @@
+/**
+ * THE wording of a rule: one source of truth for the condition phrase and the rule sentence, used by the validator's
+ * refusal, the evaluator's reasons, the resolvers and every Custom UI surface (static/ui imports this file at runtime,
+ * so it must stay pure: no imports, no Node APIs).
+ *
+ *   "When Amount is over $500, unless Customer plan is Enterprise, require 1 Finance approval before Pay refund."
+ *
+ * The UI renders `ruleParts` (text runs and tokens it can turn into inline editors); everything else joins the same
+ * parts into a string, so a wording change here changes every surface at once.
+ */
+
+export type WordOp = '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in';
+export type CondWords = { fieldId: string; fieldName: string; op: WordOp; value: number | string | string[] };
+export type RuleShape = {
+  conditions: CondWords[];
+  exceptions: CondWords[];
+  requirement: { group: string; minCount: number };
+  scope: { transitionName: string; issueTypeOrRequestType?: string };
+};
+
+/** Operators as words, in a clause: "Amount is over $500". */
+export const OP_WORDS: Record<WordOp, string> = {
+  '>': 'is over',
+  '>=': 'is at least',
+  '<': 'is under',
+  '<=': 'is at most',
+  '=': 'is',
+  '!=': 'is not',
+  in: 'is one of',
+};
+export const NUMERIC_WORD_OPS: WordOp[] = ['>', '>=', '<', '<='];
+
+// One formatter for every call: toLocaleString builds a new Intl formatter each time, which is slow in hot loops.
+const NUMBER_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+/** An amount field (its name contains "amount") reads as dollars. */
+export const isMoneyField = (fieldName: string) => /\bamount\b/i.test(fieldName);
+
+/** "$1,240" on an amount field, "1,240" otherwise; lists read "EU, UK". */
+export function valueWords(value: CondWords['value'], fieldName = ''): string {
+  if (Array.isArray(value)) return value.join(', ');
+  if (typeof value === 'number') {
+    const text = NUMBER_FORMAT.format(value);
+    return isMoneyField(fieldName) ? `$${text}` : text;
+  }
+  return String(value);
+}
+
+/** "Amount is over $500" */
+export const conditionWords = (c: CondWords) => `${c.fieldName} ${OP_WORDS[c.op]} ${valueWords(c.value, c.fieldName)}`;
+
+/** Conditions joined with "and" ('' when none): "Amount is over $500 and Customer plan is Enterprise". */
+export const conditionsWords = (list: CondWords[]) => list.map(conditionWords).join(' and ');
+
+/** Exceptions joined with "or": "Customer plan is Enterprise or Region is EU". */
+export const exceptionsWords = (list: CondWords[]) => list.map(conditionWords).join(' or ');
+
+/** "1 Finance approval before Pay refund", "2 Finance approvals before Pay refund" */
+export const requirementWords = (r: Pick<RuleShape, 'requirement' | 'scope'>) =>
+  `${r.requirement.minCount} ${r.requirement.group} approval${r.requirement.minCount === 1 ? '' : 's'} before ${r.scope.transitionName}`;
+
+/** Where a token sits in the rule, so the UI can put an inline editor on it. */
+export type Slot =
+  | { area: 'conditions' | 'exceptions'; index: number; part: 'field' | 'op' | 'value' }
+  | { area: 'count' | 'group' | 'transition' | 'type' };
+
+export type Part = { kind: 'text'; text: string } | { kind: 'token'; text: string; slot: Slot; numeric?: boolean };
+
+export type PartsOptions = {
+  /** Show the issue-type token even when the rule has none ("for any issue type"): the editable card. */
+  anyType?: boolean;
+};
+
+/**
+ * The rule sentence as parts. Punctuation is attached to the token before it by the renderer (a text part that starts
+ * with "," or "." follows its token without a space), so a wrapped line never starts with a comma.
+ */
+export function ruleParts(r: RuleShape, opts: PartsOptions = {}): Part[] {
+  const out: Part[] = [];
+  const text = (t: string) => out.push({ kind: 'text', text: t });
+  const token = (t: string, slot: Slot, numeric = false) => out.push({ kind: 'token', text: t, slot, ...(numeric ? { numeric } : {}) });
+  const cond = (area: 'conditions' | 'exceptions', c: CondWords, index: number) => {
+    token(c.fieldName, { area, index, part: 'field' });
+    text(' ');
+    token(OP_WORDS[c.op], { area, index, part: 'op' });
+    text(' ');
+    token(valueWords(c.value, c.fieldName), { area, index, part: 'value' }, typeof c.value === 'number');
+  };
+
+  if (r.conditions.length) {
+    text('When ');
+    r.conditions.forEach((c, i) => {
+      if (i > 0) text(' and ');
+      cond('conditions', c, i);
+    });
+  } else text('For every request');
+  if (r.exceptions.length) {
+    text(', unless ');
+    r.exceptions.forEach((c, i) => {
+      if (i > 0) text(' or ');
+      cond('exceptions', c, i);
+    });
+  }
+  text(', require ');
+  token(String(r.requirement.minCount), { area: 'count' }, true);
+  text(' ');
+  token(r.requirement.group, { area: 'group' });
+  text(` approval${r.requirement.minCount === 1 ? '' : 's'} before `);
+  token(r.scope.transitionName, { area: 'transition' });
+  const type = r.scope.issueTypeOrRequestType;
+  if (type) {
+    text(', for ');
+    token(type, { area: 'type' });
+    text(' only');
+  } else if (opts.anyType) {
+    text(', for ');
+    token('any issue type', { area: 'type' });
+  }
+  text('.');
+  return out;
+}
+
+/** The rule as one sentence of plain text (refusals, comments, tests, screen-reader labels). */
+export const ruleSentence = (r: RuleShape, opts?: PartsOptions) => ruleParts(r, opts).map((p) => p.text).join('');
+
+/** Stored reasons of decisions Rulebook couldn't check (the validator writes them; old rows are mapped to them). */
+export const NOT_CHECKED_INTERNAL = 'Not checked: Rulebook hit an internal error, so the transition was let through.';
+export const NOT_CHECKED_INVALID = "Not checked: the rule's saved data is invalid, so the transition was let through.";
+export const NOT_CHECKED_PLATFORM = "Not checked: Rulebook couldn't read this request from Jira just then, so it refused the transition. Try again.";

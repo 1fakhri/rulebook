@@ -14,10 +14,21 @@ export type CitationView = {
   version: number;
   /** Sentence number in that policy version, null when it can't be found. */
   n: number | null;
-  /** The cited sentence, '' when hidden. */
+  /** The (first) cited sentence, '' when hidden. */
   sentence: string;
+  /** Every cited sentence: numbers (null when not found) and texts ('' when hidden). */
+  ns: (number | null)[];
+  sentences: string[];
   /** The policy page id, only when visible. */
   pageId?: string;
+};
+
+/** A rule's structure for THE rule sentence (src/domain/ruleWords.ts); only sent when the caller can view its page. */
+export type RuleWordsView = {
+  conditions: { fieldId: string; fieldName: string; op: '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in'; value: number | string | string[] }[];
+  exceptions: { fieldId: string; fieldName: string; op: '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in'; value: number | string | string[] }[];
+  requirement: { group: string; minCount: number };
+  scope: { transitionName: string; issueTypeOrRequestType?: string };
 };
 
 export type ApprovalView = {
@@ -38,8 +49,13 @@ export type DecisionView = {
   issueKey: string;
   at: string;
   result: DecisionResultView;
-  /** The decision's reason; neutral ("Checked against A Rulebook policy v1 §3: blocked") when the page is hidden. */
+  /**
+   * The outcome clause read after the rule sentence ("No Finance approval found."), or a plain explanation when the
+   * decision wasn't checked; neutral ("Checked against A Rulebook policy v1 §3: blocked.") when the page is hidden.
+   */
   reason: string;
+  /** The rule, for THE rule sentence: only when the citation is visible. */
+  rule?: RuleWordsView;
   ruleId?: string;
   cite?: CitationView;
   /** Transition and group: only when the citation is visible (policy content). */
@@ -58,11 +74,10 @@ export type GovernedRuleView = {
   ruleId: string;
   cite: CitationView;
   minCount: number;
-  /** Transition, group and conditions: only when the caller can view the policy page (cite.visible). */
+  /** Transition, group and the rule itself: only when the caller can view the policy page (cite.visible). */
   transitionName?: string;
   group?: string;
-  /** "refund amounts over $500" ('' when the rule has no conditions). */
-  appliesTo?: string;
+  rule?: RuleWordsView;
 };
 
 export type IssueGovernance = {
@@ -90,6 +105,8 @@ export type PolicyRow = {
   version: number;
   inForce: boolean;
   activeRules: number;
+  /** Sentences of the shown version (in force, else the latest draft) that its rules cite, of all its sentences. */
+  coverage: { mapped: number; total: number };
   lastChange: string | null;
   decisions30d: number;
 };
@@ -112,11 +129,10 @@ export type PolicyRuleView = {
   version: number;
   n: number | null;
   sentence: string;
-  transitionName: string;
-  issueType?: string;
-  appliesTo: string;
-  unless: string;
-  requirement: string;
+  /** Every cited sentence. */
+  ns: (number | null)[];
+  sentences: string[];
+  rule: RuleWordsView;
 };
 
 export type PolicyRules = { policyId: string; rules: PolicyRuleView[] };

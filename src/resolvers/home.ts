@@ -1,4 +1,4 @@
-import { describeConditions } from '../domain/evaluate';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM } from '../domain/ruleWords';
 import type { Condition, Rule } from '../domain/rules';
 import { PlatformError } from '../platform/http';
 import type { ApprovalRequestMark } from '../platform/jira';
@@ -14,7 +14,7 @@ import {
 import type { Result } from './editorTypes';
 import type {
   ApprovalView, CheckView, CitationView, DecisionPage, DecisionResultView, DecisionView, FieldValueView, GovernedRuleView, IssueGovernance,
-  PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus,
+  PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus, RuleWordsView,
 } from './homeTypes';
 
 /**
@@ -88,10 +88,53 @@ function valueText(v: unknown, fieldName: string): string {
 }
 
 function citationView(rule: Pick<Rule, 'policyId' | 'version'>, c: Citation, pageId?: string): CitationView {
-  return { policyId: rule.policyId, policy: c.policy, visible: c.visible, version: rule.version, n: c.n, sentence: c.sentence, ...(c.visible && pageId ? { pageId } : {}) };
+  return {
+    policyId: rule.policyId, policy: c.policy, visible: c.visible, version: rule.version, n: c.n, sentence: c.sentence,
+    ns: c.ns, sentences: c.sentences, ...(c.visible && pageId ? { pageId } : {}),
+  };
 }
 
-const citeText = (c: Pick<CitationView, 'version' | 'n'>) => `v${c.version} §${c.n ?? '?'}`;
+const citeText = (c: Pick<CitationView, 'version' | 'ns'>) => `v${c.version} ${c.ns.map((n) => `§${n ?? '?'}`).join(' ')}`;
+
+/** The rule's structure for THE rule sentence (UI: RuleSentence). Only for callers who can view its page. */
+export function ruleWordsOf(r: Pick<Rule, 'conditions' | 'exceptions' | 'requirement' | 'scope'>): RuleWordsView {
+  const cond = (c: Condition) => ({ fieldId: c.fieldId, fieldName: c.fieldName, op: c.op, value: c.value });
+  return {
+    conditions: r.conditions.map(cond),
+    exceptions: r.exceptions.map(cond),
+    requirement: { group: r.requirement.group, minCount: r.requirement.minCount },
+    scope: { transitionName: r.scope.transitionName, ...(r.scope.issueTypeOrRequestType ? { issueTypeOrRequestType: r.scope.issueTypeOrRequestType } : {}) },
+  };
+}
+
+/**
+ * What a decision found, read after the rule sentence: "No Finance approval found.", "Didn't apply: …", or a plain
+ * explanation when Rulebook couldn't check. Old stored reasons ("Couldn't check: TypeError.") map to the same copy.
+ */
+export function outcomeClause(d: Pick<StoredDecision, 'result' | 'reason' | 'evidence'>, rule?: { requirement: { group: string; minCount: number } }): string {
+  const reason = (d.reason ?? '').trim();
+  if (/^Not checked:/.test(reason)) return reason;
+  if (d.result === 'not_checked') return /rule data is invalid/i.test(reason) ? NOT_CHECKED_INVALID : NOT_CHECKED_INTERNAL;
+  if (d.result === 'indeterminate') {
+    if (/^Couldn't check right now/i.test(reason) || !reason) return NOT_CHECKED_PLATFORM;
+    return `Not checked: ${reason.replace(/[.\s]+$/, '')}, so Rulebook refused the transition.`;
+  }
+  if (d.result === 'not_applicable') {
+    const cond = /condition "(.+)" is not met/.exec(reason);
+    if (cond) return `Didn't apply: “${cond[1]}” wasn't true.`;
+    const exc = /exception "(.+)"/.exec(reason);
+    if (exc) return `Didn't apply: the exception “${exc[1]}” matched.`;
+    return "Didn't apply to this request.";
+  }
+  if (!rule || (d.result !== 'block' && d.result !== 'pass')) return reason;
+  const { group, minCount } = rule.requirement;
+  const recorded = d.evidence?.approvals;
+  const parsed = /only (\d+) valid approval/.exec(reason);
+  const valid = recorded ? recorded.filter((a) => a.inGroup).length : parsed ? Number(parsed[1]) : d.result === 'pass' ? minCount : 0;
+  if (d.result === 'pass') return minCount === 1 ? `${group} approval found.` : `${Math.max(valid, minCount)} ${group} approvals found.`;
+  if (valid === 0) return `No ${group} approval found.`;
+  return `Only ${valid} of ${minCount} ${group} approvals found.`;
+}
 
 /**
  * Decision rows as the caller may see them: citations page-gated, reasons neutral when the page is hidden, approvals
@@ -122,12 +165,11 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
       const p = await citer.policy(rule.policyId);
       cite = citationView(rule, c, p.pageId);
     }
-    let reason = d.reason;
+    // Rule details (transition, group, field names, the rule) come only with a visible citation: they are policy content.
+    const shown = cite?.visible === true;
+    let reason = outcomeClause(d, shown ? rule : undefined);
     if (cite && !cite.visible) reason = `Checked against ${HIDDEN_POLICY} ${citeText(cite)}: ${RESULT_WORDS[d.result]}.`;
     else if (!cite && d.policyId && !(await citer.policy(d.policyId)).visible) reason = `Checked against ${HIDDEN_POLICY}: ${RESULT_WORDS[d.result]}.`;
-
-    // Rule details (transition, group, field names) come only with a visible citation: they are policy content.
-    const shown = cite?.visible === true;
     const fieldNames = new Map<string, string>();
     if (shown) for (const c of [...(rule?.conditions ?? []), ...(rule?.exceptions ?? [])] as Condition[]) fieldNames.set(c.fieldId, c.fieldName);
     const fieldValues: FieldValueView[] = Object.entries(d.evidence?.fieldValues ?? {})
@@ -155,7 +197,7 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
       reason,
       ...(d.ruleId ? { ruleId: d.ruleId } : {}),
       ...(cite ? { cite } : {}),
-      ...(rule && shown ? { transitionName: rule.scope.transitionName, group: rule.requirement.group } : {}),
+      ...(rule && shown ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, rule: ruleWordsOf(rule) } : {}),
       ...(d.actorAccountId && names[d.actorAccountId] ? { actor: names[d.actorAccountId] } : {}),
       approvals,
       fieldValues,
@@ -214,7 +256,7 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
       ruleId: rule.id,
       cite: citationView(rule, c, p.pageId),
       minCount: rule.requirement.minCount,
-      ...(c.visible ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, appliesTo: describeConditions(rule) } : {}),
+      ...(c.visible ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, rule: ruleWordsOf(rule) } : {}),
     });
   }
 
@@ -307,6 +349,23 @@ async function notCheckedCount(deps: HomeDeps, since: string, visiblePolicyIds: 
   return new Set(rows.filter((d) => visible.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size;
 }
 
+/** Sentences of the shown version (in force, else the latest draft) cited by that version's rules, of all its sentences. */
+async function coverageOf(
+  deps: HomeDeps, policyId: string, s: { activeVersion?: number | null; latestVersion?: number | null } | undefined,
+): Promise<{ mapped: number; total: number }> {
+  const version = s?.activeVersion ?? s?.latestVersion;
+  if (!version) return { mapped: 0, total: 0 };
+  const [v, rules] = await Promise.all([deps.repo.getVersion(policyId, version), deps.repo.listRules(policyId)]);
+  const ids = new Set((v?.sentences ?? []).map((x) => (x && typeof x === 'object' ? (x as { id?: unknown }).id : undefined)).filter((x): x is string => typeof x === 'string'));
+  const inForce = s?.activeVersion === version;
+  const mapped = new Set<string>();
+  for (const r of rules) {
+    if (r.version !== version || (inForce ? r.status !== 'active' : r.status === 'retired')) continue;
+    for (const id of r.sentenceIds) if (ids.has(id)) mapped.add(id);
+  }
+  return { mapped: mapped.size, total: ids.size };
+}
+
 async function focusOf(deps: HomeDeps, ruleId: string, visible: Set<string>): Promise<RuleFocus> {
   const rule = await deps.repo.findRule(ruleId);
   if (!rule) return { hidden: true };
@@ -334,9 +393,11 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
     console.warn(`home: not-checked count unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 
-  const policies: PolicyRow[] = visible.map((p) => {
+  const coverage = await Promise.all(visible.map((p) => coverageOf(deps, p.id, stats[p.id]).catch(() => ({ mapped: 0, total: 0 }))));
+  const policies: PolicyRow[] = visible.map((p, i) => {
     const s = stats[p.id];
     return {
+      coverage: coverage[i],
       id: p.id,
       title: p.title,
       pageId: p.pageId,
@@ -357,9 +418,6 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
   };
 }
 
-const conditionsText = (list: Condition[]) =>
-  list.map((c) => `${c.fieldName} ${c.op === 'in' ? 'is one of' : c.op === '!=' ? 'is not' : c.op === '=' ? 'is' : c.op} ${Array.isArray(c.value) ? c.value.join(', ') : valueText(c.value, c.fieldName)}`).join(' or ');
-
 /** The rules in force of one policy whose page the caller can view (else the generic refusal). */
 export async function getPolicyRules(input: Input, context: unknown, deps: HomeDeps): Promise<PolicyRules> {
   callerFrom(context as Record<string, any>);
@@ -372,18 +430,7 @@ export async function getPolicyRules(input: Input, context: unknown, deps: HomeD
   const rules: PolicyRuleView[] = [];
   for (const r of await deps.repo.listRules(policyId, 'active')) {
     const c = await citer.cite(r);
-    const { group, minCount } = r.requirement;
-    rules.push({
-      id: r.id,
-      version: r.version,
-      n: c.n,
-      sentence: c.sentence,
-      transitionName: r.scope.transitionName,
-      ...(r.scope.issueTypeOrRequestType ? { issueType: r.scope.issueTypeOrRequestType } : {}),
-      appliesTo: describeConditions(r),
-      unless: conditionsText(r.exceptions),
-      requirement: `${minCount > 1 ? `${minCount} ` : ''}${group} approval${minCount > 1 ? 's' : ''} before ${r.scope.transitionName}`,
-    });
+    rules.push({ id: r.id, version: r.version, n: c.n, sentence: c.sentence, ns: c.ns, sentences: c.sentences, rule: ruleWordsOf(r) });
   }
   rules.sort((a, b) => (a.n ?? 999) - (b.n ?? 999));
   return { policyId, rules };

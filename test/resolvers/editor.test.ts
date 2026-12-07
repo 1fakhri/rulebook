@@ -413,7 +413,7 @@ describe('draftWithoutRovo', () => {
     // The fixture's own refund sentence ("... before the refund is paid.") is outside the strict template.
     const needsHuman = (await repo.getVersion(policy.id, 1))!.needsHuman!;
     expect(out.needsHuman).toBe(needsHuman.length);
-    expect(needsHuman).toEqual([expect.stringContaining(`"${REFUND.text}": unrecognized words after "before"`)]);
+    expect(needsHuman).toEqual([expect.stringContaining(`"${REFUND.text.replace(/\.$/, '')}": unrecognized words after "before"`)]);
   });
 
   it("can't edit the page or not a project admin: refused before the limiter", async () => {
