@@ -292,17 +292,17 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    view: 'editor', name: 'edit-error', title: 'Inline edit refused', note: 'A value edit the server builder refuses: field-level error.',
+    view: 'editor', name: 'edit-error', title: 'Inline edit refused', note: 'An edit the server refuses: the card shows why, is not approvable and is not counted in Approve.',
     extension: editor(), storage: COACH_DISMISSED,
     responses: {
       getPolicyState: ok(S.drafts),
       updateRule: {
         ok: false,
-        error: "This rule can't be saved: approver count 25 is not between 1 and 20.",
-        fieldErrors: [{ path: 'requirement.minCount', message: 'approver count 25 is not between 1 and 20' }],
+        error: "This rule can't be saved: Finance has 2 members, so 3 approvals could never be given.",
+        fieldErrors: [{ path: 'requirement.minCount', message: 'Finance has 2 members' }],
       },
     },
-    after: (root) => editToken(root, 'Number of approvals', '25'),
+    after: (root) => editToken(root, 'Number of approvals', '3'),
   },
   {
     view: 'editor', name: 'approved', title: 'Approved (success Flag)', note: 'After "Approve 3 rules" on a first version: Flag bottom-left, rules in force.',

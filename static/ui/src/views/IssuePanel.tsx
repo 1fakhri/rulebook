@@ -116,7 +116,7 @@ function DecisionBody({ d, evidence, governed }: { d: DecisionView; evidence: bo
   const repeat = !!d.ruleId && governed.has(d.ruleId);
   return (
     <div className="rb-stack-100">
-      {d.cite && !repeat && <p className="rb-meta">{`${d.cite.policy} ${citation(d.cite)}`}</p>}
+      {d.cite?.visible && !repeat && <p className="rb-meta">{`${d.cite.policy} ${citation(d.cite)}`}</p>}
       {d.rule && !repeat ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
       {evidence && <Evidence d={d} />}
     </div>

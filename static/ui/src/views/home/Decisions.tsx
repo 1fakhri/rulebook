@@ -52,7 +52,7 @@ const toInput = (f: Filter, cursor?: string): DecisionFilterInput => ({
 function RuleCell({ d }: { d: DecisionView }) {
   return (
     <div className="rb-stack-050">
-      <span className="rb-meta">{d.cite ? `${d.cite.policy} ${citation(d.cite)}` : 'Not matched to a rule'}</span>
+      {d.cite?.visible !== false && <span className="rb-meta">{d.cite ? `${d.cite.policy} ${citation(d.cite)}` : 'Not matched to a rule'}</span>}
       {d.rule ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
     </div>
   );
