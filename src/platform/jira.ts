@@ -125,15 +125,39 @@ export async function visibleIssueKeys(keys: string[]): Promise<Set<string>> {
   const wanted = [...new Set(keys.filter((k) => ISSUE_KEY.test(k)))];
   if (wanted.length === 0) return new Set();
   if (wanted.length > MAX_VISIBILITY_KEYS) throw new PlatformError(0, 'visibleIssueKeys', 'TRUNCATED');
-  const res = await jiraPost('user', route`/rest/api/3/search/jql`, {
-    jql: `key in (${wanted.join(', ')})`,
-    fields: ['key'],
-    maxResults: MAX_VISIBILITY_KEYS,
-  });
+  const asked = new Set(wanted);
+  const search = (list: string[]) =>
+    jiraPost('user', route`/rest/api/3/search/jql`, {
+      // Quoted keys: an unquoted key whose project was deleted or renamed is a JQL syntax-level error on some sites.
+      jql: `key in (${list.map((k) => `"${k}"`).join(', ')})`,
+      fields: ['key'],
+      maxResults: MAX_VISIBILITY_KEYS,
+    });
+  let res = await search(wanted);
+  if (res.status === 400 && wanted.length > 1) {
+    // Jira answers 200 with the visible issues when at least one key resolves, and 400 when none does. Some sites
+    // still answer 400 naming a key that no longer exists (deleted project): retry ONCE without the keys it names,
+    // so one deleted project doesn't empty the whole page. Fail closed: anything else is "none visible".
+    const named = unknownKeysIn(await res.json().catch(() => ({})), asked);
+    const rest = wanted.filter((k) => !named.has(k));
+    if (named.size === 0 || rest.length === 0) return new Set();
+    res = await search(rest);
+  }
   if (res.status === 400) return new Set();
   const body = await okJson<{ issues?: { key?: unknown }[] }>(res, 'visibleIssueKeys');
-  const asked = new Set(wanted);
   return new Set((body.issues ?? []).map((i) => i.key).filter((k): k is string => typeof k === 'string' && asked.has(k)));
+}
+
+/** Asked keys that a JQL 400 names in its error messages ("An issue with key 'X-1' does not exist ..."). */
+function unknownKeysIn(body: unknown, asked: Set<string>): Set<string> {
+  const msgs = (body as { errorMessages?: unknown })?.errorMessages;
+  const out = new Set<string>();
+  if (!Array.isArray(msgs)) return out;
+  for (const m of msgs.slice(0, 50)) {
+    if (typeof m !== 'string') continue;
+    for (const hit of m.matchAll(/['"]([A-Z][A-Z0-9_]*-\d+)['"]/g)) if (asked.has(hit[1])) out.add(hit[1]);
+  }
+  return out;
 }
 
 /** The caller's display name (`/myself`, as the user). */

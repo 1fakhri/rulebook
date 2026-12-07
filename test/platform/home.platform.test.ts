@@ -34,7 +34,7 @@ describe('visibleIssueKeys (one JQL search as the caller)', () => {
     const [path, init] = asUser.requestJira.mock.calls[0];
     expect(path).toBe('/rest/api/3/search/jql');
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body)).toEqual({ jql: 'key in (PAY-1, PAY-2)', fields: ['key'], maxResults: 100 });
+    expect(JSON.parse(init.body)).toEqual({ jql: 'key in ("PAY-1", "PAY-2")', fields: ['key'], maxResults: 100 });
   });
 
   it('400 (none visible) is an empty set; other failures throw; nothing valid sends nothing', async () => {
@@ -45,6 +45,36 @@ describe('visibleIssueKeys (one JQL search as the caller)', () => {
     asUser.requestJira.mockClear();
     expect((await visibleIssueKeys(['nope'])).size).toBe(0);
     expect(asUser.requestJira).not.toHaveBeenCalled();
+  });
+});
+
+describe('visibleIssueKeys: a key from a deleted project', () => {
+  it('a 400 naming an unknown key retries ONCE without it, so the rest of the page survives', async () => {
+    asUser.requestJira
+      .mockResolvedValueOnce(ok({ errorMessages: ["An issue with key 'GONE-7' does not exist for field 'key'."] }, 400))
+      .mockResolvedValueOnce(ok({ issues: [{ key: 'PAY-1' }] }));
+    const out = await visibleIssueKeys(['PAY-1', 'GONE-7', 'PAY-2']);
+    expect([...out]).toEqual(['PAY-1']);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(asUser.requestJira.mock.calls[1][1].body).jql).toBe('key in ("PAY-1", "PAY-2")');
+  });
+
+  it('a 400 that names no asked key, or names them all, is "none visible" with no retry', async () => {
+    asUser.requestJira.mockResolvedValueOnce(ok({ errorMessages: ['Issue does not exist or you do not have permission to see it.'] }, 400));
+    expect((await visibleIssueKeys(['PAY-1', 'PAY-2'])).size).toBe(0);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(1);
+    asUser.requestJira.mockReset();
+    asUser.requestJira.mockResolvedValueOnce(ok({ errorMessages: ["'PAY-1' and 'PAY-2' do not exist"] }, 400));
+    expect((await visibleIssueKeys(['PAY-1', 'PAY-2'])).size).toBe(0);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second 400 after the retry is still "none visible" (fail closed)', async () => {
+    asUser.requestJira
+      .mockResolvedValueOnce(ok({ errorMessages: ["An issue with key 'GONE-7' does not exist"] }, 400))
+      .mockResolvedValueOnce(ok({ errorMessages: [] }, 400));
+    expect((await visibleIssueKeys(['PAY-1', 'GONE-7'])).size).toBe(0);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(2);
   });
 });
 

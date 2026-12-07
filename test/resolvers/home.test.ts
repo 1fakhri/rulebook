@@ -182,6 +182,11 @@ describe('getIssueGovernance', () => {
     expect(visible).toMatchObject({ transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'refund amounts over $500' });
     const hidden = out.governedBy.find((g) => g.ruleId === R2.id)!;
     expect(hidden.cite).toEqual({ policyId: HIDDEN.id, policy: HIDDEN_POLICY, visible: false, version: 1, n: N_EXEMPT, sentence: '' });
+    // Policy content stays out of a hidden rule: no transition, group or conditions.
+    expect(hidden.transitionName).toBeUndefined();
+    expect(hidden.group).toBeUndefined();
+    expect(hidden.appliesTo).toBeUndefined();
+    expect(JSON.stringify(hidden)).not.toMatch(/Legal|Approve/);
     expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
     expect(JSON.stringify(out)).not.toContain(EXEMPT.text);
   });
@@ -206,7 +211,7 @@ describe('getIssueGovernance', () => {
     expect(block.reason).toContain('only 0 valid approvals');
     expect(block.cite?.policy).toBe('Refund policy');
     expect(block.approvals).toEqual([{ displayName: 'Dana Cho', at: minutesAgo(45), inGroup: false }]);
-    expect(block.fieldValues).toEqual([{ name: 'Refund amount', value: '$750' }, { name: 'Customer tier', value: 'Standard' }]);
+    expect(block.fieldValues).toEqual([{ id: 'customfield_amount', name: 'Refund amount', value: '$750' }, { id: 'customfield_tier', name: 'Customer tier', value: 'Standard' }]);
     expect(block.actor).toBe('Lee Lead');
     expect(hidden.reason).toBe(`Checked against ${HIDDEN_POLICY} v1 §${N_EXEMPT}: passed.`);
     expect(JSON.stringify(out)).not.toContain(SECRET_REASON);
@@ -252,7 +257,8 @@ describe('getIssueGovernance', () => {
 });
 
 describe('requestApproval', () => {
-  const TEXT = `Rulebook: Finance approval is needed before Pay refund (Refund policy v1 §${N_REFUND}). Requested by Lee Lead.`;
+  // Ruling: the comment never names the policy, even when the caller can view its page.
+  const TEXT = `Rulebook: Finance approval is needed before Pay refund (${HIDDEN_POLICY_LOWER} v1 §${N_REFUND}). Requested by Lee Lead.`;
 
   it("refuses an issue the caller can't view before any store read", async () => {
     const { deps, calls, posts } = await setup({ canViewIssue: false, decisions: BLOCKED });
@@ -266,12 +272,14 @@ describe('requestApproval', () => {
     const out = await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
     expect(out).toEqual({ posted: true, message: 'Asked for Finance approval in a comment on PAY-1.' });
     expect(posts).toEqual([{ issueKey: 'PAY-1', text: TEXT, ruleId: R1.id }]);
+    expect(posts[0].text).not.toContain('Refund policy');
   });
 
   it("names no policy when the caller can't view its page", async () => {
     const hiddenBlock = decision({ at: minutesAgo(5), policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON });
     const { deps, posts } = await setup({ decisions: [hiddenBlock] });
-    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    const out = await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.message).toBe('Asked for approval in a comment on PAY-1.');
     expect(posts[0].text).toBe(`Rulebook: Legal approval is needed before Approve (${HIDDEN_POLICY_LOWER} v1 §${N_EXEMPT}). Requested by Lee Lead.`);
     expect(posts[0].text).not.toContain('Secret');
   });
@@ -335,6 +343,19 @@ describe('listPolicies', () => {
     expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
     expect(viewChecks.sort()).toEqual(['1001', '2002']);
     expect(out.truncated).toBe(false);
+    expect(out.anyPolicies).toBe(true);
+  });
+
+  it('anyPolicies: true when only hidden policies exist (no titles), false on an empty site', async () => {
+    const hiddenOnly = await setup({ rules: [] });
+    (hiddenOnly.deps.canViewPage as ReturnType<typeof vi.fn>).mockImplementation(async () => false);
+    const out = await listPolicies({}, CONTEXT, hiddenOnly.deps);
+    expect(out.policies).toEqual([]);
+    expect(out.anyPolicies).toBe(true);
+    expect(JSON.stringify(out)).not.toMatch(/Secret vendor policy|Refund policy/);
+    const empty = new MemoryRepo(() => new Date(NOW));
+    const none = await listPolicies({}, CONTEXT, { ...hiddenOnly.deps, repo: empty });
+    expect(none.anyPolicies).toBe(false);
   });
 
   it('gives version, rules in force, last change and decisions in the last 30 days', async () => {
@@ -435,9 +456,46 @@ describe('listDecisions (audit)', () => {
     expect(byPolicy.decisions.map((d) => d.at)).toEqual([daysAgo(3), daysAgo(20)]);
   });
 
+  it('a hidden rule shows no transition, group, approver group or field names (raw field ids only)', async () => {
+    const { deps } = await setup({
+      decisions: [decision({
+        at: daysAgo(1), policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON,
+        evidence: {
+          fieldValues: { customfield_amount: 750 }, approverAccountIds: [DANA], timestamps: {},
+          approvals: [{ accountId: DANA, displayName: 'Dana Cho', at: daysAgo(1.1), inGroup: true }],
+        },
+      })],
+    });
+    const [d] = (await listDecisions({}, CONTEXT, deps)).decisions;
+    expect(d.cite?.visible).toBe(false);
+    expect(d.transitionName).toBeUndefined();
+    expect(d.group).toBeUndefined();
+    expect(d.approvals).toEqual([{ displayName: 'Dana Cho', at: daysAgo(1.1), inGroup: true }]);
+    expect(d.fieldValues).toEqual([{ id: 'customfield_amount', name: 'customfield_amount', value: '750' }]);
+    expect(JSON.stringify(d)).not.toMatch(/Legal|Approve|Refund amount|Secret/);
+  });
+
+  it('a decision whose rule is gone (cite missing) shows no rule details either', async () => {
+    const { deps } = await setup({
+      decisions: [decision({ at: daysAgo(1), ruleId: 'rule-deleted', evidence: { fieldValues: { customfield_amount: 750 }, approverAccountIds: [], timestamps: {} } })],
+    });
+    const [d] = (await listDecisions({}, CONTEXT, deps)).decisions;
+    expect(d.cite).toBeUndefined();
+    expect(d.transitionName).toBeUndefined();
+    expect(d.fieldValues).toEqual([{ id: 'customfield_amount', name: 'customfield_amount', value: '750' }]);
+  });
+
+  it("a policyId filter for a page the caller can't view is refused like a missing policy, before any row is read", async () => {
+    const { deps, calls, searches } = await setup({ decisions: [decision({ at: daysAgo(1), policyId: HIDDEN.id, ruleId: R2.id })] });
+    await expect(listDecisions({ policyId: HIDDEN.id }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    await expect(listDecisions({ policyId: 'no-such-policy' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect(calls).not.toContain('listDecisions');
+    expect(searches).toEqual([]);
+  });
+
   it('nothing to show makes no search; a forged cursor is refused', async () => {
     const { deps, searches } = await setup();
-    expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], nextCursor: null });
+    expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], scanned: 0, nextCursor: null });
     expect(searches).toEqual([]);
     await expect(listDecisions({ cursor: 'not-a-cursor' }, CONTEXT, deps)).rejects.toThrow(HomeInputError);
   });

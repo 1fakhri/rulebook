@@ -65,7 +65,8 @@ export function Home({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const [preset, setPreset] = useState<DecisionFilterInput>({});
-  const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
+  const onConsent = useCallback(() => setNeedsAccess(true), []);
+  const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const focusRuleId = host.ruleParam;
 
   const load = useCallback(async () => {
@@ -83,7 +84,9 @@ export function Home({ host }: { host: Host }) {
   }, [load]);
 
   const current = NAV.find((n) => n.id === view)!;
-  const firstRun = list !== null && list.policies.length === 0 && !list.truncated;
+  // First run only on an empty site: no policy at all (viewable or not) and no sample. Otherwise the nav stays, so a
+  // caller who can't view any policy still reaches Decisions.
+  const firstRun = list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
   let body: JSX.Element;
   if (needsAccess) body = <NeedsAccess onRetry={() => void load()} />;
@@ -144,9 +147,9 @@ export function Home({ host }: { host: Host }) {
               />
             </>
           )}
-          {view === 'decisions' && <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={() => setNeedsAccess(true)} />}
+          {view === 'decisions' && <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={onConsent} />}
           {view === 'try' && <TryYourOwn />}
-          {view === 'settings' && <Settings host={host} sample={sample} onConsent={() => setNeedsAccess(true)} />}
+          {view === 'settings' && <Settings host={host} sample={sample} onConsent={onConsent} />}
         </div>
       </div>
     );

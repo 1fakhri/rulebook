@@ -30,7 +30,8 @@ export type ApprovalView = {
   inGroup?: boolean;
 };
 
-export type FieldValueView = { name: string; value: string };
+/** A field value used by a decision: `name` is the field id when the policy page is hidden. */
+export type FieldValueView = { id: string; name: string; value: string };
 
 export type DecisionView = {
   id: string;
@@ -41,6 +42,7 @@ export type DecisionView = {
   reason: string;
   ruleId?: string;
   cite?: CitationView;
+  /** Transition and group: only when the citation is visible (policy content). */
   transitionName?: string;
   group?: string;
   /** Who made the transition (display name), when known. */
@@ -55,11 +57,12 @@ export type CheckView = { at: string; result: DecisionResultView; decisions: Dec
 export type GovernedRuleView = {
   ruleId: string;
   cite: CitationView;
-  transitionName: string;
-  group: string;
   minCount: number;
+  /** Transition, group and conditions: only when the caller can view the policy page (cite.visible). */
+  transitionName?: string;
+  group?: string;
   /** "refund amounts over $500" ('' when the rule has no conditions). */
-  appliesTo: string;
+  appliesTo?: string;
 };
 
 export type IssueGovernance = {
@@ -72,7 +75,7 @@ export type IssueGovernance = {
   /** Older checks, newest first (at most 20 decisions in all, with the last check). */
   history: CheckView[];
   canRequestApproval: boolean;
-  /** What "Request approval" asks for, when it is offered. */
+  /** What "Request approval" asks for, when it is offered and the caller can view the policy page. */
   request?: { group: string; transitionName: string };
 };
 
@@ -99,6 +102,8 @@ export type PolicyList = {
   notChecked30d: number;
   /** More policies exist than the 50 listed. */
   truncated: boolean;
+  /** Whether any policy exists on the site, viewable or not (no titles): decides the first-run screen. */
+  anyPolicies: boolean;
   focus?: RuleFocus;
 };
 
@@ -118,6 +123,8 @@ export type PolicyRules = { policyId: string; rules: PolicyRuleView[] };
 
 export type DecisionPage = {
   decisions: DecisionView[];
+  /** How many logged decisions this page looked at, before rows on issues the caller can't view were dropped. */
+  scanned: number;
   /** Pass back as `cursor` for the next page; null at the end. */
   nextCursor: string | null;
 };

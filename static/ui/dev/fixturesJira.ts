@@ -28,12 +28,14 @@ const cite = (n: number, visible = true): CitationView => ({
 });
 
 const governed = (visible = true): GovernedRuleView[] => [
-  { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'amounts over $500' },
+  visible
+    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'amounts over $500' }
+    : { ruleId: 'r-refund-500-v2', cite: cite(2, visible), minCount: 1 },
 ];
 
 const FIELDS = [
-  { name: 'Amount', value: '$1,240' },
-  { name: 'Customer plan', value: 'Standard' },
+  { id: 'customfield_10050', name: 'Amount', value: '$1,240' },
+  { id: 'customfield_10051', name: 'Customer plan', value: 'Standard' },
 ];
 
 function decision(over: Partial<DecisionView> & Pick<DecisionView, 'id' | 'at' | 'result'>): DecisionView {
@@ -95,11 +97,13 @@ const HIDDEN_PANEL = panel({
   governedBy: governed(false),
   lastCheck: {
     ...blockedCheck,
-    decisions: blockedCheck.decisions.map((d) => ({ ...d, cite: cite(2, false), reason: 'Checked against A Rulebook policy v2 §2: blocked.' })),
+    decisions: blockedCheck.decisions.map((d) => ({
+      ...d, cite: cite(2, false), reason: 'Checked against A Rulebook policy v2 §2: blocked.', transitionName: undefined, group: undefined,
+      fieldValues: FIELDS.map((f) => ({ ...f, name: f.id })),
+    })),
   },
   history: [],
   canRequestApproval: true,
-  request: { group: 'Finance', transitionName: 'Pay refund' },
 });
 
 const issuePanel = { type: 'jira:issuePanel', issue: { key: 'RFS-118', id: '10118', type: 'Refund request' }, project: { key: 'RFS', id: '10000' } };
@@ -114,7 +118,9 @@ const POLICIES: PolicyList = {
   ],
   notChecked30d: 0,
   truncated: false,
+  anyPolicies: true,
 };
+const NO_POLICIES: PolicyList = { policies: [], notChecked30d: 0, truncated: false, anyPolicies: false };
 const RULES: PolicyRules = {
   policyId: POLICY_ID,
   rules: [
@@ -144,7 +150,8 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
     ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined } : {}),
   });
 });
-const page = (rows: DecisionView[], nextCursor: string | null = null): Result<DecisionPage> => ok({ decisions: rows, nextCursor });
+const page = (rows: DecisionView[], nextCursor: string | null = null, scanned = 50): Result<DecisionPage> =>
+  ok({ decisions: rows, nextCursor, scanned: nextCursor ? scanned : rows.length });
 const decisionsBy: Responder = (p) => {
   const rows = ROWS.filter((r) => (!p.result || r.result === p.result) && (!p.policyId || r.cite?.policyId === p.policyId));
   return page(rows, p.result ? null : 'next');
@@ -237,11 +244,11 @@ export const JIRA_SCENARIOS: Scenario[] = [
   { ...base, view: 'home', name: 'loading', title: 'Loading', note: 'Nav and table skeletons.', extension: home(), responses: homeResponses({ listPolicies: 'pending' }) },
   {
     ...base, view: 'home', name: 'first-run', title: 'First run (onboarding)', note: 'No policies, no sample: two paths, full width.',
-    extension: home(), responses: homeResponses({ listPolicies: ok({ policies: [], notChecked30d: 0, truncated: false }), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
+    extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
   },
   {
-    ...base, view: 'home', name: 'first-run-sample-ready', title: 'First run, sample ready', note: 'The sample exists; no policy turned into rules yet.',
-    extension: home(), responses: homeResponses({ listPolicies: ok({ policies: [], notChecked30d: 0, truncated: false }) }),
+    ...base, view: 'home', name: 'policies-none-visible', title: 'Policies exist, none viewable', note: 'Not first run: the nav stays so Decisions is reachable.',
+    extension: home(), responses: homeResponses({ listPolicies: ok({ ...NO_POLICIES, anyPolicies: true }), sampleStatus: ok({ state: 'not_set_up' }) }),
   },
   { ...base, view: 'home', name: 'policies', title: 'Policies', note: 'Policies table.', extension: home(), responses: homeResponses() },
   {
@@ -274,6 +281,11 @@ export const JIRA_SCENARIOS: Scenario[] = [
   {
     ...base, view: 'home', name: 'decisions-empty', title: 'Decisions, empty', note: 'No decisions yet.',
     extension: home(), responses: homeResponses({ listDecisions: page([]) }),
+    after: (root) => click(root, 'Decisions'),
+  },
+  {
+    ...base, view: 'home', name: 'decisions-hidden-newest', title: 'Decisions, newest all hidden', note: "The newest 200 are all on requests the caller can't view: honest state + Load older.",
+    extension: home(), responses: homeResponses({ listDecisions: page([], 'next') }),
     after: (root) => click(root, 'Decisions'),
   },
   {

@@ -124,16 +124,18 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
     if (cite && !cite.visible) reason = `Checked against ${HIDDEN_POLICY} ${citeText(cite)}: ${RESULT_WORDS[d.result]}.`;
     else if (!cite && d.policyId && !(await citer.policy(d.policyId)).visible) reason = `Checked against ${HIDDEN_POLICY}: ${RESULT_WORDS[d.result]}.`;
 
+    // Rule details (transition, group, field names) come only with a visible citation: they are policy content.
+    const shown = cite?.visible === true;
     const fieldNames = new Map<string, string>();
-    for (const c of [...(rule?.conditions ?? []), ...(rule?.exceptions ?? [])] as Condition[]) fieldNames.set(c.fieldId, c.fieldName);
+    if (shown) for (const c of [...(rule?.conditions ?? []), ...(rule?.exceptions ?? [])] as Condition[]) fieldNames.set(c.fieldId, c.fieldName);
     const fieldValues: FieldValueView[] = Object.entries(d.evidence?.fieldValues ?? {})
       .slice(0, 10)
       .map(([id, v]) => {
         const name = fieldNames.get(id) ?? id;
-        return { name, value: valueText(v, name) };
+        return { id, name, value: valueText(v, name) };
       });
 
-    const group = rule?.requirement.group;
+    const group = shown ? rule?.requirement.group : undefined;
     const approvals: ApprovalView[] = d.evidence?.approvals
       ? d.evidence.approvals.slice(0, 20).map((a) => ({
           displayName: a.displayName || 'A Jira user',
@@ -151,7 +153,7 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
       reason,
       ...(d.ruleId ? { ruleId: d.ruleId } : {}),
       ...(cite ? { cite } : {}),
-      ...(rule ? { transitionName: rule.scope.transitionName, group: rule.requirement.group } : {}),
+      ...(rule && shown ? { transitionName: rule.scope.transitionName, group: rule.requirement.group } : {}),
       ...(d.actorAccountId && names[d.actorAccountId] ? { actor: names[d.actorAccountId] } : {}),
       approvals,
       fieldValues,
@@ -209,15 +211,14 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
     governedBy.push({
       ruleId: rule.id,
       cite: citationView(rule, c, p.pageId),
-      transitionName: rule.scope.transitionName,
-      group: rule.requirement.group,
       minCount: rule.requirement.minCount,
-      appliesTo: describeConditions(rule),
+      ...(c.visible ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, appliesTo: describeConditions(rule) } : {}),
     });
   }
 
   const checks = groupChecks(await decisionViews(deps, rows, citer));
   const blocking = await blockingRule(deps, rows, projectKey);
+  const blockingShown = blocking ? (await citer.policy(blocking.policyId)).visible : false;
   return {
     issueKey,
     projectKey,
@@ -226,7 +227,7 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
     lastCheck: checks[0] ?? null,
     history: checks.slice(1),
     canRequestApproval: blocking !== null,
-    ...(blocking ? { request: { group: blocking.requirement.group, transitionName: blocking.scope.transitionName } } : {}),
+    ...(blocking && blockingShown ? { request: { group: blocking.requirement.group, transitionName: blocking.scope.transitionName } } : {}),
   };
 }
 
@@ -260,14 +261,16 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
   }
 
   try {
-    const c = await policyCiter(deps).cite(rule);
+    const citer = policyCiter(deps);
+    const c = await citer.cite(rule);
     const name = await deps.getMyDisplayName();
     const { group } = rule.requirement;
+    // Ruling: the comment never names the policy. Comment readers are issue viewers, not necessarily page viewers.
     const text =
       `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
-      `(${c.visible ? c.policy : HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
+      `(${HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
     await deps.postApprovalRequest(issueKey, text, rule.id);
-    return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };
+    return { posted: true, message: c.visible ? `Asked for ${group} approval in a comment on ${issueKey}.` : `Asked for approval in a comment on ${issueKey}.` };
   } catch (e) {
     await deps.repo.refundLimit(bucket, ws).catch(() => {});
     if (e instanceof PlatformError && (e.status === 401 || e.status === 403)) throw new HomeInputError(CANT_COMMENT_MESSAGE);
@@ -345,6 +348,7 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
     policies,
     notChecked30d,
     truncated,
+    anyPolicies: all.length > 0,
     ...(focusRuleId ? { focus: await focusOf(deps, focusRuleId, ids) } : {}),
   };
 }
@@ -414,12 +418,17 @@ export async function listDecisions(input: Input, context: unknown, deps: HomeDe
   const to = isoOf(input?.to);
   const before = decodeCursor(input?.cursor);
   await deps.prepare?.();
+  if (policyId) {
+    // Filtering by a policy the caller can't see would reveal which issues it governs: refused like any hidden policy.
+    const policy = await deps.repo.getPolicy(policyId);
+    if (!policy || !(await deps.canViewPage(policy.pageId).catch(() => false))) throw new AuthzError();
+  }
   const rows = await deps.repo.listDecisions({ policyId, result, from, to, before, limit: DECISION_PAGE });
   // ONE search as the caller for the whole page; rows on issues they can't view are dropped here.
   const visible = rows.length ? await deps.visibleIssueKeys(rows.map((d) => d.issueKey)) : new Set<string>();
   const kept = rows.filter((d) => visible.has(d.issueKey));
   const decisions = await decisionViews(deps, kept, policyCiter(deps));
-  return { decisions, nextCursor: rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null };
+  return { decisions, scanned: rows.length, nextCursor: rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -106,6 +106,18 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
     if (opening && (!state || 'error' in state)) void loadRules(id);
   };
 
+  if (list.policies.length === 0) {
+    return (
+      <div className="rb-empty rb-stack-100">
+        <h3 className="rb-section-title">No policies you can view</h3>
+        <p className="rb-p">
+          Rulebook has policies on this site, but their Confluence pages aren't shared with you. Decisions on requests you can view are
+          still listed under Decisions. Ask a policy owner to share the page.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="rb-stack-200">
       {list.notChecked30d > 0 && (
@@ -132,7 +144,8 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
               <th scope="col">Version</th>
               <th scope="col" className="rb-num-col">Rules in force</th>
               <th scope="col">Last change</th>
-              <th scope="col" className="rb-num-col">Decisions, 30 days</th>
+              <th scope="col" className="rb-num-col">Decisions, 30 days (site-wide)</th>
+              <th scope="col">Policy page</th>
             </tr>
           </thead>
           <tbody>
@@ -157,11 +170,23 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
                     </td>
                     <td data-label="Rules in force" className="rb-num-col rb-num">{p.activeRules}</td>
                     <td data-label="Last change">{p.lastChange ? shortDate(p.lastChange) : <span className="rb-subtlest">–</span>}</td>
-                    <td data-label="Decisions, 30 days" className="rb-num-col rb-num">{p.decisions30d}</td>
+                    <td data-label="Decisions, 30 days (site-wide)" className="rb-num-col rb-num">{p.decisions30d}</td>
+                    <td data-label="Policy page">
+                      <a
+                        className="rb-link"
+                        href={`${host.siteUrl ?? ''}/wiki/pages/viewpage.action?pageId=${encodeURIComponent(p.pageId)}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openConfluencePage(host, p.pageId);
+                        }}
+                      >
+                        Open page<span className="rb-visually-hidden">: {p.title}</span>
+                      </a>
+                    </td>
                   </tr>
                   {isOpen && (
                     <tr className="rb-tr-detail">
-                      <td colSpan={6} id={`rb-rules-${p.id}`}>
+                      <td colSpan={7} id={`rb-rules-${p.id}`}>
                         <RuleList
                           host={host}
                           policy={p}

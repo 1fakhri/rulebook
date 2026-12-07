@@ -36,7 +36,12 @@ export function ruleIdFrom(...sources: (string | undefined | null)[]): string | 
   for (const s of sources) {
     if (!s) continue;
     const m = /[#?&]rule=([^&#]+)/.exec(s.startsWith('#') || s.startsWith('?') ? s : `#${s.split('#')[1] ?? ''}`);
-    const id = m ? decodeURIComponent(m[1]) : undefined;
+    let id: string | undefined;
+    try {
+      id = m ? decodeURIComponent(m[1]) : undefined;
+    } catch {
+      id = undefined; // malformed escape ("%E0%A4%A"): no focus, never a crash
+    }
     if (id && RULE_ID.test(id)) return id;
   }
   return undefined;

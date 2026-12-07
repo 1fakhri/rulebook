@@ -56,11 +56,15 @@ function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleV
                 <span>{g.cite.sentence}</span>
               </blockquote>
             )}
-            <p className="rb-meta">
-              {g.minCount > 1 ? `${g.minCount} ` : ''}
-              {g.group} approval{g.minCount > 1 ? 's' : ''} before {g.transitionName}
-              {g.appliesTo ? ` for ${g.appliesTo}` : ''}
-            </p>
+            {g.group && g.transitionName ? (
+              <p className="rb-meta">
+                {g.minCount > 1 ? `${g.minCount} ` : ''}
+                {g.group} approval{g.minCount > 1 ? 's' : ''} before {g.transitionName}
+                {g.appliesTo ? ` for ${g.appliesTo}` : ''}
+              </p>
+            ) : (
+              <p className="rb-meta">The rule's details are on a policy page you can't view.</p>
+            )}
           </li>
         ))}
       </ul>
@@ -96,7 +100,7 @@ function Evidence({ d }: { d: DecisionView }) {
           <dd>
             <ul className="rb-plain-list rb-stack-050">
               {d.fieldValues.map((f) => (
-                <li key={f.name}>
+                <li key={f.id}>
                   <span className="rb-meta-inline">{f.name}: </span>
                   <span className="rb-num">{f.value}</span>
                 </li>
@@ -256,8 +260,8 @@ export function IssuePanel({ host }: { host: Host }) {
     );
   }
 
+  const group = data.request?.group;
   const request = async () => {
-    if (!data.request) return;
     setBusy(true);
     setRequestError(null);
     const res = await safe(api.requestApproval(issueKey));
@@ -266,9 +270,9 @@ export function IssuePanel({ host }: { host: Host }) {
       setRequestError(res.error);
       return;
     }
-    setRequested({ group: data.request.group, message: res.data.message });
+    setRequested({ group: group ?? '', message: res.data.message });
     try {
-      showFlag({ id: `rulebook-request-${Date.now()}`, type: 'success', title: `${data.request.group} approval requested`, description: res.data.message, isAutoDismiss: true });
+      showFlag({ id: `rulebook-request-${Date.now()}`, type: 'success', title: group ? `${group} approval requested` : 'Approval requested', description: res.data.message, isAutoDismiss: true });
     } catch {
       // the inline confirmation below still shows
     }
@@ -291,12 +295,12 @@ export function IssuePanel({ host }: { host: Host }) {
         ) : (
           <p className="rb-meta">
             No decision yet. Rulebook checks this request when someone moves it
-            {data.governedBy[0] ? ` to ${data.governedBy[0].transitionName}` : ''}.
+            {data.governedBy[0]?.transitionName ? ` through ${data.governedBy[0].transitionName}` : ''}.
           </p>
         )}
       </section>
 
-      {data.canRequestApproval && data.request && (
+      {data.canRequestApproval && (
         <div className="rb-stack-100">
           {requested ? (
             <p className="rb-row rb-row--tight rb-confirm" role="status">
@@ -306,7 +310,7 @@ export function IssuePanel({ host }: { host: Host }) {
           ) : (
             <div className="rb-row">
               <Button appearance="primary" isLoading={busy} onClick={() => void request()}>
-                Request {data.request.group} approval
+                {group ? `Request ${group} approval` : 'Request approval'}
               </Button>
               <span className="rb-meta">Adds a comment to {issueKey} naming the rule.</span>
             </div>
