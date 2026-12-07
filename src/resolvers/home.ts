@@ -56,6 +56,8 @@ export const NOT_BLOCKED_MESSAGE = "Rulebook hasn't refused a transition on this
 export const RULE_GONE_MESSAGE = 'The rule that refused this request is no longer in force.';
 export const ALREADY_REQUESTED_MESSAGE = 'Approval was already requested on this request in the last 10 minutes.';
 export const HIDDEN_POLICY_LOWER = 'a Rulebook policy';
+export const HIDDEN_RULE_MESSAGE =
+  "The rule that refused this request is on a policy page you can't view, so Rulebook can't ask for its approval for you. Ask the policy owner.";
 export const CANT_COMMENT_MESSAGE = "You can't comment on this request, so Rulebook couldn't ask for approval. Ask someone who can.";
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -226,7 +228,7 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
     scopeUncertain: unchecked.length > 0,
     lastCheck: checks[0] ?? null,
     history: checks.slice(1),
-    canRequestApproval: blocking !== null,
+    canRequestApproval: blocking !== null && blockingShown,
     ...(blocking && blockingShown ? { request: { group: blocking.requirement.group, transitionName: blocking.scope.transitionName } } : {}),
   };
 }
@@ -247,6 +249,10 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
   if (!latest || !rows.some((d) => d.at === latest.at && d.result === 'block')) throw new HomeInputError(NOT_BLOCKED_MESSAGE);
   const rule = await blockingRule(deps, rows, projectKey);
   if (!rule) throw new HomeInputError(RULE_GONE_MESSAGE);
+  // Only a caller who can view the rule's policy page may post its group and transition on the issue.
+  const citer = policyCiter(deps);
+  const c = await citer.cite(rule);
+  if (!c.visible) throw new HomeInputError(HIDDEN_RULE_MESSAGE);
 
   const now = deps.now();
   const marks = await deps.recentApprovalRequests(issueKey);
@@ -261,8 +267,6 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
   }
 
   try {
-    const citer = policyCiter(deps);
-    const c = await citer.cite(rule);
     const name = await deps.getMyDisplayName();
     const { group } = rule.requirement;
     // Ruling: the comment never names the policy. Comment readers are issue viewers, not necessarily page viewers.
@@ -270,7 +274,7 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
       `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
       `(${HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
     await deps.postApprovalRequest(issueKey, text, rule.id);
-    return { posted: true, message: c.visible ? `Asked for ${group} approval in a comment on ${issueKey}.` : `Asked for approval in a comment on ${issueKey}.` };
+    return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };
   } catch (e) {
     await deps.repo.refundLimit(bucket, ws).catch(() => {});
     if (e instanceof PlatformError && (e.status === 401 || e.status === 403)) throw new HomeInputError(CANT_COMMENT_MESSAGE);

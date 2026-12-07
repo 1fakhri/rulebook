@@ -103,7 +103,7 @@ const HIDDEN_PANEL = panel({
     })),
   },
   history: [],
-  canRequestApproval: true,
+  canRequestApproval: false,
 });
 
 const issuePanel = { type: 'jira:issuePanel', issue: { key: 'RFS-118', id: '10118', type: 'Refund request' }, project: { key: 'RFS', id: '10000' } };

@@ -4,12 +4,13 @@ import { splitSentences } from '../../src/domain/sentences';
 import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import {
-  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, DECISION_PAGE, HIDDEN_POLICY_LOWER, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
+  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, DECISION_PAGE, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
   getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from '../../src/resolvers/home';
 import { HIDDEN_POLICY } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { MemoryRepo } from '../../src/store/memoryRepo';
+import { windowStartIso } from '../../src/store/repo';
 import type { Decision, Policy, Repo } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
 
@@ -275,13 +276,18 @@ describe('requestApproval', () => {
     expect(posts[0].text).not.toContain('Refund policy');
   });
 
-  it("names no policy when the caller can't view its page", async () => {
+  it("refuses when the blocking rule's policy page is hidden from the caller: nothing posted, no guard taken", async () => {
     const hiddenBlock = decision({ at: minutesAgo(5), policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON });
-    const { deps, posts } = await setup({ decisions: [hiddenBlock] });
-    const out = await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
-    expect(out.message).toBe('Asked for approval in a comment on PAY-1.');
-    expect(posts[0].text).toBe(`Rulebook: Legal approval is needed before Approve (${HIDDEN_POLICY_LOWER} v1 §${N_EXEMPT}). Requested by Lee Lead.`);
-    expect(posts[0].text).not.toContain('Secret');
+    const { deps, posts, mem } = await setup({ decisions: [hiddenBlock] });
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps)).rejects.toThrow(HIDDEN_RULE_MESSAGE);
+    expect(posts).toEqual([]);
+    expect(HIDDEN_RULE_MESSAGE).not.toMatch(/Legal|Approve|Secret/);
+    // The guard was never reserved: a reservation now is the first one in the window.
+    expect(await mem.reserveLimit(`approval-request:PAY-1:${R2.id}`, windowStartIso(new Date(NOW), 600))).toBe(1);
+    // And the panel offers no request for it.
+    const panel = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(panel.canRequestApproval).toBe(false);
+    expect(panel.request).toBeUndefined();
   });
 
   it('only when the last check was blocked', async () => {
