@@ -6,8 +6,12 @@ import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { api, consentSafe } from '../../api';
 import { LinesSkeleton } from '../../components/Skeleton';
+import { LoadError } from '../../components/LoadError';
+import { PolicyQuote, citedItems } from '../../components/PolicyQuote';
+import { RuleSentence } from '../../components/RuleSentence';
 import { plural, shortDate } from '../../format';
-import { openConfluencePage, openEditorFromJira, type Host } from '../../host';
+import { AddPolicy } from './AddPolicy';
+import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
 import type { PolicyList, PolicyRow, PolicyRules } from '../../types';
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
@@ -27,11 +31,7 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
 
   if (!state || 'loading' in state) return <LinesSkeleton lines={3} label={`Loading the rules of ${policy.title}`} />;
   if ('error' in state) {
-    return (
-      <SectionMessage appearance="error" title="Rulebook couldn't load these rules" actions={[<SectionMessageAction key="r" onClick={onRetry}>Try again</SectionMessageAction>]}>
-        <p className="rb-p">{state.error}</p>
-      </SectionMessage>
-    );
+    return <LoadError error={state.error} what={`the rules of ${policy.title}`} where="Confluence" onRetry={onRetry} />;
   }
   const rules = state.data.rules;
   return (
@@ -49,19 +49,8 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
                     <Lozenge appearance="inprogress">Linked rule</Lozenge>
                   </span>
                 )}
-                {r.sentence && (
-                  <blockquote className="rb-quote rb-panel-quote">
-                    <span className="rb-chip" aria-hidden="true">
-                      §{r.n ?? '?'}
-                    </span>
-                    <span>{r.sentence}</span>
-                  </blockquote>
-                )}
-                <p className="rb-p rb-rule-line">
-                  {r.appliesTo ? `For ${r.appliesTo}` : 'For every request'}
-                  {r.issueType ? ` (${r.issueType})` : ''}
-                  {r.unless ? `, unless ${r.unless}` : ''}: <span className="rb-strong">{r.requirement}</span>
-                </p>
+                <PolicyQuote items={citedItems(r.ns, r.sentences, r.id)} label="Cited sentences" />
+                <RuleSentence rule={r.rule} />
               </li>
             );
           })}
@@ -118,8 +107,21 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
     );
   }
 
+  const rulesInForce = list.policies.reduce((n, p) => n + p.activeRules, 0);
+  const inForce = list.policies.filter((p) => p.inForce).length;
+  const decided = list.policies.reduce((n, p) => n + p.decisions30d, 0);
   return (
     <div className="rb-stack-200">
+      <div className="rb-spread rb-spread--wrap">
+        <p className="rb-headline">
+          <strong className="rb-figure">{inForce}</strong> of <strong className="rb-figure">{list.policies.length}</strong>{' '}
+          {list.policies.length === 1 ? 'policy is' : 'policies are'} in force with{' '}
+          <strong className="rb-figure">{rulesInForce}</strong> {rulesInForce === 1 ? 'rule' : 'rules'}, and{' '}
+          <strong className="rb-figure">{decided.toLocaleString('en-US')}</strong> {decided === 1 ? 'decision' : 'decisions'} in the last 30 days
+          <span className="rb-meta-inline"> (site-wide)</span>.
+        </p>
+        <AddPolicy />
+      </div>
       {list.notChecked30d > 0 && (
         <SectionMessage
           appearance="warning"
@@ -143,6 +145,7 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
               <th scope="col">Project</th>
               <th scope="col">Version</th>
               <th scope="col" className="rb-num-col">Rules in force</th>
+              <th scope="col">Coverage</th>
               <th scope="col">Last change</th>
               <th scope="col" className="rb-num-col">Decisions, 30 days (site-wide)</th>
               <th scope="col">Policy page</th>
@@ -156,12 +159,46 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
                 <Fragment key={p.id}>
                   <tr className={isOpen ? 'is-open' : undefined}>
                     <td data-label="Policy" className="rb-cell-primary">
-                      <button type="button" className="rb-expand" aria-expanded={isOpen} aria-controls={`rb-rules-${p.id}`} onClick={() => toggle(p.id)}>
-                        <Icon label="" color="currentColor" size="small" />
-                        <span>{p.title}</span>
-                      </button>
+                      <span className="rb-policy-name">
+                        <button
+                          type="button"
+                          className="rb-expand"
+                          aria-expanded={isOpen}
+                          aria-controls={`rb-rules-${p.id}`}
+                          aria-label={`${isOpen ? 'Hide' : 'Show'} the rules of ${p.title}`}
+                          onClick={() => toggle(p.id)}
+                        >
+                          <Icon label="" color="currentColor" size="small" />
+                        </button>
+                        <a
+                          className="rb-link rb-strong"
+                          href={`${host.siteUrl ?? ''}/wiki/pages/viewpage.action?pageId=${encodeURIComponent(p.pageId)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void openEditorFromJira(host, p.pageId);
+                          }}
+                        >
+                          {p.title}
+                          <span className="rb-visually-hidden"> (opens its rules in the rule editor)</span>
+                        </a>
+                      </span>
                     </td>
-                    <td data-label="Project">{p.projectKey ?? <span className="rb-subtlest">Not linked</span>}</td>
+                    <td data-label="Project">
+                      {p.projectKey ? (
+                        <a
+                          className="rb-link"
+                          href={`${host.siteUrl ?? ''}/browse/${encodeURIComponent(p.projectKey)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void openProject(p.projectKey!);
+                          }}
+                        >
+                          {p.projectKey}
+                        </a>
+                      ) : (
+                        <span className="rb-subtlest">Not linked</span>
+                      )}
+                    </td>
                     <td data-label="Version">
                       <span className="rb-row rb-row--tight">
                         <span className="rb-num">{p.version ? `v${p.version}` : '–'}</span>
@@ -169,6 +206,16 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
                       </span>
                     </td>
                     <td data-label="Rules in force" className="rb-num-col rb-num">{p.activeRules}</td>
+                    <td data-label="Coverage">
+                      {p.coverage.total ? (
+                        <span className="rb-coverage">
+                          <span className="rb-num">{`${p.coverage.mapped} of ${p.coverage.total}`}</span>
+                          <span className="rb-meta-inline"> sentences</span>
+                        </span>
+                      ) : (
+                        <span className="rb-subtlest">–</span>
+                      )}
+                    </td>
                     <td data-label="Last change">{p.lastChange ? shortDate(p.lastChange) : <span className="rb-subtlest">–</span>}</td>
                     <td data-label="Decisions, 30 days (site-wide)" className="rb-num-col rb-num">{p.decisions30d}</td>
                     <td data-label="Policy page">
@@ -186,7 +233,7 @@ export function Policies({ host, list, onSeeNotChecked }: { host: Host; list: Po
                   </tr>
                   {isOpen && (
                     <tr className="rb-tr-detail">
-                      <td colSpan={7} id={`rb-rules-${p.id}`}>
+                      <td colSpan={8} id={`rb-rules-${p.id}`}>
                         <RuleList
                           host={host}
                           policy={p}

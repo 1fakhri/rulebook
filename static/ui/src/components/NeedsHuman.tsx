@@ -1,40 +1,49 @@
 import { useState } from 'react';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
-
-const COLLAPSED = 4;
+import { plural } from '../format';
 
 /**
- * "Needs a human": sentences (or drafted rules) Rulebook couldn't turn into a checkable rule.
- * Items are page-sourced strings: they are rendered as React text children only, never as HTML.
+ * "Needs a human": sentences Rulebook couldn't turn into a checkable rule.
+ * - Before any rule is drafted (or when asked), the full warning with the list.
+ * - Once drafts exist, one quiet line that expands: the sentences are also marked on the left, so the warning
+ *   doesn't hold the top of the rules pane for good.
+ * Items are page-sourced strings: rendered as React text only, never as HTML.
  */
-export function NeedsHuman({ items, onEditPage }: { items: string[]; onEditPage?: () => void }) {
+export function NeedsHuman({ items, onEditPage, collapsed }: { items: string[]; onEditPage?: () => void; collapsed: boolean }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
-  const shown = open ? items : items.slice(0, COLLAPSED);
-  const actions = [
-    ...(onEditPage ? [<SectionMessageAction key="edit" onClick={onEditPage}>Edit the page</SectionMessageAction>] : []),
-    ...(items.length > COLLAPSED
-      ? [
-        <SectionMessageAction key="more" onClick={() => setOpen((v) => !v)}>
-          {open ? 'Show fewer' : `Show all ${items.length}`}
-        </SectionMessageAction>,
-      ]
-      : []),
-  ];
+  const count = plural(items.length, 'sentence');
+  const list = (
+    <ul className="rb-needs-human-list">
+      {items.map((item, i) => (
+        <li key={i}>{item}</li>
+      ))}
+    </ul>
+  );
+  if (collapsed && !open) {
+    return (
+      <p className="rb-needs-line">
+        <span className="rb-needs-dot" aria-hidden="true" />
+        <span>
+          {count} {items.length === 1 ? 'needs' : 'need'} a human: Jira can't check {items.length === 1 ? 'it' : 'them'}.{' '}
+        </span>
+        <button type="button" className="rb-linkish" aria-expanded={false} onClick={() => setOpen(true)}>
+          Show {items.length === 1 ? 'it' : 'them'}
+        </button>
+      </p>
+    );
+  }
   return (
     <SectionMessage
       appearance="warning"
-      title={`${items.length} ${items.length === 1 ? 'item needs' : 'items need'} a human`}
-      actions={actions.length ? actions : undefined}
+      title={`${count} ${items.length === 1 ? 'needs' : 'need'} a human`}
+      actions={[
+        ...(onEditPage ? [<SectionMessageAction key="edit" onClick={onEditPage}>Edit the page</SectionMessageAction>] : []),
+        ...(collapsed ? [<SectionMessageAction key="hide" onClick={() => setOpen(false)}>Hide</SectionMessageAction>] : []),
+      ]}
     >
-      <p style={{ margin: 0 }}>
-        Rulebook couldn't turn these into a rule it can check. Reword them on the page, or keep them as guidance that people apply.
-      </p>
-      <ul className="rb-needs-human-list">
-        {shown.map((item, i) => (
-          <li key={i}>{item}</li>
-        ))}
-      </ul>
+      <p className="rb-p">Jira can't check {items.length === 1 ? 'this sentence' : 'these sentences'}. Reword them on the page, or keep them as guidance people apply.</p>
+      {list}
     </SectionMessage>
   );
 }

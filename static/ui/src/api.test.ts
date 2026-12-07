@@ -36,7 +36,7 @@ describe('resolver calls and the consent flow', () => {
     expect(await safe(api.getPolicyState('1'))).toEqual({ ok: true, data: { pageId: '1' } });
     expect(await safe(Promise.reject(new Error('boom')))).toEqual({ ok: false, error: GENERIC_ERROR });
     expect(asked).toBe(1);
-    expect(NEEDS_ACCESS_COPY).toBe('Rulebook needs access. Allow access, then try again.');
+    expect(NEEDS_ACCESS_COPY).toMatch(/^Choose Allow access in the prompt, then Try again\./);
   });
 
   it('recognises the consent error by name, code or message only', () => {

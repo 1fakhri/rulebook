@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { wordDiff } from '../textDiff';
 import type { SentenceView } from '../types';
+import type { QuoteItem } from './PolicyQuote';
 
 /** The sentence text, with the change from the drafted version shown as struck-through / underlined words. */
 export function SentenceText({ sentence }: { sentence: Pick<SentenceView, 'text' | 'diff' | 'before'> }) {
@@ -26,60 +27,43 @@ export function SentenceText({ sentence }: { sentence: Pick<SentenceView, 'text'
   );
 }
 
-type Props = {
-  sentence: SentenceView;
-  /** Number of rules citing this sentence. */
+type Options = {
+  /** Rules of the shown version citing this sentence. */
   ruleCount: number;
   needsHuman: boolean;
-  selected: boolean;
-  /** Select the sentence (click or Enter); undefined renders a static quote. */
+  /** The policy has drafted rules: a sentence with none says so ("No rule"), so every sentence has a status. */
+  drafted: boolean;
+  selected?: boolean;
+  /** Select the sentence (click or Enter); undefined renders a static quote line. */
   onSelect?: (id: string) => void;
-  /** Anchored under the chip (the first-run coach mark). */
-  children?: ReactNode;
+  /** Anchored under the item (the first-run coach mark). */
+  after?: ReactNode;
 };
 
-/** One policy sentence in the quote treatment: "§N" chip, text, and what it became. */
-export function SentenceQuote({ sentence, ruleCount, needsHuman, selected, onSelect, children }: Props) {
-  const note =
-    ruleCount > 0 ? `${ruleCount} rule${ruleCount === 1 ? '' : 's'}` : needsHuman ? 'Needs a human' : sentence.diff === 'added' ? 'New on the page' : '';
-  const changeNote = sentence.diff === 'changed' ? 'Changed since the draft' : sentence.diff === 'moved' ? 'Moved since the draft' : '';
-  const body = (
-    <>
-      <span className="rb-chip" aria-hidden="true">
-        §{sentence.n}
-      </span>
-      <span className="rb-sentence-body">
-        <SentenceText sentence={sentence} />
-        {(note || changeNote) && (
-          <span className={`rb-sentence-note${needsHuman && ruleCount === 0 ? ' rb-sentence-note--warning' : ''}`}>
-            {[note, changeNote].filter(Boolean).join(' · ')}
-          </span>
-        )}
-      </span>
-    </>
-  );
-  const label = `Sentence ${sentence.n}${note ? `, ${note}` : ''}${changeNote ? `, ${changeNote}` : ''}`;
-  return (
-    <div className="rb-quote">
-      {onSelect ? (
-        <button
-          type="button"
-          className="rb-sentence"
-          aria-pressed={selected}
-          title={ruleCount ? 'Show its rule' : undefined}
-          onClick={() => onSelect(sentence.id)}
-          data-sentence-id={sentence.id}
-        >
-          <span className="rb-visually-hidden">{label}: </span>
-          {body}
-        </button>
-      ) : (
-        <div className="rb-sentence rb-sentence--static" data-sentence-id={sentence.id}>
-          <span className="rb-visually-hidden">{label}: </span>
-          {body}
-        </div>
-      )}
-      {children}
-    </div>
-  );
+/** One editor sentence as a PolicyQuote item: "§N" chip, text, and what it became. */
+export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
+  const status =
+    o.ruleCount > 0
+      ? `${o.ruleCount} rule${o.ruleCount === 1 ? '' : 's'}`
+      : o.needsHuman
+        ? 'Needs a human'
+        : sentence.diff === 'added'
+          ? 'New on the page'
+          : o.drafted
+            ? 'No rule: nothing Jira can check'
+            : '';
+  const change = sentence.diff === 'changed' ? 'Changed since the draft' : sentence.diff === 'moved' ? 'Moved since the draft' : '';
+  const note = [status, change].filter(Boolean).join(' · ');
+  return {
+    key: sentence.id,
+    n: sentence.n,
+    text: <SentenceText sentence={sentence} />,
+    note: note || undefined,
+    noteTone: o.needsHuman && o.ruleCount === 0 ? 'warning' : o.ruleCount > 0 ? 'subtle' : undefined,
+    sentenceId: sentence.id,
+    selected: o.selected,
+    onSelect: o.onSelect ? () => o.onSelect!(sentence.id) : undefined,
+    label: `Sentence ${sentence.n}${note ? `, ${note}` : ''}`,
+    after: o.after,
+  };
 }

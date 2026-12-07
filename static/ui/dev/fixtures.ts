@@ -85,7 +85,7 @@ function rules(status: RuleView['status'], version: number): RuleView[] {
 }
 
 const NEEDS_HUMAN = [
-  `"${TEXT[4]}": relies on judgment ("use judgment", "where appropriate" or similar), which cannot be checked automatically.`,
+  `"${TEXT[4].replace(/\.$/, '')}": relies on judgment ("use judgment", "where appropriate" or similar), which cannot be checked automatically.`,
 ];
 
 type StateOver = Partial<PolicyState> & { policy?: PolicyState['policy'] };
@@ -93,7 +93,7 @@ function state(over: StateOver = {}): PolicyState {
   const base: PolicyState = {
     pageId: SAMPLE_PAGE_ID, title: 'Refund policy', pageVersion: 4, policy: null,
     rules: { draft: [], staged: [], active: [] }, needsHuman: [], sentences: sentences(), removedSentences: [],
-    coverage: { mapped: 0, total: 7, needsHuman: 0, text: '0 of 7 sentences mapped' },
+    coverage: { version: null, mapped: 0, total: 7, needsHuman: 0, text: '0 of 7 sentences mapped' },
     pageChanged: false, draftPending: false, canEdit: true, catalogs: CATALOGS,
   };
   return { ...base, ...over };
@@ -101,7 +101,7 @@ function state(over: StateOver = {}): PolicyState {
 const linked = (o: Partial<NonNullable<PolicyState['policy']>> = {}): PolicyState['policy'] => ({
   id: 'sample-policy', projectKey: PROJECT, latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo', draftedAt: daysAgo(0), ...o,
 });
-const MAPPED = { mapped: 4, total: 7, needsHuman: 1, text: '4 of 7 sentences mapped · 1 needs a human' };
+const MAPPED = { version: 1, mapped: 4, total: 7, needsHuman: 1, text: '4 of 7 sentences mapped · 1 needs a human' };
 
 const S = {
   empty: state(),
@@ -118,7 +118,16 @@ const S = {
       staged: [],
       active: rules('active', 1),
     },
-    needsHuman: NEEDS_HUMAN, coverage: MAPPED, draftPending: true,
+    needsHuman: NEEDS_HUMAN, coverage: { ...MAPPED, version: 2 }, draftPending: true,
+  }),
+  staged: state({
+    policy: linked({ latestVersion: 2, activeVersion: 1, activeSince: daysAgo(18), draftedAt: daysAgo(0) }),
+    rules: {
+      draft: [],
+      staged: rules('staged', 2).map((r, i) => (i === 0 ? { ...r, conditions: [{ ...r.conditions[0], value: 300 }] } : r)),
+      active: rules('active', 1),
+    },
+    needsHuman: NEEDS_HUMAN, coverage: { ...MAPPED, version: 2 }, draftPending: true,
   }),
 };
 
@@ -148,14 +157,21 @@ const button = (root: HTMLElement, text: string) =>
 async function click(root: HTMLElement, text: string) {
   (await button(root, text)).click();
 }
-async function typeInto(root: HTMLElement, label: string, value: string) {
-  const input = await waitFor(() => root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`));
-  input.focus();
+/** Opens the inline editor of a rule word (its pill), by the pill's accessible label. */
+async function openToken(root: HTMLElement, label: string, nth = 0) {
+  const pill = await waitFor(() => [...root.querySelectorAll<HTMLButtonElement>('button.rb-tok-pill')].filter((b) => b.textContent?.startsWith(`${label}:`))[nth] ?? null);
+  pill.click();
+  await wait(60);
+}
+async function editToken(root: HTMLElement, label: string, value: string) {
+  await openToken(root, label);
+  const input = await waitFor(() => root.querySelector<HTMLInputElement>(`.rb-pop input[aria-label="${label}"]`));
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
   setter.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await wait(30);
-  input.blur();
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(200);
 }
 
 const changedSentences = sentences({
@@ -286,7 +302,7 @@ export const SCENARIOS: Scenario[] = [
         fieldErrors: [{ path: 'requirement.minCount', message: 'approver count 25 is not between 1 and 20' }],
       },
     },
-    after: (root) => typeInto(root, 'Number of approvals', '25'),
+    after: (root) => editToken(root, 'Number of approvals', '25'),
   },
   {
     view: 'editor', name: 'approved', title: 'Approved (success Flag)', note: 'After "Approve 3 rules" on a first version: Flag bottom-left, rules in force.',
@@ -298,8 +314,22 @@ export const SCENARIOS: Scenario[] = [
     after: (root) => click(root, 'Approve 3 rules'),
   },
   {
-    view: 'editor', name: 'staged', title: 'Later version (staged)', note: 'v2 draft beside v1 in force; approving stages until publish.',
+    view: 'editor', name: 'staged', title: 'Later version (draft beside the version in force)', note: 'v2 draft beside v1 in force: each changed rule shows its change.',
     extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.pending) },
+  },
+  {
+    view: 'editor', name: 'staged-v2', title: 'Staged v2', note: 'v2 approved and staged until the page is published; the change from v1 shown.',
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.staged) },
+  },
+  {
+    view: 'editor', name: 'token-menu', title: 'Editing a word (menu)', note: 'The comparison word opened: word operators in an inline menu.',
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
+    after: (root) => openToken(root, 'Comparison for condition 1'),
+  },
+  {
+    view: 'editor', name: 'token-input', title: 'Editing a word (value)', note: 'The amount opened: a one-line input with its hint.',
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
+    after: (root) => openToken(root, 'Value for condition 1'),
   },
   {
     view: 'editor', name: 'read-only', title: 'Read-only', note: 'Not a project admin: rules as text, no edit or approve.',
@@ -321,7 +351,7 @@ export const SCENARIOS: Scenario[] = [
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { mapped: 2, total: 7, needsHuman: 1, text: '2 of 7 sentences mapped · 1 needs a human' } }) },
+    responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 2, total: 7, needsHuman: 1, text: '2 of 7 sentences mapped · 1 needs a human' } }) },
   },
   {
     view: 'editor', name: 'preview', title: 'Impact preview placeholder', note: '?view=preview: honest placeholder until the impact preview exists.',

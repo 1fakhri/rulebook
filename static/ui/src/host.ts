@@ -175,3 +175,8 @@ export async function openEditorFromJira(host: Pick<Host, 'siteUrl' | 'localId'>
 export async function openIssue(issueKey: string): Promise<void> {
   await router.navigate(`/browse/${encodeURIComponent(issueKey)}`);
 }
+
+/** Opens a Jira project's issues (from the home's Policies table). */
+export async function openProject(projectKey: string): Promise<void> {
+  await router.navigate(`/browse/${encodeURIComponent(projectKey)}`);
+}

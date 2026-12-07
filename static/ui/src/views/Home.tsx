@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Heading from '@atlaskit/heading';
-import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
+import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
+import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { SkeletonLine } from '../components/Skeleton';
 import type { Host } from '../host';
@@ -88,19 +89,28 @@ export function Home({ host }: { host: Host }) {
   // caller who can't view any policy still reaches Decisions.
   const firstRun = list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
+  /** Needs-access and errors keep the page shell: the header and the nav stay, the message takes the main area. */
+  const shell = (main: JSX.Element) => (
+    <div className="rb-home-layout">
+      <nav className="rb-nav" aria-label="Rulebook">
+        <ul className="rb-plain-list">
+          {NAV.map((n) => (
+            <li key={n.id}>
+              <button type="button" className="rb-nav-item" aria-current={view === n.id ? 'page' : undefined} disabled>
+                {n.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="rb-home-main">{main}</div>
+    </div>
+  );
+
   let body: JSX.Element;
-  if (needsAccess) body = <NeedsAccess onRetry={() => void load()} />;
-  else if (error) {
-    body = (
-      <SectionMessage
-        appearance="error"
-        title="Rulebook couldn't load your policies"
-        actions={[<SectionMessageAction key="retry" onClick={() => void load()}>Try again</SectionMessageAction>]}
-      >
-        <p className="rb-p">{error}</p>
-      </SectionMessage>
-    );
-  } else if (!list) body = <HomeSkeleton />;
+  if (needsAccess) body = shell(<NeedsAccess onRetry={() => void load()} />);
+  else if (error) body = shell(<LoadError error={error} what="your policies" where="Confluence" onRetry={() => void load()} />);
+  else if (!list) body = <HomeSkeleton />;
   else if (firstRun) {
     body = (
       <div className="rb-stack-300">
@@ -175,8 +185,8 @@ export function Home({ host }: { host: Host }) {
 
 function RuleHidden() {
   return (
-    <SectionMessage appearance="information" title="This rule isn't visible to you">
-      <p className="rb-p">It belongs to a policy page you can't view, or it is no longer in Rulebook. Ask the policy owner for access.</p>
+    <SectionMessage appearance="information" title="You can't view the rule from that link">
+      <p className="rb-p">Its policy page isn't shared with you, or the rule is no longer in Rulebook. Ask the policy owner to share the page.</p>
     </SectionMessage>
   );
 }

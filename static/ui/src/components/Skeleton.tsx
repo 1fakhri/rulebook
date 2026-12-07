@@ -10,7 +10,7 @@ export function CardSkeleton({ label = 'Loading rule', chip }: { label?: string;
       <div className="rb-card-head">
         <span className="rb-row">
           {chip ? (
-            <span className="rb-chip" aria-hidden="true">
+            <span className="rb-pq-chip" aria-hidden="true">
               {chip}
             </span>
           ) : (

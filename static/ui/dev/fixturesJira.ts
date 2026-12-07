@@ -3,7 +3,7 @@
  * made-up people and requests. None of it is a real customer, page or record.
  */
 import type {
-  CheckView, CitationView, DecisionPage, DecisionView, GovernedRuleView, IssueGovernance, PolicyList, PolicyRules, Result,
+  CheckView, CitationView, DecisionPage, DecisionView, GovernedRuleView, IssueGovernance, PolicyList, PolicyRules, Result, RuleWordsView,
   SampleStatusResult,
 } from '../src/types';
 import { SAMPLE_PAGE_ID, type Responder, type Scenario } from './fixtures';
@@ -14,22 +14,38 @@ const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 
 const SENTENCE_2 = 'Refunds over $500 require Finance approval before Pay refund.';
+const SENTENCE_3 = 'Enterprise customers are exempt from the Finance approval step.';
+const AMOUNT = { fieldId: 'customfield_10050', fieldName: 'Amount', op: '>' as const };
+const words = (value: number, group = 'Finance', transitionName = 'Pay refund', o: Partial<RuleWordsView> = {}): RuleWordsView => ({
+  conditions: [{ ...AMOUNT, value }],
+  exceptions: [],
+  requirement: { group, minCount: 1 },
+  scope: { transitionName },
+  ...o,
+});
+const RULE_500 = words(500, 'Finance', 'Pay refund', { exceptions: [{ fieldId: 'customfield_10051', fieldName: 'Customer plan', op: '=', value: 'Enterprise' }] });
 const SENTENCE_6 = 'Every refund over $50 needs Support leads approval before Approve refund.';
 const POLICY_ID = 'sample-policy';
 
-const cite = (n: number, visible = true): CitationView => ({
-  policyId: POLICY_ID,
-  policy: visible ? 'Refund policy' : 'A Rulebook policy',
-  visible,
-  version: 2,
-  n,
-  sentence: visible ? (n === 2 ? SENTENCE_2 : SENTENCE_6) : '',
-  ...(visible ? { pageId: SAMPLE_PAGE_ID } : {}),
-});
+const cite = (n: number, visible = true): CitationView => {
+  const ns = n === 2 ? [2, 3] : [n];
+  const text = (k: number) => (k === 2 ? SENTENCE_2 : k === 3 ? SENTENCE_3 : SENTENCE_6);
+  return {
+    policyId: POLICY_ID,
+    policy: visible ? 'Refund policy' : 'A Rulebook policy',
+    visible,
+    version: 2,
+    n,
+    sentence: visible ? text(n) : '',
+    ns,
+    sentences: ns.map((k) => (visible ? text(k) : '')),
+    ...(visible ? { pageId: SAMPLE_PAGE_ID } : {}),
+  };
+};
 
 const governed = (visible = true): GovernedRuleView[] => [
   visible
-    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, appliesTo: 'amounts over $500' }
+    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, rule: RULE_500 }
     : { ruleId: 'r-refund-500-v2', cite: cite(2, visible), minCount: 1 },
 ];
 
@@ -46,6 +62,7 @@ function decision(over: Partial<DecisionView> & Pick<DecisionView, 'id' | 'at' |
     cite: cite(2),
     transitionName: 'Pay refund',
     group: 'Finance',
+    rule: RULE_500,
     actor: 'Sam Okafor',
     approvals: [],
     fieldValues: FIELDS,
@@ -53,8 +70,8 @@ function decision(over: Partial<DecisionView> & Pick<DecisionView, 'id' | 'at' |
   };
 }
 
-const BLOCK_REASON = 'For amounts over $500, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.';
-const PASS_REASON = 'For amounts over $500, 1 Finance approval before Pay refund is required, and it was given.';
+const BLOCK_REASON = 'No Finance approval found.';
+const PASS_REASON = 'Finance approval found.';
 
 const blockedCheck: CheckView = {
   at: hoursAgo(2),
@@ -98,7 +115,7 @@ const HIDDEN_PANEL = panel({
   lastCheck: {
     ...blockedCheck,
     decisions: blockedCheck.decisions.map((d) => ({
-      ...d, cite: cite(2, false), reason: 'Checked against A Rulebook policy v2 §2: blocked.', transitionName: undefined, group: undefined,
+      ...d, cite: cite(2, false), reason: 'Checked against A Rulebook policy v2 §2 §3: blocked.', transitionName: undefined, group: undefined, rule: undefined,
       fieldValues: FIELDS.map((f) => ({ ...f, name: f.id })),
     })),
   },
@@ -112,9 +129,9 @@ const home = (hash = '') => ({ type: 'jira:globalPage', location: `https://sampl
 // ---- home data
 const POLICIES: PolicyList = {
   policies: [
-    { id: POLICY_ID, title: 'Refund policy', pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 3, lastChange: daysAgo(3), decisions30d: 142 },
-    { id: 'vendor-policy', title: 'Vendor payments policy', pageId: '515151', projectKey: 'FIN', version: 1, inForce: true, activeRules: 2, lastChange: daysAgo(21), decisions30d: 37 },
-    { id: 'travel-policy', title: 'Travel and expenses policy', pageId: '626262', projectKey: 'EXP', version: 1, inForce: false, activeRules: 0, lastChange: daysAgo(1), decisions30d: 0 },
+    { id: POLICY_ID, title: 'Refund policy', pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 3, coverage: { mapped: 4, total: 7 }, lastChange: daysAgo(3), decisions30d: 142 },
+    { id: 'vendor-policy', title: 'Vendor payments policy', pageId: '515151', projectKey: 'FIN', version: 1, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 5 }, lastChange: daysAgo(21), decisions30d: 37 },
+    { id: 'travel-policy', title: 'Travel and expenses policy', pageId: '626262', projectKey: 'EXP', version: 1, inForce: false, activeRules: 0, coverage: { mapped: 3, total: 9 }, lastChange: daysAgo(1), decisions30d: 0 },
   ],
   notChecked30d: 0,
   truncated: false,
@@ -124,9 +141,15 @@ const NO_POLICIES: PolicyList = { policies: [], notChecked30d: 0, truncated: fal
 const RULES: PolicyRules = {
   policyId: POLICY_ID,
   rules: [
-    { id: 'r-refund-500-v2', version: 2, n: 2, sentence: SENTENCE_2, transitionName: 'Pay refund', appliesTo: 'amounts over $500', unless: 'Customer plan is Enterprise', requirement: 'Finance approval before Pay refund' },
-    { id: 'r-refund-5000-v2', version: 2, n: 4, sentence: 'Refunds over $5,000 require two Finance approvals before Pay refund.', transitionName: 'Pay refund', appliesTo: 'amounts over $5,000', unless: '', requirement: '2 Finance approvals before Pay refund' },
-    { id: 'r-refund-50-v2', version: 2, n: 6, sentence: SENTENCE_6, transitionName: 'Approve refund', issueType: 'Refund request', appliesTo: 'amounts over $50', unless: '', requirement: 'Support leads approval before Approve refund' },
+    { id: 'r-refund-500-v2', version: 2, n: 2, sentence: SENTENCE_2, ns: [2, 3], sentences: [SENTENCE_2, SENTENCE_3], rule: RULE_500 },
+    {
+      id: 'r-refund-5000-v2', version: 2, n: 4, sentence: 'Refunds over $5,000 require two Finance approvals before Pay refund.', ns: [4],
+      sentences: ['Refunds over $5,000 require two Finance approvals before Pay refund.'], rule: words(5000, 'Finance', 'Pay refund', { requirement: { group: 'Finance', minCount: 2 } }),
+    },
+    {
+      id: 'r-refund-50-v2', version: 2, n: 6, sentence: SENTENCE_6, ns: [6], sentences: [SENTENCE_6],
+      rule: words(50, 'Support leads', 'Approve refund', { scope: { transitionName: 'Approve refund', issueTypeOrRequestType: 'Refund request' } }),
+    },
   ],
 };
 
@@ -135,8 +158,8 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
   const result: DecisionView['result'] = i === 1 ? 'not_checked' : i % 4 === 0 ? 'block' : i === 6 ? 'indeterminate' : 'pass';
   const reason =
     result === 'block' ? BLOCK_REASON
-      : result === 'not_checked' ? "Couldn't check: PlatformError."
-        : result === 'indeterminate' ? 'Amount is empty, so the rule can\'t be checked.'
+      : result === 'not_checked' ? 'Not checked: Rulebook hit an internal error, so the transition was let through.'
+        : result === 'indeterminate' ? 'Not checked: Amount is empty, so Rulebook refused the transition.'
           : PASS_REASON;
   const vendor = i === 5 || i === 9;
   return decision({
@@ -144,10 +167,16 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
     issueKey: vendor ? `FIN-${40 + i}` : `RFS-${118 - i}`,
     at: hoursAgo(2 + i * 5),
     result,
-    reason: vendor ? 'For payments over $10,000, 1 Treasury approval before Release payment is required, and it was given.' : reason,
+    reason: vendor ? 'Treasury approval found.' : reason,
     actor: people[i % people.length],
-    ...(vendor ? { cite: { ...cite(3), policyId: 'vendor-policy', policy: 'Vendor payments policy', version: 1, sentence: '' }, transitionName: 'Release payment', group: 'Treasury' } : {}),
-    ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined } : {}),
+    ...(vendor
+      ? {
+        cite: { ...cite(3), policyId: 'vendor-policy', policy: 'Vendor payments policy', version: 1, sentence: '', ns: [3], sentences: [''] },
+        transitionName: 'Release payment', group: 'Treasury',
+        rule: { ...words(10000, 'Treasury', 'Release payment'), conditions: [{ fieldId: 'customfield_10060', fieldName: 'Payment amount', op: '>' as const, value: 10000 }] },
+      }
+      : {}),
+    ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined, rule: undefined } : {}),
   });
 });
 const page = (rows: DecisionView[], nextCursor: string | null = null, scanned = 50): Result<DecisionPage> =>

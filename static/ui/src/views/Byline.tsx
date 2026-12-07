@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import Lozenge from '@atlaskit/lozenge';
-import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
+import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe } from '../api';
+import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
+import { PolicyQuote } from '../components/PolicyQuote';
+import { RuleSentence } from '../components/RuleSentence';
 import { LinesSkeleton } from '../components/Skeleton';
-import { STATUS_APPEARANCE, STATUS_LABEL, citeLabel, plural, ruleLine, shortDate } from '../format';
+import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
 import type { PolicyState, RuleView } from '../types';
@@ -58,7 +61,7 @@ export function Byline({ host }: { host: Host }) {
     return (
       <div className="rb-byline">
         <SectionMessage appearance="information" title="Open a page to use Rulebook">
-          <p style={{ margin: 0 }}>Rulebook reads the policy page this panel is opened from.</p>
+          <p className="rb-p">Rulebook reads the policy page this panel is opened from.</p>
         </SectionMessage>
       </div>
     );
@@ -73,13 +76,7 @@ export function Byline({ host }: { host: Host }) {
   if (error) {
     return (
       <div className="rb-byline">
-        <SectionMessage
-          appearance="error"
-          title="Rulebook couldn't load this policy"
-          actions={[<SectionMessageAction key="retry" onClick={() => void load()}>Try again</SectionMessageAction>]}
-        >
-          <p style={{ margin: 0 }}>{error}</p>
-        </SectionMessage>
+        <LoadError error={error} what="this policy's rules" where="Confluence" onRetry={() => void load()} />
       </div>
     );
   }
@@ -126,6 +123,7 @@ export function Byline({ host }: { host: Host }) {
     if (next.ok) setState(next.data);
   };
 
+  const drafts = state.rules.draft.length;
   const primary = !hasRules || (state.pageChanged && !state.draftPending)
     ? state.canEdit
       ? note?.kind === 'rovo-unavailable' && projectKey
@@ -134,7 +132,9 @@ export function Byline({ host }: { host: Host }) {
       : null
     : state.draftPending
       ? { label: 'Preview impact', run: () => toEditor({ view: 'preview' }), busy: 'open' as const }
-      : null;
+      : drafts > 0 && state.canEdit
+        ? { label: `Review ${plural(drafts, 'draft rule')}`, run: () => toEditor(), busy: 'open' as const }
+        : null;
   const meta = metaLine(state);
 
   return (
@@ -155,11 +155,13 @@ export function Byline({ host }: { host: Host }) {
         <ul className="rb-byline-rules" aria-label="Rules from this policy">
           {rules.slice(0, MAX_LINES).map((r) => (
             <li key={`${r.id}-${r.version}`} className="rb-byline-rule">
-              <span className="rb-chip">{citeLabel(r)}</span>
-              <span className="rb-byline-rule-text">{ruleLine(r)}</span>
-              <span className="rb-lozenge-slot">
-                <Lozenge appearance={STATUS_APPEARANCE[r.status]}>{STATUS_LABEL[r.status]}</Lozenge>
-              </span>
+              <div className="rb-byline-rule-head">
+                <PolicyQuote compact items={r.cites.map((c) => ({ key: c.sentenceId, n: c.n, text: c.text }))} label="Cited sentences" />
+                <span className="rb-lozenge-slot">
+                  <Lozenge appearance={STATUS_APPEARANCE[r.status]}>{STATUS_LABEL[r.status]}</Lozenge>
+                </span>
+              </div>
+              <RuleSentence rule={r} />
             </li>
           ))}
           {rules.length > MAX_LINES && (
@@ -176,31 +178,32 @@ export function Byline({ host }: { host: Host }) {
       )}
 
       <p className="rb-meta">
+        {state.policy?.activeVersion && state.coverage.version && state.coverage.version !== state.policy.activeVersion ? `v${state.coverage.version} draft: ` : ''}
         {state.coverage.text}
         {state.pageChanged && hasRules ? ` · Page changed since v${state.policy?.latestVersion} was drafted` : ''}
       </p>
 
       {note?.kind === 'rovo-opened' && (
         <SectionMessage appearance="information" title="Rovo is drafting in the chat">
-          <p style={{ margin: 0 }}>When it's done, review the drafts in Rulebook. Nothing is enforced until you approve them.</p>
+          <p className="rb-p">When it's done, review the drafts in Rulebook. Nothing is enforced until you approve them.</p>
         </SectionMessage>
       )}
       {note?.kind === 'rovo-unavailable' && (
-        <SectionMessage appearance="warning" title="Rovo unavailable: drafting without Rovo">
-          <p style={{ margin: 0 }}>
-            Rulebook can draft rules itself. Its reader is stricter: it maps sentences like "Refunds over $500 require Finance approval
-            before Pay refund." and lists the rest for a human.
+        <SectionMessage appearance="warning" title="Rovo isn't available here">
+          <p className="rb-p">
+            Rulebook can draft the rules itself. Its reader is stricter: it maps sentences shaped like “Refunds over $500 require Finance
+            approval before Pay refund” and lists the rest for a human.
           </p>
         </SectionMessage>
       )}
       {note?.kind === 'drafted' && (
         <SectionMessage appearance="success" title="Drafted without Rovo">
-          <p style={{ margin: 0 }}>{note.message}</p>
+          <p className="rb-p">{note.message}</p>
         </SectionMessage>
       )}
       {note?.kind === 'error' && (
         <SectionMessage appearance="error" title="That didn't work">
-          <p style={{ margin: 0 }}>{note.message}</p>
+          <p className="rb-p">{note.message}</p>
         </SectionMessage>
       )}
 

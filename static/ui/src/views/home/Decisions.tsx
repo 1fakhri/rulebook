@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import Lozenge from '@atlaskit/lozenge';
-import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
-import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime } from '../../format';
+import { LoadError } from '../../components/LoadError';
+import { RuleSentence } from '../../components/RuleSentence';
+import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, shortDate } from '../../format';
 import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
 import { TableSkeleton } from './TableSkeleton';
@@ -17,8 +18,8 @@ const RESULT_OPTIONS: Option<DecisionResultView | 'all'>[] = [
   { label: 'All results', value: 'all' },
   { label: 'Blocked', value: 'block' },
   { label: 'Passed', value: 'pass' },
-  { label: "Can't check (refused)", value: 'indeterminate' },
-  { label: 'Not checked (let through)', value: 'not_checked' },
+  { label: 'Not checked, refused', value: 'indeterminate' },
+  { label: 'Not checked, let through', value: 'not_checked' },
   { label: 'Override', value: 'override' },
 ];
 const RANGE_OPTIONS: Option<Range>[] = [
@@ -47,21 +48,36 @@ const toInput = (f: Filter, cursor?: string): DecisionFilterInput => ({
   ...(cursor ? { cursor } : {}),
 });
 
+/** The citation, then THE rule sentence with only the outcome clause added (or the plain reason without a rule). */
 function RuleCell({ d }: { d: DecisionView }) {
   return (
     <div className="rb-stack-050">
-      <span className="rb-row rb-row--tight">
-        {d.cite ? (
-          <>
-            <span>{d.cite.policy}</span>
-            <span className="rb-chip">{citation(d.cite)}</span>
-          </>
-        ) : (
-          <span className="rb-subtlest">Not matched to a rule</span>
-        )}
-      </span>
-      <span className="rb-meta rb-reason">{d.reason}</span>
+      <span className="rb-meta">{d.cite ? `${d.cite.policy} ${citation(d.cite)}` : 'Not matched to a rule'}</span>
+      {d.rule ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
     </div>
+  );
+}
+
+/** "Newest 12 decisions you can view, since Dec 4: 3 blocked · 8 passed · 1 not checked." From the loaded rows only. */
+function Headline({ rows, more }: { rows: DecisionView[]; more: boolean }) {
+  const count = (pred: (d: DecisionView) => boolean) => rows.filter(pred).length;
+  const blocked = count((d) => d.result === 'block');
+  const passed = count((d) => d.result === 'pass');
+  const unchecked = count((d) => d.result === 'not_checked' || d.result === 'indeterminate');
+  const since = rows.length ? shortDate(rows[rows.length - 1].at) : '';
+  return (
+    <p className="rb-headline">
+      {more ? 'Newest ' : ''}
+      <strong className="rb-figure">{rows.length}</strong> {rows.length === 1 ? 'decision' : 'decisions'} on requests you can view
+      {since ? `, since ${since}` : ''}: <strong className="rb-figure">{blocked}</strong> blocked · <strong className="rb-figure">{passed}</strong> passed
+      {unchecked ? (
+        <>
+          {' '}
+          · <strong className="rb-figure">{unchecked}</strong> not checked
+        </>
+      ) : null}
+      .
+    </p>
   );
 }
 
@@ -139,6 +155,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
 
   return (
     <div className="rb-stack-200">
+      {rows && rows.length > 0 && !error && <Headline rows={rows} more={!!cursor} />}
       <div className="rb-filters" role="group" aria-label="Filter decisions">
         <div className="rb-filter">
           <label className="rb-label" htmlFor="rb-f-policy">
@@ -177,16 +194,9 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
           />
         </div>
       </div>
-      <p className="rb-meta">Decisions on requests you can view, newest first.</p>
 
       {error ? (
-        <SectionMessage
-          appearance="error"
-          title="Rulebook couldn't load the decisions"
-          actions={[<SectionMessageAction key="r" onClick={() => void load(filter)}>Try again</SectionMessageAction>]}
-        >
-          <p className="rb-p">{error}</p>
-        </SectionMessage>
+        <LoadError error={error} what="the decisions" where="Jira" onRetry={() => void load(filter)} />
       ) : rows === null ? (
         <TableSkeleton label="Loading decisions" columns={5} />
       ) : rows.length === 0 && cursor ? (
@@ -225,8 +235,8 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
               <thead>
                 <tr>
                   <th scope="col">Request</th>
-                  <th scope="col">Rule and version</th>
                   <th scope="col">Result</th>
+                  <th scope="col">Rule and outcome</th>
                   <th scope="col">Moved by</th>
                   <th scope="col">Time</th>
                 </tr>
@@ -239,11 +249,11 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
                         {d.issueKey}
                       </button>
                     </td>
-                    <td data-label="Rule" className="rb-cell-wide">
-                      <RuleCell d={d} />
-                    </td>
                     <td data-label="Result">
                       <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
+                    </td>
+                    <td data-label="Rule" className="rb-cell-wide">
+                      <RuleCell d={d} />
                     </td>
                     <td data-label="Moved by">{d.actor ?? <span className="rb-subtlest">Unknown</span>}</td>
                     <td data-label="Time" className="rb-nowrap">

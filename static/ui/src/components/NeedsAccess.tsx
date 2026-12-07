@@ -13,7 +13,7 @@ export function NeedsAccess({ onRetry }: { onRetry: () => void }) {
   return (
     <SectionMessage
       appearance="warning"
-      title="Rulebook needs access"
+      title="Allow Rulebook to work as you"
       actions={[
         <SectionMessageAction key="retry" onClick={onRetry}>
           Try again

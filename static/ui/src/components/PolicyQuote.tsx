@@ -1,0 +1,104 @@
+import type { ReactNode } from 'react';
+
+/**
+ * THE policy-quote treatment (the signature element), used on every surface: a 2px `color.border.bold` rule, then
+ * each cited sentence with its "§N" chip (`font.code`, `color.text.subtle` on `color.background.neutral`) and its text
+ * in `font.body` at a relaxed line height. `compact` is the byline's single-line variant (chips, then the first
+ * sentence cut to one line).
+ */
+
+export type QuoteItem = {
+  key: string;
+  /** Sentence number; null renders "§–" (no longer on the page). */
+  n: number | null;
+  text: ReactNode;
+  /** A small line under the text ("1 rule", "Needs a human"). */
+  note?: ReactNode;
+  noteTone?: 'warning' | 'subtle';
+  /** Interactive sentence (the editor): a toggle button. */
+  onSelect?: () => void;
+  selected?: boolean;
+  /** Accessible label for the interactive sentence. */
+  label?: string;
+  /** data-sentence-id, for scrolling to a sentence. */
+  sentenceId?: string;
+  /** Anchored under the item (the first-run coach mark). */
+  after?: ReactNode;
+};
+
+export function QuoteChip({ n, onClick, label }: { n: number | null; onClick?: () => void; label?: string }) {
+  const text = `§${n ?? '–'}`;
+  if (onClick) {
+    return (
+      <button type="button" className="rb-pq-chip" aria-label={label} onClick={onClick}>
+        {text}
+      </button>
+    );
+  }
+  return (
+    <span className="rb-pq-chip" aria-hidden="true">
+      {text}
+    </span>
+  );
+}
+
+function Line({ item }: { item: QuoteItem }) {
+  const body = (
+    <>
+      <QuoteChip n={item.n} />
+      <span className="rb-pq-text">
+        {item.text}
+        {item.note && <span className={`rb-pq-note${item.noteTone ? ` rb-pq-note--${item.noteTone}` : ''}`}>{item.note}</span>}
+      </span>
+    </>
+  );
+  return (
+    <div className="rb-pq-row">
+      {item.onSelect ? (
+        <button
+          type="button"
+          className="rb-pq-item rb-pq-item--button"
+          aria-pressed={!!item.selected}
+          onClick={item.onSelect}
+          data-sentence-id={item.sentenceId}
+        >
+          {item.label && <span className="rb-visually-hidden">{item.label}: </span>}
+          {body}
+        </button>
+      ) : (
+        <div className="rb-pq-item" data-sentence-id={item.sentenceId}>
+          {body}
+        </div>
+      )}
+      {item.after}
+    </div>
+  );
+}
+
+export function PolicyQuote({ items, compact = false, label }: { items: QuoteItem[]; compact?: boolean; label?: string }) {
+  if (compact) {
+    const first = items.find((i) => i.text);
+    return (
+      <blockquote className="rb-pq rb-pq--compact" aria-label={label}>
+        <span className="rb-pq-chips">
+          {items.map((i) => (
+            <QuoteChip key={i.key} n={i.n} />
+          ))}
+        </span>
+        {first && <span className="rb-pq-text rb-pq-text--line">{first.text}</span>}
+      </blockquote>
+    );
+  }
+  return (
+    <blockquote className="rb-pq" aria-label={label}>
+      {items.map((i) => (
+        <Line key={i.key} item={i} />
+      ))}
+    </blockquote>
+  );
+}
+
+/** A rule's cited sentences as quote items (numbers and texts in order; hidden or missing text is skipped). */
+export function citedItems(ns: (number | null)[], sentences: string[], keyPrefix = 'c'): QuoteItem[] {
+  return ns.map((n, i) => ({ key: `${keyPrefix}-${i}-${n ?? 'x'}`, n, text: sentences[i] ?? '' })).filter((i) => i.text !== '');
+}

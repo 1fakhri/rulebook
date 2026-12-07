@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Lozenge from '@atlaskit/lozenge';
-import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { router } from '@forge/bridge';
 import { api, consentSafe } from '../../api';
 import { LinesSkeleton } from '../../components/Skeleton';
-import { plural } from '../../format';
+import { plural, type LozengeAppearance } from '../../format';
+import { LoadError } from '../../components/LoadError';
 import type { Host } from '../../host';
 import type { HomeHealth, SampleStatusResult } from '../../types';
 
-const SAMPLE_TEXT: Record<SampleStatusResult['state'], { label: string; appearance: 'success' | 'inprogress' | 'removed' | 'moved' | 'default' }> = {
+const SAMPLE_TEXT: Record<SampleStatusResult['state'], { label: string; appearance: LozengeAppearance }> = {
   ready: { label: 'Ready', appearance: 'success' },
-  running: { label: 'Setting up', appearance: 'inprogress' },
-  failed: { label: 'Stopped', appearance: 'removed' },
-  stale: { label: 'Project deleted', appearance: 'moved' },
-  not_set_up: { label: 'Not set up', appearance: 'default' },
+  running: { label: 'Setting up', appearance: 'information' },
+  failed: { label: 'Stopped', appearance: 'danger' },
+  stale: { label: 'Project deleted', appearance: 'warning' },
+  not_set_up: { label: 'Not set up', appearance: 'neutral' },
 };
 
 /** Read-only: health, sample status, app version. Nothing here changes anything. */
@@ -37,9 +37,7 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
 
   if (error) {
     return (
-      <SectionMessage appearance="error" title="Rulebook couldn't read its status" actions={[<SectionMessageAction key="r" onClick={() => void load()}>Try again</SectionMessageAction>]}>
-        <p className="rb-p">{error}</p>
-      </SectionMessage>
+      <LoadError error={error} what="Rulebook's status" where="Jira" onRetry={() => void load()} />
     );
   }
   if (!health) return <LinesSkeleton lines={4} label="Loading Rulebook's status" />;
@@ -55,12 +53,12 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
         <dd>
           <span className="rb-row rb-row--tight">
             <Lozenge appearance="success">Working</Lozenge>
-            <span className="rb-meta-inline">Storage answered just now</span>
+            <span className="rb-meta-inline">Rulebook is checking transitions on this site</span>
           </span>
         </dd>
         <dt>Rules in force</dt>
         {health.rulesActive === undefined ? (
-          <dd className="rb-subtlest">Visible to Jira admins</dd>
+          <dd className="rb-subtle">Only Jira admins see this count</dd>
         ) : (
           <dd className="rb-num">{plural(health.rulesActive, 'rule')} across this site</dd>
         )}
@@ -86,12 +84,11 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
         <dt>App version</dt>
         <dd className="rb-num">
           {health.appVersion ?? 'Unknown'}
-          {health.environment ? <span className="rb-meta-inline"> · {health.environment.toLowerCase()}</span> : null}
         </dd>
         <dt>Data</dt>
         <dd>
-          Policies, rules and decisions stay in this site's Forge storage. Decisions keep the field values a rule used and the approvers'
-          names, never other issue data.
+          Policies, rules and decisions stay on this Atlassian site. A decision keeps only the field values its rule used and the approvers'
+          names, nothing else from the request.
         </dd>
       </dl>
     </div>

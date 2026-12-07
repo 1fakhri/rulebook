@@ -12,7 +12,9 @@ import { CoachMark } from '../components/CoachMark';
 import { NeedsHuman } from '../components/NeedsHuman';
 import { ProjectPicker } from '../components/ProjectPicker';
 import { RuleCard } from '../components/RuleCard';
-import { SentenceQuote } from '../components/SentenceQuote';
+import { LoadError } from '../components/LoadError';
+import { PolicyQuote, type QuoteItem } from '../components/PolicyQuote';
+import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { plural, shortDate } from '../format';
 import { openPage, openRovo, setEditorView, type Host } from '../host';
@@ -92,6 +94,17 @@ export function Editor({ host }: { host: Host }) {
   const [drafting, setDrafting] = useState<DraftingMarker | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
+  /** Draft cards holding an edit that failed: neither counted nor approved by "Approve N rules". */
+  const [invalidIds, setInvalidIds] = useState<Set<string>>(() => new Set());
+  const markInvalid = useCallback((id: string, bad: boolean) => {
+    setInvalidIds((prev) => {
+      if (prev.has(id) === bad) return prev;
+      const next = new Set(prev);
+      if (bad) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const cards = useRef(new Map<string, HTMLDivElement>());
   const flagId = useRef(0);
 
@@ -181,53 +194,27 @@ export function Editor({ host }: { host: Host }) {
 
   if (!pageId) {
     return (
-      <main className="rb-editor">
-        <div className="rb-editor-header">
-          <p className="rb-eyebrow">Rulebook</p>
-          <Heading size="large" as="h1">
-            Rule editor
-          </Heading>
-        </div>
+      <EditorShell>
         <SectionMessage appearance="information" title="Open a policy page first">
-          <p style={{ margin: 0 }}>
-            The editor works on one Confluence policy page. On the page, open Rulebook from the byline and choose Open in Rulebook.
-          </p>
+          <p className="rb-p">The editor works on one Confluence policy page. On the page, open Rulebook from the byline and choose Open in Rulebook.</p>
         </SectionMessage>
-      </main>
+      </EditorShell>
     );
   }
 
   if (needsAccess && !state) {
     return (
-      <main className="rb-editor">
-        <div className="rb-editor-header">
-          <p className="rb-eyebrow">Rulebook</p>
-          <Heading size="large" as="h1">
-            Rule editor
-          </Heading>
-        </div>
+      <EditorShell>
         <NeedsAccess onRetry={() => void load()} />
-      </main>
+      </EditorShell>
     );
   }
 
   if (error) {
     return (
-      <main className="rb-editor">
-        <div className="rb-editor-header">
-          <p className="rb-eyebrow">Rulebook</p>
-          <Heading size="large" as="h1">
-            Rule editor
-          </Heading>
-        </div>
-        <SectionMessage
-          appearance="error"
-          title="Rulebook couldn't load this policy"
-          actions={[<SectionMessageAction key="retry" onClick={() => void load()}>Try again</SectionMessageAction>]}
-        >
-          <p style={{ margin: 0 }}>{error}</p>
-        </SectionMessage>
-      </main>
+      <EditorShell>
+        <LoadError error={error} what="this policy" where="Confluence" onRetry={() => void load()} />
+      </EditorShell>
     );
   }
 
@@ -239,15 +226,31 @@ export function Editor({ host }: { host: Host }) {
   const editable = s.canEdit && !!s.catalogs;
   const drafts = s.rules.draft;
   const problemsOf = (r: RuleView) => (r.status === 'draft' ? mappingProblems(r, s.catalogs, projectKey) : []);
-  const ready = drafts.filter((r) => problemsOf(r).length === 0);
+  const ready = drafts.filter((r) => problemsOf(r).length === 0 && !invalidIds.has(r.id));
   // Approvals go live at once when nothing is in force or the version in force is this one (they add to it).
   const firstVersion = s.policy?.activeVersion == null || s.policy.activeVersion === s.policy.latestVersion;
   const ruleCount = drafts.length + s.rules.staged.length + s.rules.active.length;
+  // Sentence counts follow the version being shown (the waiting draft, else the version in force), like the coverage line.
+  const shownVersion = s.coverage.version;
+  const shownRules = [...drafts, ...s.rules.staged, ...s.rules.active].filter((r) => shownVersion === null || r.version === shownVersion);
   const counts = new Map<string, number>();
-  for (const r of [...drafts, ...s.rules.staged, ...s.rules.active]) {
+  for (const r of shownRules) {
     for (const id of new Set(ruleSentenceIds(r, s.sentences))) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
-  const needsHumanFor = (sentence: SentenceView) => s.needsHuman.some((n) => n.startsWith(`"${sentence.text.slice(0, 60)}`));
+  const needsHumanFor = (sentence: SentenceView) => {
+    const head = sentence.text.trim().replace(/[.!?]+$/, '').slice(0, 60);
+    return s.needsHuman.some((n) => n.startsWith(`"${head}`));
+  };
+  // The rule in force a waiting draft replaces (they share a sentence): its card shows what changed.
+  const previousOf = (r: RuleView) =>
+    r.status === 'active'
+      ? undefined
+      : s.rules.active.find((a) => a.sentenceIds.some((id) => r.sentenceIds.includes(id)) || a.cites.some((c) => c.n !== null && r.cites.some((x) => x.n === c.n)));
+  // The coach mark sits on the chip of the first sentence that became a rule (not the page title).
+  const coachTarget = coach && ruleCount > 0 ? s.sentences.find((x) => counts.has(x.id))?.id : undefined;
+  const coachMark = <CoachMark onDismiss={closeCoach} />;
+  const latest = s.policy?.latestVersion ?? 0;
+  const activeVersion = s.policy?.activeVersion ?? null;
   const highlightedRule = (r: RuleView) => selected !== null && (ruleSentenceIds(r, s.sentences).includes(selected) || r.sentenceIds.includes(selected));
 
   const replaceRule = (next: RuleView) =>
@@ -332,6 +335,8 @@ export function Editor({ host }: { host: Host }) {
       catalogs={editable ? s.catalogs : null}
       highlighted={highlightedRule(r)}
       mappingProblems={problemsOf(r)}
+      previous={previousOf(r)}
+      onInvalidChange={(bad) => markInvalid(r.id, bad)}
       onCiteClick={showSentence}
       onSave={onSave(r)}
       onApprove={editable && r.status === 'draft' ? () => approve([r.id]) : undefined}
@@ -339,83 +344,65 @@ export function Editor({ host }: { host: Host }) {
     />
   );
 
-  /** Narrow layout: each rule under the sentence it cites. */
-  const paired = (r: RuleView) => {
-    const ids = ruleSentenceIds(r, s.sentences);
+  const itemOf = (sentence: SentenceView, withCoach: boolean) =>
+    sentenceItem(sentence, {
+      ruleCount: counts.get(sentence.id) ?? 0,
+      needsHuman: needsHumanFor(sentence),
+      drafted: ruleCount > 0,
+      selected: selected === sentence.id,
+      onSelect: selectSentence,
+      after: withCoach && coachTarget === sentence.id ? coachMark : undefined,
+    });
+
+  /** Narrow layout: each rule of the reviewed version under the sentences it cites (quotes shown once, not per group). */
+  const paired = (r: RuleView, withQuote: boolean) => {
+    const ids = withQuote ? ruleSentenceIds(r, s.sentences) : [];
+    const items = ids.map((id) => s.sentences.find((x) => x.id === id)).filter((x): x is SentenceView => !!x).map((x) => itemOf(x, true));
     return (
       <li key={`${r.id}-${r.version}`} className="rb-pair">
-        {ids.map((id) => {
-          const sentence = s.sentences.find((x) => x.id === id)!;
-          return (
-            <SentenceQuote
-              key={id}
-              sentence={sentence}
-              ruleCount={counts.get(id) ?? 0}
-              needsHuman={false}
-              selected={selected === id}
-              onSelect={selectSentence}
-            />
-          );
-        })}
+        {items.length > 0 && <PolicyQuote items={items} label={`Sentences of this rule`} />}
         {card(r)}
       </li>
     );
   };
 
-  const ruleGroup = (title: string, meta: string, list: RuleView[]) =>
+  const ruleGroup = (title: string, meta: string, list: RuleView[], withQuotes: boolean) =>
     list.length > 0 && (
       <section className="rb-stack-100" aria-label={title}>
         <div className="rb-spread">
           <h2 className="rb-section-title">{title}</h2>
           <span className="rb-meta">{meta}</span>
         </div>
-        <ul className="rb-cards">{list.map((r) => (narrow ? paired(r) : <li key={`${r.id}-${r.version}`}>{card(r)}</li>))}</ul>
+        <ul className="rb-cards">{list.map((r) => (narrow ? paired(r, withQuotes) : <li key={`${r.id}-${r.version}`}>{card(r)}</li>))}</ul>
       </section>
     );
 
-  const sentenceList = (list: SentenceView[], withCoach: boolean) => (
-    <ul className="rb-sentences" aria-label="Policy sentences">
-      {list.map((sentence, i) => (
-        <li key={sentence.id}>
-          <SentenceQuote
-            sentence={sentence}
-            ruleCount={counts.get(sentence.id) ?? 0}
-            needsHuman={needsHumanFor(sentence)}
-            selected={selected === sentence.id}
-            onSelect={selectSentence}
-          >
-            {withCoach && i === 0 && coach && ruleCount > 0 && <CoachMark onDismiss={closeCoach} />}
-          </SentenceQuote>
-        </li>
-      ))}
-      {s.removedSentences.map((r) => (
-        <li key={`removed-${r.id}`}>
-          <div className="rb-quote">
-            <div className="rb-sentence rb-sentence--static">
-              <span className="rb-chip" aria-hidden="true">
-                §–
-              </span>
-              <span className="rb-sentence-body">
-                <del className="rb-del">
-                  <span className="rb-visually-hidden">removed: </span>
-                  {r.text}
-                </del>
-                <span className="rb-sentence-note">Removed from the page since the draft</span>
-              </span>
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
+  const sentenceList = (list: SentenceView[], withCoach: boolean, withRemoved = true) => {
+    const items: QuoteItem[] = list.map((x) => itemOf(x, withCoach));
+    if (withRemoved) {
+      for (const r of s.removedSentences) {
+        items.push({
+          key: `removed-${r.id}`,
+          n: null,
+          text: (
+            <del className="rb-del">
+              <span className="rb-visually-hidden">removed: </span>
+              {r.text}
+            </del>
+          ),
+          note: 'Removed from the page since the draft',
+        });
+      }
+    }
+    return <PolicyQuote items={items} label="Policy sentences" />;
+  };
 
   // The primary action, sticky while the drafts it approves are on screen.
   const approveBar = editable && drafts.length > 0 && (
     <div className="rb-approve-bar">
       <p className="rb-meta">
-        {drafts.length - ready.length === 1 ? '1 rule needs a fix first. ' : ''}
-        {drafts.length - ready.length > 1 ? `${drafts.length - ready.length} rules need a fix first. ` : ''}
-        {firstVersion ? `Approved rules go live at once for ${projectKey}.` : 'Approved rules go live when the page is published.'}
+        {drafts.length - ready.length > 0 ? `${plural(drafts.length - ready.length, 'rule')} ${drafts.length - ready.length === 1 ? 'needs' : 'need'} a fix first. ` : ''}
+        {firstVersion ? `Approved rules go live at once for ${projectKey}.` : `Approved rules go live as v${latest} when the page is published.`}
       </p>
       <Button appearance="primary" isDisabled={ready.length === 0} isLoading={busy === 'approve'} onClick={() => void approveAll()}>
         {`Approve ${plural(ready.length, 'rule')}`}
@@ -432,7 +419,7 @@ export function Editor({ host }: { host: Host }) {
         title="Impact preview arrives with the next step"
         actions={[<SectionMessageAction key="back" onClick={() => toMode('rules')}>Review the draft rules</SectionMessageAction>]}
       >
-        <p style={{ margin: 0 }}>
+        <p className="rb-p">
           The preview will replay recent requests against the draft and show which would have been blocked. It isn't built yet, so there
           are no numbers to show. The sentence changes on the left are real.
         </p>
@@ -445,14 +432,12 @@ export function Editor({ host }: { host: Host }) {
           <Heading size="small" as="h2">
             Rovo is reading your policy…
           </Heading>
-          <p className="rb-meta" style={{ marginTop: 'var(--ds-space-050)' }}>
-            Drafts appear here as soon as Rovo saves them. Nothing is enforced until you approve.
-          </p>
+          <p className="rb-meta rb-gap-050">Drafts appear here as soon as Rovo saves them. Nothing is enforced until you approve.</p>
         </div>
         <ul className="rb-cards">
-          {s.sentences.slice(0, 6).map((x) => (
-            <li key={x.id}>
-              <CardSkeleton chip={`§${x.n}`} label={`Reading sentence ${x.n}`} />
+          {[0, 1, 2].map((i) => (
+            <li key={i}>
+              <CardSkeleton label="Waiting for a drafted rule" />
             </li>
           ))}
         </ul>
@@ -467,8 +452,9 @@ export function Editor({ host }: { host: Host }) {
         {s.canEdit ? (
           <>
             <p className="rb-p">
-              Turn this policy into rules. Rovo reads it sentence by sentence and drafts a rule for each requirement Jira can check. You
-              review each one here; nothing is enforced until you approve.
+              {rovoNote === 'unavailable'
+                ? 'Rulebook drafts the rules itself, sentence by sentence. You review each one here; nothing is enforced until you approve.'
+                : 'Turn this policy into rules. Rovo reads it sentence by sentence and drafts a rule for each requirement Jira can check. You review each one here; nothing is enforced until you approve.'}
             </p>
             {!projectKey && <ProjectPicker value={project} onChange={setProject} />}
             <div className="rb-row">
@@ -500,15 +486,16 @@ export function Editor({ host }: { host: Host }) {
       <div className="rb-stack-300">
         {drafts.length > 0 && (
           <div>
-            {ruleGroup(`Draft v${s.policy?.latestVersion}`, `${plural(drafts.length, 'rule')} to review`, drafts)}
+            {ruleGroup(`Draft v${latest}`, `${plural(drafts.length, 'rule')} to review`, drafts, true)}
             {approveBar}
           </div>
         )}
-        {ruleGroup('Staged', 'Goes live when the page is published', s.rules.staged)}
+        {ruleGroup(`Staged · v${latest}`, 'Goes live when the page is published', s.rules.staged, drafts.length === 0)}
         {ruleGroup(
-          `In force${s.policy?.activeVersion ? ` · v${s.policy.activeVersion}` : ''}`,
+          `In force${activeVersion ? ` · v${activeVersion}` : ''}`,
           s.policy?.activeSince ? `Since ${shortDate(s.policy.activeSince)}` : '',
           s.rules.active,
+          drafts.length === 0 && s.rules.staged.length === 0,
         )}
         {narrow && (
           <section className="rb-stack-100" aria-label="Other sentences">
@@ -522,7 +509,7 @@ export function Editor({ host }: { host: Host }) {
 
   return (
     <main className="rb-editor">
-      <header className="rb-editor-header rb-spread" style={{ alignItems: 'flex-start' }}>
+      <header className="rb-editor-header rb-spread rb-spread--top">
         <div className="rb-stack-100">
           <p className="rb-eyebrow">Rulebook · Policy rules</p>
           <Heading size="large" as="h1">
@@ -532,7 +519,10 @@ export function Editor({ host }: { host: Host }) {
             <p className="rb-meta">{versionMeta(s)}</p>
             {s.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
-          <p className="rb-meta">{s.coverage.text}</p>
+          <p className="rb-meta">
+            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version} draft: ` : ''}
+            {s.coverage.text}
+          </p>
         </div>
         <Button appearance="subtle" onClick={() => void openPage(pageId)}>
           View page
@@ -549,9 +539,10 @@ export function Editor({ host }: { host: Host }) {
         <div className="rb-pane-right rb-stack-200">
           {needsAccess && <NeedsAccess onRetry={() => void load()} />}
           {!s.canEdit && ruleCount > 0 && (
-            <SectionMessage appearance="information" title="View only">
-              <p style={{ margin: 0 }}>
-                To change or approve these rules you need edit access to this page{projectKey ? ` and admin rights on project ${projectKey}` : ''}.
+            <SectionMessage appearance="information" title="You can read these rules">
+              <p className="rb-p">
+                Changing or approving them takes edit access to this page{projectKey ? ` and admin rights on Jira project ${projectKey}` : ''}. Ask the
+                policy owner.
               </p>
             </SectionMessage>
           )}
@@ -561,36 +552,38 @@ export function Editor({ host }: { host: Host }) {
               title={`The page changed since v${s.policy?.latestVersion} was drafted`}
               actions={s.canEdit ? [<SectionMessageAction key="redraft" onClick={() => void turnIntoRules()}>Turn into rules again</SectionMessageAction>] : undefined}
             >
-              <p style={{ margin: 0 }}>Changed sentences are marked on the left. The rules below still follow the drafted text.</p>
+              <p className="rb-p">Changed sentences are marked {narrow ? 'below' : 'on the left'}. The rules still follow the drafted text.</p>
             </SectionMessage>
           )}
           {rovoNote === 'unavailable' && (
             <SectionMessage
               appearance="warning"
-              title="Rovo unavailable: drafting without Rovo"
+              title="Rovo isn't available here"
               actions={ruleCount === 0 ? undefined : [
                 <SectionMessageAction key="draft" onClick={() => void draftWithoutRovo()}>
                   {busy === 'fallback' ? 'Drafting…' : 'Draft without Rovo'}
                 </SectionMessageAction>,
               ]}
             >
-              <p style={{ margin: 0 }}>
-                Rulebook can draft rules itself. Its reader is stricter: it maps sentences like "Refunds over $500 require Finance approval
-                before Pay refund." and lists the rest for a human.
+              <p className="rb-p">
+                Rulebook can draft the rules itself. Its reader is stricter: it maps sentences shaped like “Refunds over $500 require Finance
+                approval before Pay refund” and lists the rest for a human.
               </p>
             </SectionMessage>
           )}
           {drafting && ruleCount > 0 && mode === 'rules' && (
-            <SectionMessage appearance="information" title={`Rovo is drafting v${drafting.fromVersion + 1} in the chat`}>
-              <p style={{ margin: 0 }}>The new drafts appear here when Rovo saves them. The rules below stay as they are until then.</p>
+            <SectionMessage appearance="information" title={`Rovo is drafting v${latest + 1} in the chat`}>
+              <p className="rb-p">The new drafts appear here when Rovo saves them. The rules below stay as they are until then.</p>
             </SectionMessage>
           )}
           {actionError && (
             <SectionMessage appearance="error" title="That didn't work">
-              <p style={{ margin: 0 }}>{actionError}</p>
+              <p className="rb-p">{actionError}</p>
             </SectionMessage>
           )}
-          {mode === 'rules' && <NeedsHuman items={s.needsHuman} onEditPage={s.canEdit ? () => void openPage(pageId, true) : undefined} />}
+          {mode === 'rules' && (
+            <NeedsHuman items={s.needsHuman} collapsed={ruleCount > 0} onEditPage={s.canEdit ? () => void openPage(pageId, true) : undefined} />
+          )}
           {main}
           {narrow && ruleCount === 0 && (
             <section className="rb-stack-100" aria-label="Policy text">
@@ -616,6 +609,21 @@ export function Editor({ host }: { host: Host }) {
   );
 }
 
+/** The page shell for states without a policy (no page, needs access, load error): same header, same width. */
+function EditorShell({ children }: { children: ReactNode }) {
+  return (
+    <main className="rb-editor">
+      <header className="rb-editor-header rb-stack-050">
+        <p className="rb-eyebrow">Rulebook · Policy rules</p>
+        <Heading size="large" as="h1">
+          Policy rules
+        </Heading>
+      </header>
+      <div className="rb-shell-body">{children}</div>
+    </main>
+  );
+}
+
 function EditorSkeleton({ narrow }: { narrow: boolean }) {
   return (
     <main className="rb-editor" aria-busy="true">
@@ -628,7 +636,7 @@ function EditorSkeleton({ narrow }: { narrow: boolean }) {
         {!narrow && (
           <div className="rb-pane-left rb-stack-200">
             {[92, 78, 88, 64, 82].map((w, i) => (
-              <div key={i} className="rb-quote rb-stack-100" style={{ padding: 'var(--ds-space-075) var(--ds-space-100)' }}>
+              <div key={i} className="rb-pq rb-stack-100 rb-skel-quote">
                 <SkeletonLine width={`${w}%`} height={14} />
                 <SkeletonLine width={`${w - 30}%`} height={14} subtle />
               </div>

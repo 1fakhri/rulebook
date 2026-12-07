@@ -6,7 +6,7 @@
  */
 export const CONSENT_COPY = 'Rulebook needs your permission for this. Allow access in the prompt, then try again.';
 /** What the byline and editor show when Forge asks the user to allow access. */
-export const NEEDS_ACCESS_COPY = 'Rulebook needs access. Allow access, then try again.';
+export const NEEDS_ACCESS_COPY = 'Choose Allow access in the prompt, then Try again. Rulebook reads pages and requests as you, so it never shows more than you can see.';
 
 const MARK = /NEEDS_AUTHENTICATION/;
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { citeLabel, ruleLine } from './format';
+import { ruleSentence } from '../../../src/domain/ruleWords';
+import { RESULT_LABEL, citation, citeLabel } from './format';
 import { wordDiff } from './textDiff';
 import type { RuleView } from './types';
 
@@ -13,17 +14,20 @@ const rule: RuleView = {
 };
 
 describe('rule copy', () => {
-  it('reads as one line with the requirement', () => {
-    expect(ruleLine(rule)).toBe('Amount > $5,000, unless Customer plan ≠ Enterprise → 2 Finance approvals before Pay refund');
-    expect(ruleLine({ ...rule, conditions: [], exceptions: [], requirement: { group: 'Legal', minCount: 1 } })).toBe(
-      'Every request → Legal approval before Pay refund',
+  it('the UI reads the shared rule sentence (one wording)', () => {
+    expect(ruleSentence(rule)).toBe('When Amount is over $5,000, unless Customer plan is not Enterprise, require 2 Finance approvals before Pay refund.');
+    expect(ruleSentence({ ...rule, conditions: [], exceptions: [], requirement: { group: 'Legal', minCount: 1 } })).toBe(
+      'For every request, require 1 Legal approval before Pay refund.',
     );
   });
-  it('formats amounts as dollars, other numbers plainly', () => {
-    expect(ruleLine({ ...rule, conditions: [{ fieldId: 'd', fieldName: 'Days open', op: '>', value: 1500 }], exceptions: [] })).toMatch(/^Days open > 1,500 /);
-  });
-  it('cites sentence numbers, with a dash for one no longer on the page', () => {
+  it('cites sentence numbers, with a dash for one no longer on the page; every sentence in a citation', () => {
     expect(citeLabel(rule)).toBe('§3 §–');
+    expect(citation({ version: 2, n: 2, ns: [2, 3] })).toBe('v2 §2 §3');
+    expect(citation({ version: 1, n: null })).toBe('v1 §?');
+  });
+  it('one "Not checked" label for both unchecked results', () => {
+    expect(RESULT_LABEL.indeterminate).toBe('Not checked');
+    expect(RESULT_LABEL.not_checked).toBe('Not checked');
   });
 });
 

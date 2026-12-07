@@ -8,7 +8,10 @@ import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message'
 import { token } from '@atlaskit/tokens';
 import { showFlag } from '@forge/bridge';
 import { api, consentSafe } from '../api';
+import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
+import { PolicyQuote, citedItems } from '../components/PolicyQuote';
+import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
 import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural } from '../format';
 import { openConfluencePage, type Host } from '../host';
@@ -21,13 +24,16 @@ import type { CheckView, DecisionView, GovernedRuleView, IssueGovernance } from 
 
 type Requested = { group: string; message: string };
 
+/** Refusals of "Request approval" that trying again can't change (src/resolvers/home.ts messages). */
+const FINAL_REFUSAL = /already requested|can't comment|no longer in force|hasn't refused|can't view/i;
+
 function Outcome({ result }: { result: CheckView['result'] }) {
   return <Lozenge appearance={RESULT_APPEARANCE[result]}>{RESULT_LABEL[result]}</Lozenge>;
 }
 
-/** "Refund policy v1 · §2" as a link to the page when visible; "A Rulebook policy v1 · §2" otherwise. */
+/** "Refund policy v2 · §2 §3" as a link to the page when visible; "A Rulebook policy v2 · §2" otherwise. */
 function PolicyCite({ host, cite }: { host: Host; cite: GovernedRuleView['cite'] }) {
-  const label = `${cite.policy} v${cite.version} · §${cite.n ?? '?'}`;
+  const label = `${cite.policy} ${citation(cite)}`;
   if (!cite.visible || !cite.pageId) return <span className="rb-panel-policy">{label}</span>;
   const pageId = cite.pageId;
   return (
@@ -44,26 +50,15 @@ function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleV
       <h2 className="rb-section-title" id="rb-governed">
         Governed by
       </h2>
-      <ul className="rb-plain-list rb-stack-150">
+      <ul className="rb-plain-list rb-stack-200">
         {rules.map((g) => (
-          <li key={g.ruleId} className="rb-stack-075">
+          <li key={g.ruleId} className="rb-stack-100">
             <PolicyCite host={host} cite={g.cite} />
-            {g.cite.sentence && (
-              <blockquote className="rb-quote rb-panel-quote">
-                <span className="rb-chip" aria-hidden="true">
-                  §{g.cite.n ?? '?'}
-                </span>
-                <span>{g.cite.sentence}</span>
-              </blockquote>
-            )}
-            {g.group && g.transitionName ? (
-              <p className="rb-meta">
-                {g.minCount > 1 ? `${g.minCount} ` : ''}
-                {g.group} approval{g.minCount > 1 ? 's' : ''} before {g.transitionName}
-                {g.appliesTo ? ` for ${g.appliesTo}` : ''}
-              </p>
+            {g.cite.visible && <PolicyQuote items={citedItems(g.cite.ns, g.cite.sentences, g.ruleId)} label="Cited sentences" />}
+            {g.rule ? (
+              <RuleSentence rule={g.rule} />
             ) : (
-              <p className="rb-meta">The rule's details are on a policy page you can't view.</p>
+              <p className="rb-meta">The policy page isn't shared with you, so Rulebook shows only its section number. Ask the policy owner to see the rule.</p>
             )}
           </li>
         ))}
@@ -79,7 +74,7 @@ function Evidence({ d }: { d: DecisionView }) {
       <dt>Approvals</dt>
       <dd>
         {d.approvals.length === 0 ? (
-          <span className="rb-subtlest">None found before {d.transitionName ?? 'the transition'}</span>
+          <span className="rb-subtle">None found before {d.transitionName ?? 'the transition'}</span>
         ) : (
           <ul className="rb-plain-list rb-stack-050">
             {d.approvals.map((a, i) => (
@@ -113,28 +108,27 @@ function Evidence({ d }: { d: DecisionView }) {
   );
 }
 
-function DecisionBody({ d, evidence }: { d: DecisionView; evidence: boolean }) {
+/**
+ * One decision of the last check. A rule already shown under "Governed by" isn't repeated: only its outcome clause,
+ * emphasised. A rule no longer governing (or several decisions) shows its citation and sentence once.
+ */
+function DecisionBody({ d, evidence, governed }: { d: DecisionView; evidence: boolean; governed: Set<string> }) {
+  const repeat = !!d.ruleId && governed.has(d.ruleId);
   return (
     <div className="rb-stack-100">
-      <div className="rb-row">
-        {d.cite && <span className="rb-chip">{citation(d.cite)}</span>}
-        <span className="rb-meta">
-          {d.cite ? d.cite.policy : 'Rulebook'}
-          {d.transitionName ? ` · ${d.transitionName}` : ''}
-        </span>
-      </div>
-      <p className="rb-p rb-reason">{d.reason}</p>
+      {d.cite && !repeat && <p className="rb-meta">{`${d.cite.policy} ${citation(d.cite)}`}</p>}
+      {d.rule && !repeat ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
       {evidence && <Evidence d={d} />}
     </div>
   );
 }
 
-function CheckCard({ check }: { check: CheckView }) {
+function CheckCard({ check, governed }: { check: CheckView; governed: Set<string> }) {
   const actor = check.decisions.find((d) => d.actor)?.actor;
   return (
     <article className="rb-card rb-decision" aria-labelledby="rb-last-decision">
       <div className="rb-card-head">
-        <span className="rb-row">
+        <span className="rb-row rb-row--tight">
           <Outcome result={check.result} />
           <span className="rb-meta" id="rb-last-decision">
             {dateTime(check.at)}
@@ -142,9 +136,14 @@ function CheckCard({ check }: { check: CheckView }) {
           </span>
         </span>
       </div>
-      <div className="rb-stack-200">
+      <div className="rb-stack-200 rb-decision-list">
         {check.decisions.map((d) => (
-          <DecisionBody key={d.id} d={d} evidence={check.decisions.length === 1 || d.result === 'block' || d.result === 'indeterminate'} />
+          <DecisionBody
+            key={d.id}
+            d={d}
+            governed={check.decisions.length === 1 ? governed : new Set()}
+            evidence={check.decisions.length === 1 || d.result === 'block' || d.result === 'indeterminate'}
+          />
         ))}
       </div>
     </article>
@@ -165,13 +164,13 @@ function History({ checks }: { checks: CheckView[] }) {
         <ol id="rb-history" className="rb-history">
           {checks.map((c) => (
             <li key={c.at} className="rb-history-item">
-              <div className="rb-row">
+              <div className="rb-row rb-row--tight">
                 <Outcome result={c.result} />
                 <span className="rb-meta">{dateTime(c.at)}</span>
               </div>
               {c.decisions.map((d) => (
-                <p key={d.id} className="rb-meta rb-history-line">
-                  {d.cite ? `${d.cite.policy} ${citation(d.cite)}: ` : ''}
+                <p key={d.id} className="rb-history-line">
+                  {d.cite ? <span className="rb-meta-inline">{`${d.cite.policy} ${citation(d.cite)} · `}</span> : null}
                   {d.reason}
                 </p>
               ))}
@@ -204,7 +203,7 @@ export function IssuePanel({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<{ message: string; final: boolean } | null>(null);
   const [requested, setRequested] = useState<Requested | null>(null);
   const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
 
@@ -239,23 +238,18 @@ export function IssuePanel({ host }: { host: Host }) {
   if (error) {
     return (
       <div className="rb-panel">
-        <SectionMessage
-          appearance="error"
-          title="Rulebook couldn't load this request"
-          actions={[<SectionMessageAction key="retry" onClick={() => void load()}>Try again</SectionMessageAction>]}
-        >
-          <p className="rb-p">{error}</p>
-        </SectionMessage>
+        <LoadError error={error} what="Rulebook for this request" where="Jira" onRetry={() => void load()} />
       </div>
     );
   }
   if (!data) return <PanelSkeleton />;
+  const governed = new Set(data.governedBy.filter((g) => g.rule).map((g) => g.ruleId));
 
   if (data.governedBy.length === 0 && !data.lastCheck) {
     return (
       <div className="rb-panel">
         <p className="rb-p rb-subtle">Not governed by any Rulebook policy</p>
-        <p className="rb-meta rb-subtlest">No policy in force covers this request's project or type, so Rulebook doesn't check its transitions.</p>
+        <p className="rb-meta">No policy in force covers this request's project or type, so Rulebook doesn't check its transitions.</p>
       </div>
     );
   }
@@ -267,7 +261,8 @@ export function IssuePanel({ host }: { host: Host }) {
     const res = await safe(api.requestApproval(issueKey));
     setBusy(false);
     if (!res.ok) {
-      setRequestError(res.error);
+      // A refusal that retrying can't change (already asked, no comment permission, nothing to ask for) ends the action.
+      setRequestError({ message: res.error, final: FINAL_REFUSAL.test(res.error) });
       return;
     }
     setRequested({ group: group ?? '', message: res.data.message });
@@ -291,9 +286,9 @@ export function IssuePanel({ host }: { host: Host }) {
           Last decision
         </h2>
         {data.lastCheck ? (
-          <CheckCard check={data.lastCheck} />
+          <CheckCard check={data.lastCheck} governed={governed} />
         ) : (
-          <p className="rb-meta">
+          <p className="rb-p rb-subtle">
             No decision yet. Rulebook checks this request when someone moves it
             {data.governedBy[0]?.transitionName ? ` through ${data.governedBy[0].transitionName}` : ''}.
           </p>
@@ -307,6 +302,14 @@ export function IssuePanel({ host }: { host: Host }) {
               <StatusSuccessIcon label="" color={token('color.icon.success')} />
               <span>{requested.message}</span>
             </p>
+          ) : requestError ? (
+            <SectionMessage
+              appearance="warning"
+              title={group ? `${group} approval not requested` : 'Approval not requested'}
+              actions={requestError.final ? undefined : [<SectionMessageAction key="again" onClick={() => void request()}>Try again</SectionMessageAction>]}
+            >
+              <p className="rb-p">{requestError.message}</p>
+            </SectionMessage>
           ) : (
             <div className="rb-row">
               <Button appearance="primary" isLoading={busy} onClick={() => void request()}>
@@ -314,11 +317,6 @@ export function IssuePanel({ host }: { host: Host }) {
               </Button>
               <span className="rb-meta">Adds a comment to {issueKey} naming the rule.</span>
             </div>
-          )}
-          {requestError && (
-            <SectionMessage appearance="warning" title="Not requested">
-              <p className="rb-p">{requestError}</p>
-            </SectionMessage>
           )}
         </div>
       )}
