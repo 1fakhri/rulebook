@@ -281,9 +281,14 @@ export const JIRA_SCENARIOS: Scenario[] = [
   },
   { ...base, view: 'home', name: 'policies', title: 'Policies', note: 'Policies table.', extension: home(), responses: homeResponses() },
   {
+    ...base, view: 'home', name: 'add-policy', title: 'Add a policy page (how-to)', note: 'The primary action: a plain how-to in a modal, no new backend.',
+    extension: home(), responses: homeResponses(),
+    after: (root) => click(root, 'Add a policy page'),
+  },
+  {
     ...base, view: 'home', name: 'policies-expanded', title: 'Policy expanded', note: 'A policy row expanded: its rules in force beside their sentences.',
     extension: home(), responses: homeResponses(),
-    after: (root) => click(root, 'Refund policy'),
+    after: async (root) => (await waitFor(() => root.querySelector<HTMLButtonElement>('button[aria-controls="rb-rules-sample-policy"]'))).click(),
   },
   {
     ...base, view: 'home', name: 'policies-with-warning', title: 'Policies with the not-checked warning', note: '3 transitions in 30 days couldn\'t be checked.',

@@ -176,6 +176,23 @@ describe('getPolicyState', () => {
     expect(s.sentences.find((x) => x.text === 'New intro line here.')!.diff).toBe('added');
   });
 
+  it('a removed sentence keeps its number in the drafted version (shown struck through)', async () => {
+    const { deps, seed, opts } = setup();
+    await seed();
+    const last = SENTENCES[SENTENCES.length - 1];
+    opts.body = POLICY_XHTML.replace(last.text, '');
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+    const removed = s.removedSentences.find((r) => r.text === last.text);
+    expect(removed?.n).toBe(SENTENCES.length);
+  });
+
+  it('coverage counts only the shown version (a waiting draft), never a mix of versions', async () => {
+    const { deps, seed } = setup();
+    await seed();
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+    expect(s.coverage).toMatchObject({ version: 1, mapped: 1 });
+  });
+
   it('coverage copy', () => {
     expect(coverageText(5, 6, 1)).toBe('5 of 6 sentences mapped · 1 needs a human');
     expect(coverageText(2, 6, 3)).toBe('2 of 6 sentences mapped · 3 need a human');

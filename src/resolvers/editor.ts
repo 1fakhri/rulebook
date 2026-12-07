@@ -150,7 +150,11 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
       return { id: s.id, n: s.index + 1, text: s.text, diff: kind === 'removed' ? 'added' : kind, ...(kind === 'changed' ? { before: d?.before } : {}) };
     })
     : plain;
-  const removedSentences = diffs.filter((d) => d.kind === 'removed').map((d) => ({ id: d.prevId!, text: d.before ?? '' }));
+  // A removed sentence keeps its number in the drafted version, shown struck through.
+  const draftedIndex = new Map(drafted.map((x, i) => [x.id, i + 1]));
+  const removedSentences = diffs
+    .filter((d) => d.kind === 'removed')
+    .map((d) => ({ id: d.prevId!, text: d.before ?? '', ...(draftedIndex.has(d.prevId!) ? { n: draftedIndex.get(d.prevId!) } : {}) }));
   const pageChanged = diffs.some((d) => d.kind !== 'same');
 
   const view = (r: StoredRule) => ruleView(r, citesOf(r, current, renamed, draftedById));

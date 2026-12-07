@@ -11,6 +11,8 @@ export type QuoteItem = {
   key: string;
   /** Sentence number; null renders "§–" (no longer on the page). */
   n: number | null;
+  /** The number is from the drafted version and the sentence is gone: the chip is struck through. */
+  struck?: boolean;
   text: ReactNode;
   /** A small line under the text ("1 rule", "Needs a human"). */
   note?: ReactNode;
@@ -26,8 +28,8 @@ export type QuoteItem = {
   after?: ReactNode;
 };
 
-export function QuoteChip({ n, onClick, label }: { n: number | null; onClick?: () => void; label?: string }) {
-  const text = `§${n ?? '–'}`;
+export function QuoteChip({ n, onClick, label, struck }: { n: number | null; onClick?: () => void; label?: string; struck?: boolean }) {
+  const text = struck ? <s>{`§${n ?? '–'}`}</s> : `§${n ?? '–'}`;
   if (onClick) {
     return (
       <button type="button" className="rb-pq-chip" aria-label={label} onClick={onClick}>
@@ -45,7 +47,7 @@ export function QuoteChip({ n, onClick, label }: { n: number | null; onClick?: (
 function Line({ item }: { item: QuoteItem }) {
   const body = (
     <>
-      <QuoteChip n={item.n} />
+      <QuoteChip n={item.n} struck={item.struck} />
       <span className="rb-pq-text">
         {item.text}
         {item.note && <span className={`rb-pq-note${item.noteTone ? ` rb-pq-note--${item.noteTone}` : ''}`}>{item.note}</span>}

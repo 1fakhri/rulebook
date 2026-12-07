@@ -1368,3 +1368,28 @@ button.rb-pq-chip:hover {
     font: var(--ds-font-body);
   }
 }
+
+/* Long policy titles wrap inside the header instead of pushing "View page" out */
+.rb-editor-header > div {
+  min-width: 0;
+}
+.rb-editor-header h1 {
+  overflow-wrap: anywhere;
+}
+
+/* Empty states follow the ADS EmptyState pattern: centred heading, one line of why, one action */
+.rb-empty {
+  border: 0;
+  padding: var(--ds-space-500) var(--ds-space-300);
+  text-align: center;
+  max-width: 520px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.rb-empty .rb-row {
+  justify-content: center;
+}
+.rb-empty .rb-picker {
+  margin: 0 auto;
+  text-align: left;
+}

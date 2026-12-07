@@ -16,7 +16,7 @@ export function NeedsHuman({ items, onEditPage, collapsed }: { items: string[]; 
   const list = (
     <ul className="rb-needs-human-list">
       {items.map((item, i) => (
-        <li key={i}>{item}</li>
+        <li key={i}>{item.replace(/"([^"]*)"/g, '“$1”')}</li>
       ))}
     </ul>
   );

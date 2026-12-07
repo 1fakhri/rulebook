@@ -342,7 +342,7 @@ export const SCENARIOS: Scenario[] = [
       getPolicyState: ok({
         ...S.drafts,
         sentences: changedSentences,
-        removedSentences: [{ id: ids[6], text: TEXT[6] }],
+        removedSentences: [{ id: ids[6], text: TEXT[6], n: 7 }],
         pageChanged: true,
         rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(1, true), cite(2)] } : r)) },
       }),

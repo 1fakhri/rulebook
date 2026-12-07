@@ -272,9 +272,9 @@ export function Editor({ host }: { host: Host }) {
     if (res.ok) {
       const n = res.data.staged;
       if (res.data.activatesOnPublish) {
-        pushFlag(`${plural(n, 'rule')} staged`, `${s.title} v${s.policy?.latestVersion} goes live for ${projectKey} the next time this page is published.`);
+        pushFlag(`${plural(n, 'rule')} staged for v${latest}`, `They go live in ${projectKey} the next time this page is published.`);
       } else {
-        pushFlag(`${plural(n, 'rule')} approved`, `${s.title} v${s.policy?.latestVersion} is now in force at ${projectKey}'s transitions.`);
+        pushFlag(`${plural(n, 'rule')} in force`, `Jira checks them at ${projectKey}'s transitions from now on (${s.title} v${latest}).`);
       }
       await load(true);
     }
@@ -383,7 +383,8 @@ export function Editor({ host }: { host: Host }) {
       for (const r of s.removedSentences) {
         items.push({
           key: `removed-${r.id}`,
-          n: null,
+          n: r.n ?? null,
+          struck: r.n !== undefined,
           text: (
             <del className="rb-del">
               <span className="rb-visually-hidden">removed: </span>
