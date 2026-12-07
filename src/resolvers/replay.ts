@@ -1,0 +1,204 @@
+import { createHash } from 'node:crypto';
+import { fieldsUsed, summarize } from '../domain/replay';
+import type { Rule } from '../domain/rules';
+import { MAX_BODY_BYTES, PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
+import type { PageStorage } from '../platform/confluence';
+import { PlatformError } from '../platform/http';
+import { MAX_REPLAY_ISSUES, windowJql, type ReplayInput, type StoredReplayResult } from '../queue/replayConsumer';
+import { readPage, type Input } from '../rovo/actions';
+import { planReplayRules } from '../rules/replayPlan';
+import { AuthzError, callerFrom } from '../security/authz';
+import { REFUSED } from '../security/limits';
+import { newId } from '../store/repo';
+import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
+import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from './replayTypes';
+
+/**
+ * Replay resolvers (Task 12): "before publishing this edit, which of last month's real requests would it have
+ * blocked, judged as they were at the time, and which open ones would now need action?"
+ *
+ * startReplay: caller from the context; page editor + admin of the policy's linked project (ownedPolicy); the text
+ * (the page draft, the published page, or proposedText) and the rule diff (ruling R2, src/rules/replayPlan.ts); the
+ * window counted by JQL, refused over 1,000 BEFORE the limiter; then guarded('replay') around storing the replay and
+ * pushing one queue event. A push the queue refuses refunds the limiter (nothing costly ran).
+ *
+ * getReplay: only the replay's creator (R3), while they can still view the policy page; rows filtered at read time to the issues the caller can view, one JQL
+ * check (as the caller) per 50 keys; the counts are recomputed over the rows shown.
+ */
+
+export type ReplayDeps = EditorDeps & {
+  /** The page's current draft (`get-draft=true`), as the caller. */
+  getDraftPage(pageId: string): Promise<PageStorage>;
+  /** Approximate number of issues the JQL matches, as the app. */
+  countIssues(jql: string): Promise<number>;
+  /** Id of the date field named like this, if any (ruling R1: "Request date"). */
+  getDateFieldId(name: string): Promise<string | undefined>;
+  /** Pushes `{replayId}` to the replay queue. */
+  pushReplay(replayId: string): Promise<void>;
+  /** Which of these keys (at most 100) the caller can view. */
+  visibleIssueKeys(keys: string[]): Promise<Set<string>>;
+};
+
+export const NARROW_WINDOW = 'Narrow the window (limit 1,000 requests).';
+export const PROPOSED_TOO_LONG = 'This text is too long to preview (limit 60 KB and 200 sentences).';
+export const START_FAILED = "Rulebook couldn't start the preview just now. Try again in a moment.";
+export const NOTHING_TO_PREVIEW = 'There are no rules to preview yet: draft and approve rules for this policy first.';
+export const BAD_WINDOW = 'Choose a window between 1 and 90 days.';
+export const DEFAULT_WINDOW_DAYS = 30;
+export const MAX_WINDOW_DAYS = 90;
+export const REQUEST_DATE_FIELD = 'Request date';
+export const VISIBILITY_BATCH = 50;
+const VISIBILITY_CONCURRENCY = 4;
+const REPLAY_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+function windowDaysOf(input: Input): number {
+  const raw = input?.windowDays;
+  if (raw === undefined || raw === null) return DEFAULT_WINDOW_DAYS;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_WINDOW_DAYS) throw new EditorInputError(BAD_WINDOW);
+  return n;
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** proposedText as sentences, or a refusal: it is never truncated. */
+function proposedSentences(raw: unknown): Sentence[] {
+  if (typeof raw !== 'string') throw new EditorInputError('Give the proposed policy text.');
+  if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) throw new EditorInputError(PROPOSED_TOO_LONG);
+  try {
+    return splitSentences(esc(raw));
+  } catch (e) {
+    if (e instanceof PolicyTooLargeError) throw new EditorInputError(PROPOSED_TOO_LONG);
+    throw e;
+  }
+}
+
+/** The page's draft as the caller; a page without a readable draft falls back to the published page. */
+async function draftSentences(deps: ReplayDeps, pageId: string): Promise<Sentence[]> {
+  try {
+    const page = await deps.getDraftPage(pageId);
+    return splitSentences(page.body?.storage?.value ?? '');
+  } catch (e) {
+    if (e instanceof PolicyTooLargeError) throw new EditorInputError(PROPOSED_TOO_LONG);
+    if (!(e instanceof PlatformError && [400, 403, 404].includes(e.status))) throw e;
+  }
+  return (await readPage(deps, pageId)).sentences;
+}
+
+const ruleHash = (rules: Rule[]) =>
+  createHash('sha256')
+    .update(JSON.stringify(rules.map(({ id: _id, policyId: _p, version: _v, status: _s, ...r }) => r)))
+    .digest('hex');
+
+export async function startReplay(input: Input, context: unknown, deps: ReplayDeps): Promise<StartReplayResult> {
+  callerFrom(context as Record<string, any>);
+  const windowDays = windowDaysOf(input);
+  const proposed = input?.proposedText !== undefined ? proposedSentences(input.proposedText) : undefined;
+  const o = await ownedPolicy(input, context, deps); // page editor, then admin of the linked project
+
+  const sentences = proposed ?? (input?.draft === true ? await draftSentences(deps, o.pageId) : (await readPage(deps, o.pageId)).sentences);
+  const active = (await deps.repo.listRules(o.policy.id, 'active')).map(stripMeta);
+  const activeVersion = active.length ? Math.max(...active.map((r) => r.version)) : null;
+  const base = activeVersion ? asSentences((await deps.repo.getVersion(o.policy.id, activeVersion))?.sentences ?? []) : [];
+  const projectKey = o.policy.projectKey;
+  const [fields, transitions, issueTypes, groups] = await Promise.all([
+    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+  ]);
+  const plan = planReplayRules(active, base, sentences, { fields, transitions, issueTypes, groups }, {
+    policyId: o.policy.id, version: Math.max(o.latest, activeVersion ?? 0) + 1, projectKey,
+  });
+  if (plan.oldRules.length === 0 && plan.newRules.length === 0) throw new EditorInputError(NOTHING_TO_PREVIEW);
+
+  // The window, counted BEFORE the limiter: a refused window costs the caller nothing.
+  const end = deps.now();
+  const windowEnd = end.toISOString();
+  const windowStart = new Date(end.getTime() - windowDays * 86_400_000).toISOString();
+  const statuses = [...new Set([...plan.oldRules, ...plan.newRules].map((r) => r.scope.toStatusId))];
+  const jql = windowJql(projectKey, statuses, windowStart);
+  const expected = await deps.countIssues(jql);
+  if (expected > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW);
+  const requestDateFieldId = await deps.getDateFieldId(REQUEST_DATE_FIELD).catch(() => undefined);
+
+  const replayInput: ReplayInput = {
+    v: 1, projectKey, jql, expected, windowDays, windowStart, windowEnd,
+    oldRules: plan.oldRules, newRules: plan.newRules,
+    fields: fieldsUsed([...plan.newRules, ...plan.oldRules], fields),
+    ...(requestDateFieldId ? { requestDateFieldId } : {}),
+    sentences: plan.sentences, notPreviewed: plan.notPreviewed,
+  };
+  const replayId = newId();
+  const started = await deps.guarded<string>({ user: o.caller.accountId }, 'replay', async () => {
+    await deps.repo.purgeReplays().catch(() => 0);
+    await deps.repo.createReplay({
+      id: replayId, policyId: o.policy.id, fromVersion: activeVersion ?? 0, draftHash: ruleHash(plan.newRules),
+      windowStart, windowEnd, createdBy: o.caller.accountId, input: replayInput,
+    });
+    try {
+      await deps.pushReplay(replayId);
+    } catch (e) {
+      // The queue refused the event: nothing ran, so the attempt is refunded.
+      console.error(`replay push refused (${e instanceof Error ? e.name : 'UnknownError'})`);
+      await deps.repo.updateReplay(replayId, { status: 'failed', result: { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 0, error: START_FAILED } }).catch(() => {});
+      return REFUSED;
+    }
+    return replayId;
+  });
+  if (started === REFUSED) throw new EditorInputError(START_FAILED);
+  return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed };
+}
+
+/** The keys the caller can view: one check per 50 keys, a few at a time. A failing check hides its keys (fail closed). */
+async function visibleOf(deps: ReplayDeps, keys: string[]): Promise<Set<string>> {
+  const unique = [...new Set(keys)];
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += VISIBILITY_BATCH) batches.push(unique.slice(i, i + VISIBILITY_BATCH));
+  const out = new Set<string>();
+  for (let i = 0; i < batches.length; i += VISIBILITY_CONCURRENCY) {
+    const answers = await Promise.all(batches.slice(i, i + VISIBILITY_CONCURRENCY).map((b) => deps.visibleIssueKeys(b)));
+    for (const set of answers) for (const k of set) out.add(k);
+  }
+  return out;
+}
+
+export async function getReplay(input: Input, context: unknown, deps: ReplayDeps): Promise<ReplayView> {
+  const caller = callerFrom(context as Record<string, any>);
+  const replayId = input?.replayId;
+  if (typeof replayId !== 'string' || !REPLAY_ID.test(replayId)) throw new AuthzError();
+  await deps.prepare?.();
+  const replay = await deps.repo.getReplay(replayId);
+  if (!replay || !replay.createdBy || replay.createdBy !== caller.accountId) throw new AuthzError();
+  // The stored sentences quote the page: the creator must still be able to view it.
+  const policy = await deps.repo.getPolicy(replay.policyId);
+  if (!policy || !(await deps.canViewPage(policy.pageId).catch(() => false))) throw new AuthzError();
+  const stored = (replay.input ?? {}) as Partial<ReplayInput>;
+  const view: ReplayView = {
+    replayId,
+    status: replay.status,
+    progress: replay.progress,
+    windowStart: replay.windowStart,
+    windowEnd: replay.windowEnd,
+    expected: stored.expected ?? 0,
+    sentences: stored.sentences ?? [],
+    notPreviewed: stored.notPreviewed ?? [],
+  };
+  const result = replay.result as StoredReplayResult | undefined;
+  if (!result || (replay.status !== 'done' && replay.status !== 'failed')) return view;
+  if (result.error) view.error = result.error;
+  const rows: ReplayRowView[] = Array.isArray(result.rows) ? result.rows : [];
+  const failedIn: ReplayFailure[] = Array.isArray(result.failed) ? result.failed : [];
+  if (replay.status === 'failed' && rows.length === 0 && failedIn.length === 0) return view;
+  const visible = await visibleOf(deps, [...rows.map((r) => r.key), ...failedIn.flatMap((f) => f.keys)]);
+  const shown = rows.filter((r) => visible.has(r.key));
+  const failed = failedIn
+    .map((f) => ({ reason: f.reason, keys: f.keys.filter((k) => visible.has(k)) }))
+    .filter((f, i) => f.keys.length > 0 || failedIn[i].keys.length === 0);
+  view.result = {
+    ...summarize(shown),
+    rows: shown,
+    hidden: rows.length - shown.length,
+    failed,
+    partial: result.partial === true,
+    ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),
+  };
+  return view;
+}

@@ -1,10 +1,13 @@
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
-import { getAdminProjects, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog } from './platform/catalogs';
+import { Queue } from '@forge/events';
+import {
+  getAdminProjects, getDateFieldId, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
+} from './platform/catalogs';
 import { canUserReadPage, canViewPage, getPageStorage } from './platform/confluence';
 import {
-  getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory, getUserDisplayNames, getUserGroups,
-  postApprovalRequest, recentApprovalRequests, visibleIssueKeys,
+  bulkChangelogs, countIssues, getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory,
+  getUserDisplayNames, getUserGroups, postApprovalRequest, recentApprovalRequests, searchIssuesPage, visibleIssueKeys,
 } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
@@ -14,6 +17,8 @@ import {
   getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from './resolvers/home';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
+import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsumer';
+import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom, isSiteAdmin } from './security/authz';
@@ -120,6 +125,23 @@ resolver.define('removeRule', editorResolver(removeRule, editorDeps));
 resolver.define('approveRules', editorResolver(approveRules, editorDeps));
 resolver.define('draftWithoutRovo', editorResolver(draftWithoutRovo, editorDeps));
 
+/**
+ * Replay (src/resolvers/replay.ts): the draft page is read as the caller; the window count, as the app (the consumer
+ * reads as the app too); row visibility, as the caller. startReplay pushes one event to the replay queue.
+ */
+const replayDeps = (): ReplayDeps => ({
+  ...editorDeps(),
+  getDraftPage: (pageId) => getPageStorage(pageId, { draft: true, as: 'user' }),
+  countIssues: (jql) => countIssues(jql, 'app'),
+  getDateFieldId,
+  pushReplay: async (replayId) => {
+    await new Queue({ key: REPLAY_QUEUE }).push({ body: { replayId } });
+  },
+  visibleIssueKeys,
+});
+resolver.define('startReplay', editorResolver(startReplay, replayDeps));
+resolver.define('getReplay', editorResolver(getReplay, replayDeps));
+
 /** Issue panel and home (src/resolvers/home.ts): visibility checks and comments run as the caller. */
 const homeDeps = (): HomeDeps => ({
   ...rovoDeps(),
@@ -150,6 +172,27 @@ resolver.define('sampleStep', sampleResolver(sampleStep, sampleDeps));
 resolver.define('sampleStatus', sampleResolver(sampleStatus, sampleDeps));
 
 export const handler = resolver.getDefinitions();
+
+/** Replay consumer (manifest `consumer` on queue rulebook-replay; function replay-consumer, 900 s): reads as the app. */
+const consumerDeps = (): ConsumerDeps => ({
+  repo: new SqlRepo(),
+  prepare: ensureSchema,
+  searchPage: (jql, fields, token) => searchIssuesPage(jql, fields, token, 'app'),
+  bulkChangelogs,
+  getApprovals,
+  getUserGroups,
+  getRequestTypeFieldId: getRequestTypeFieldIdCached,
+  now: () => new Date(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
+const consumer = new Resolver();
+consumer.define('replay-listener', async (req) => {
+  const p = (req?.payload ?? {}) as { replayId?: unknown; body?: { replayId?: unknown } };
+  const replayId = p.replayId ?? p.body?.replayId;
+  if (typeof replayId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(replayId)) return;
+  await runReplay(replayId, consumerDeps());
+});
+export const replayConsumer = consumer.getDefinitions();
 
 /** Rovo `action` functions (manifest keys rovo-read-policy-page, rovo-save-draft-rules, rovo-check-policy). */
 export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);

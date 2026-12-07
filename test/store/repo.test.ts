@@ -222,7 +222,7 @@ describe('migrations', () => {
     // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
     expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
     const alters = MIGRATIONS.slice(7);
-    expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source']);
+    expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source', 'v011_replay_created_by', 'v012_replay_input']);
     for (const m of alters) {
       expect(m.statement).toMatch(/^ALTER TABLE \w+ ADD COLUMN \w+ [A-Z]+(\(\d+\))? NULL$/);
     }

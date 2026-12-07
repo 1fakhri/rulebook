@@ -107,6 +107,10 @@ export type Replay = {
   progress: number;
   result?: unknown;
   createdAt: string;
+  /** accountId of the user who started it (v011; absent on older rows, which then nobody can read). */
+  createdBy?: string;
+  /** What the replay evaluates, for the consumer (v012). */
+  input?: unknown;
 };
 export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
 export type ReplayPatch = Partial<Pick<Replay, 'status' | 'progress' | 'result'>>;

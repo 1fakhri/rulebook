@@ -1,0 +1,290 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { FieldCatalog, TransitionCatalog } from '../../src/domain/parseFallback';
+import type { Rule } from '../../src/domain/rules';
+import { splitSentences } from '../../src/domain/sentences';
+import type { PageStorage } from '../../src/platform/confluence';
+import { PlatformError } from '../../src/platform/http';
+import type { ReplayInput, StoredReplayResult } from '../../src/queue/replayConsumer';
+import { fallbackCandidates } from '../../src/resolvers/editor';
+import {
+  NARROW_WINDOW, PROPOSED_TOO_LONG, START_FAILED, getReplay, startReplay, type ReplayDeps,
+} from '../../src/resolvers/replay';
+import type { ReplayRowView } from '../../src/resolvers/replayTypes';
+import { buildRule } from '../../src/rules/builder';
+import { planReplayRules } from '../../src/rules/replayPlan';
+import { policyStorage } from '../../src/sample/policy';
+import { AuthzError } from '../../src/security/authz';
+import { LimitError, createLimiter } from '../../src/security/limits';
+import { MemoryRepo } from '../../src/store/memoryRepo';
+
+const NOW = '2026-12-07T10:00:00.000Z';
+const LEAD = 'acc-lead';
+const PAGE_ID = '3407896';
+const CONTEXT = { accountId: LEAD, installContext: 'ari:cloud:jira::site/1' };
+const GROUP = 'Finance';
+const FIELDS: FieldCatalog = [
+  { id: 'customfield_20001', name: 'Amount', type: 'number' },
+  { id: 'customfield_20002', name: 'Customer plan', type: 'option' },
+];
+const TRANSITIONS: TransitionCatalog = [
+  { id: '11', name: 'Approve', toStatusId: '10022' },
+  { id: '31', name: 'Pay refund', toStatusId: '10400' },
+];
+const PUBLISHED = policyStorage(GROUP);
+const EDITED = PUBLISHED.replace('$500', '$300');
+const SENTENCES = splitSentences(PUBLISHED);
+const CAT = { fields: FIELDS, transitions: TRANSITIONS, issueTypes: ['Task'], groups: [GROUP] };
+
+const page = (body: string): PageStorage => ({ id: PAGE_ID, title: 'Refund policy', spaceId: '1', version: { number: 3 }, body: { storage: { value: body } } });
+
+/** The policy's active rules: the published page parsed and built the way draft-without-Rovo builds them. */
+function activeRules(): Rule[] {
+  const cat = { ...CAT, sentences: new Map(SENTENCES.map((s) => [s.id, s])) };
+  return fallbackCandidates(SENTENCES, cat, 'RFS').candidates.map((c, i) => {
+    const built = buildRule(c, i + 1, cat, { policyId: 'pol1', version: 1, projectKey: 'RFS', id: `active-${i + 1}` });
+    return { ...built.rule!, status: 'active' as const };
+  });
+}
+
+type Opts = { canEdit?: boolean; admin?: boolean; count?: number; draft?: string | 'missing'; pushFails?: boolean; visible?: (k: string) => boolean };
+
+async function setup(initial: Opts = {}) {
+  const opts: Opts = { count: 145, draft: EDITED, ...initial };
+  const repo = new MemoryRepo(() => new Date(NOW));
+  const limiter = createLimiter(repo, () => new Date(NOW));
+  const order: string[] = [];
+  await repo.upsertPolicy({ id: 'pol1', pageId: PAGE_ID, spaceKey: 'RB', title: 'Refund policy', currentVersion: 1, ownerAccountId: LEAD, createdAt: NOW, projectKey: 'RFS' });
+  await repo.saveVersion({ id: 'v1', policyId: 'pol1', version: 1, pageVersion: 2, sentences: SENTENCES, publishedAt: NOW });
+  await repo.saveRules(activeRules());
+  const pushed: string[] = [];
+  const visibleCalls: string[][] = [];
+  const deps: ReplayDeps = {
+    repo,
+    prepare: async () => {},
+    guarded: (key, kind, run) => {
+      order.push(`guarded:${kind}`);
+      return limiter.guarded(key, kind, run);
+    },
+    assertCanEditPage: async () => {
+      order.push('editPage');
+      if (opts.canEdit === false) throw new AuthzError();
+    },
+    assertProjectAdmin: async () => {
+      order.push('projectAdmin');
+      if (opts.admin === false) throw new AuthzError();
+    },
+    assertCanViewIssue: async () => {},
+    getPage: async () => page(PUBLISHED),
+    getDraftPage: async () => {
+      if (opts.draft === 'missing') throw new PlatformError(404, 'getPageStorage');
+      return page(opts.draft ?? PUBLISHED);
+    },
+    getSpaceKey: async () => 'RB',
+    getFields: async () => FIELDS,
+    getTransitions: async () => TRANSITIONS,
+    getIssueTypes: async () => ['Task'],
+    getGroups: async () => [GROUP],
+    canViewPage: async () => true,
+    getIssueProject: async () => 'RFS',
+    check: {
+      getIssue: async () => ({ id: '1', key: 'RFS-1', fields: {} }),
+      getTransitionsHistory: async () => [],
+      getApprovals: async () => ({ present: false, entries: [] }),
+      getUserGroups: async () => [],
+      getRequestTypeFieldId: async () => undefined,
+    },
+    now: () => new Date(NOW),
+    listAdminProjects: async () => [],
+    countIssues: vi.fn(async () => {
+      order.push('count');
+      return opts.count!;
+    }),
+    getDateFieldId: async () => 'customfield_20003',
+    pushReplay: async (replayId) => {
+      order.push('push');
+      if (opts.pushFails) throw new Error('queue down');
+      pushed.push(replayId);
+    },
+    visibleIssueKeys: async (keys) => {
+      visibleCalls.push(keys);
+      return new Set(keys.filter(opts.visible ?? (() => true)));
+    },
+  };
+  return { repo, deps, opts, order, pushed, visibleCalls };
+}
+
+describe('startReplay', () => {
+  it('rejects windows over 1000', async () => {
+    const { repo, deps, order } = await setup({ count: 1001 });
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(NARROW_WINDOW);
+    expect(NARROW_WINDOW).toBe('Narrow the window (limit 1,000 requests).');
+    expect(order).not.toContain('guarded:replay'); // refused before the limiter: nothing reserved
+    expect(order).not.toContain('push');
+    // a window of exactly 1000 is fine
+    const ok = await setup({ count: 1000 });
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, ok.deps)).resolves.toMatchObject({ expected: 1000 });
+    expect(await repo.getReplay('x')).toBeNull();
+  });
+
+  it('previews the page draft: checks, counts, reserves, stores the rule sets and pushes one event', async () => {
+    const { repo, deps, order, pushed } = await setup();
+    const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+    expect(order).toEqual(['editPage', 'projectAdmin', 'count', 'guarded:replay', 'push']);
+    expect(pushed).toEqual([out.replayId]);
+    expect(out).toMatchObject({ expected: 145, windowDays: 30, windowEnd: NOW, windowStart: '2026-11-07T10:00:00.000Z' });
+    expect(out.sentences).toEqual([
+      expect.objectContaining({ kind: 'changed', preview: 'previewed', after: expect.stringContaining('$300') }),
+    ]);
+    const row = (await repo.getReplay(out.replayId))!;
+    expect(row).toMatchObject({ status: 'queued', createdBy: LEAD, policyId: 'pol1', fromVersion: 1 });
+    const input = row.input as ReplayInput;
+    expect(input.oldRules.map((r) => r.conditions[0].value)).toEqual([500, 5000]);
+    expect(input.newRules.map((r) => r.conditions[0].value).sort()).toEqual([300, 5000]);
+    expect(input.newRules.find((r) => r.conditions[0].value === 5000)!.id).toBe('active-2'); // unchanged sentence: same rule
+    expect(input.jql).toContain('project = "RFS"');
+    expect(input.jql).toContain('status CHANGED TO 10400 AFTER "2026/11/06"');
+    expect((deps.countIssues as any).mock.calls[0][0]).toBe(input.jql);
+    expect(input.requestDateFieldId).toBe('customfield_20003');
+    expect(input.fields.map((f) => f.id)).toEqual(['customfield_20001', 'customfield_20002']);
+  });
+
+  it('refuses a caller who cannot edit the page, or is not a project admin, before the count and the limiter', async () => {
+    for (const o of [{ canEdit: false }, { admin: false }]) {
+      const { deps, order } = await setup(o);
+      await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+      expect(order).not.toContain('count');
+      expect(order).not.toContain('guarded:replay');
+    }
+    const { deps } = await setup();
+    await expect(startReplay({ pageId: PAGE_ID }, {}, deps)).rejects.toThrow(AuthzError); // no caller in context
+  });
+
+  it('refunds the limiter when the queue push is refused, and marks the replay failed', async () => {
+    const { repo, deps } = await setup({ pushFails: true });
+    // 7 refused starts in a row: each refunds, so the 6/user/hour limit is never reached.
+    for (let i = 0; i < 7; i++) await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(START_FAILED);
+    const counts = await repo.reserveLimit(`replay:user:${LEAD}`, '2026-12-07T10:00:00.000Z');
+    expect(counts).toBe(1); // only this probe's own point
+  });
+
+  it('counts a started replay against the 6/user/hour limit', async () => {
+    const { deps } = await setup();
+    for (let i = 0; i < 6; i++) await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(LimitError);
+  });
+
+  it('uses proposedText when given, and rejects text over 60 KB or 200 sentences (never truncates)', async () => {
+    const { deps, order } = await setup();
+    const text = SENTENCES.map((s) => s.text.replace('$500', '$250')).join('\n');
+    const out = await startReplay({ pageId: PAGE_ID, proposedText: text }, CONTEXT, deps);
+    expect(out.sentences[0]).toMatchObject({ kind: 'changed', after: expect.stringContaining('$250'), preview: 'previewed' });
+    order.length = 0;
+    await expect(startReplay({ pageId: PAGE_ID, proposedText: 'x'.repeat(61 * 1024) }, CONTEXT, deps)).rejects.toThrow(PROPOSED_TOO_LONG);
+    const many = Array.from({ length: 201 }, (_, i) => `Sentence number ${i}.`).join(' ');
+    await expect(startReplay({ pageId: PAGE_ID, proposedText: many }, CONTEXT, deps)).rejects.toThrow(PROPOSED_TOO_LONG);
+    await expect(startReplay({ pageId: PAGE_ID, proposedText: 42 }, CONTEXT, deps)).rejects.toThrow();
+    expect(order.filter((o) => o === 'guarded:replay' || o === 'count')).toEqual([]);
+  });
+
+  it('falls back to the published page when there is no draft, and validates the window', async () => {
+    const { deps } = await setup({ draft: 'missing' });
+    const out = await startReplay({ pageId: PAGE_ID, draft: true, windowDays: 90 }, CONTEXT, deps);
+    expect(out.sentences).toEqual([]); // published = version in force: nothing changed
+    expect(out.windowDays).toBe(90);
+    await expect(startReplay({ pageId: PAGE_ID, windowDays: 91 }, CONTEXT, deps)).rejects.toThrow(/between 1 and 90 days/);
+    await expect(startReplay({ pageId: PAGE_ID, windowDays: 0 }, CONTEXT, deps)).rejects.toThrow(/between 1 and 90 days/);
+  });
+});
+
+describe('planReplayRules (R2)', () => {
+  const active = activeRules();
+  const plan = (text: string) => planReplayRules(active, SENTENCES, splitSentences(text), CAT, { policyId: 'pol1', version: 2, projectKey: 'RFS' });
+
+  it('an unchanged sentence keeps its active rule; a changed one is re-parsed', () => {
+    const out = plan(EDITED);
+    expect(out.oldRules).toEqual(active);
+    const kept = out.newRules.find((r) => r.id === 'active-2');
+    expect(kept).toBe(active[1]); // the very same rule
+    const fresh = out.newRules.find((r) => r.id !== 'active-2')!;
+    expect(fresh.conditions[0]).toMatchObject({ op: '>', value: 300 });
+    expect(fresh.status).toBe('draft');
+    expect(out.newRules).toHaveLength(2);
+    expect(out.notPreviewed).toEqual([]);
+  });
+
+  it('a changed sentence that does not parse is not previewed: listed, and its active rule carried over', () => {
+    const out = plan(PUBLISHED.replace('Refunds over $500 require', 'Refunds over $500 should usually require'));
+    expect(out.notPreviewed).toHaveLength(1);
+    expect(out.notPreviewed[0].text).toContain('should usually require');
+    expect(out.notPreviewed[0].reason).toMatch(/^needs a human \(.+\); not previewed$/);
+    expect(out.newRules.map((r) => r.id).sort()).toEqual(['active-1', 'active-2']);
+    expect(out.sentences).toEqual([expect.objectContaining({ kind: 'changed', preview: 'not_previewed' })]);
+  });
+
+  it('a removed sentence drops its rules; an added requirement that does not parse is listed, other added text is not', () => {
+    const without = PUBLISHED.replace(SENTENCES[2].text.replace(/&/g, '&amp;'), '');
+    const out = plan(`${without}<p>Refunds must be logged in the ledger.</p><p>Our office is in Lisbon.</p>`);
+    expect(out.newRules.map((r) => r.id)).toEqual(['active-1']);
+    expect(out.sentences).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'removed', preview: 'dropped' }),
+      expect.objectContaining({ kind: 'added', preview: 'not_previewed', after: 'Refunds must be logged in the ledger.' }),
+      expect.objectContaining({ kind: 'added', preview: 'no_rule', after: 'Our office is in Lisbon.' }),
+    ]));
+    expect(out.notPreviewed.map((n) => n.text)).toEqual(['"Refunds must be logged in the ledger"']);
+  });
+});
+
+describe('getReplay', () => {
+  const rowOf = (key: string, over: Partial<ReplayRowView> = {}): ReplayRowView => ({
+    key, open: false, date: '2026-11-20', dateSource: 'request', values: [], approvers: [], before: 'not_applicable', after: 'block', reason: 'r', ...over,
+  });
+
+  async function started(opts: Opts = {}) {
+    const s = await setup(opts);
+    const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, s.deps);
+    return { ...s, replayId: out.replayId };
+  }
+
+  it('is only for the replay creator', async () => {
+    const { deps, replayId } = await started();
+    await expect(getReplay({ replayId }, { accountId: 'acc-other' }, deps)).rejects.toThrow(AuthzError);
+    await expect(getReplay({ replayId: 'no-such-replay' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    await expect(getReplay({ replayId: '../x' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    await expect(getReplay({ replayId }, CONTEXT, deps)).resolves.toMatchObject({ replayId, status: 'queued', progress: 0, expected: 145 });
+    // ... and only while they can still view the policy page (the replay quotes its sentences)
+    deps.canViewPage = async () => false;
+    await expect(getReplay({ replayId }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+  });
+
+  it("drops rows on issues the caller can't view (one check per 50 keys) and counts only the rows shown", async () => {
+    const { repo, deps, replayId, visibleCalls } = await started({ visible: (k) => k !== 'RFS-2' && k !== 'RFS-104' });
+    const rows: ReplayRowView[] = [
+      rowOf('RFS-1'),
+      rowOf('RFS-2'),
+      rowOf('RFS-3', { before: 'block', after: 'not_applicable' }),
+      ...Array.from({ length: 117 }, (_, i) => rowOf(`RFS-${i + 4}`, { after: 'pass', before: 'pass' })),
+      rowOf('RFS-200', { open: true }),
+    ];
+    const result: StoredReplayResult = {
+      rows, failed: [{ keys: ['RFS-104', 'RFS-300'], reason: "Jira didn't answer for these requests (HTTP 500)." }], partial: true, processed: 123, elapsedMs: 4200,
+    };
+    await repo.updateReplay(replayId, { status: 'done', progress: 100, result });
+    const view = await getReplay({ replayId }, CONTEXT, deps);
+    expect(visibleCalls.map((c) => c.length)).toEqual([50, 50, 22]);
+    expect(view.status).toBe('done');
+    expect(view.result!.rows.map((r) => r.key)).not.toContain('RFS-2');
+    expect(view.result!.rows.map((r) => r.key)).not.toContain('RFS-104');
+    expect(view.result).toMatchObject({
+      total: 119, hidden: 2, blockedBefore: 1, blockedAfter: 1, newlyBlocked: ['RFS-1'], newlyAllowed: ['RFS-3'], openAffected: ['RFS-200'],
+      partial: true, elapsedMs: 4200,
+    });
+    expect(view.result!.failed).toEqual([{ keys: ['RFS-300'], reason: "Jira didn't answer for these requests (HTTP 500)." }]);
+  });
+
+  it('a failed replay gives its plain reason', async () => {
+    const { repo, deps, replayId } = await started();
+    await repo.updateReplay(replayId, { status: 'failed', result: { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 0, error: 'boom' } });
+    const view = await getReplay({ replayId }, CONTEXT, deps);
+    expect(view).toMatchObject({ status: 'failed', error: 'boom' });
+  });
+});

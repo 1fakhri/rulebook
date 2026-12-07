@@ -1,7 +1,7 @@
 import { parseSentence } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
 import { matchSentences, type Sentence } from '../domain/sentences';
-import { buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
+import { NORMATIVE, buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
 import {
   PageTooLongError, PolicyLinkError, RovoInputError, assertLink, draftFromPage, pageIdOf, projectKeyOf, readPage,
   type Input, type RovoDeps,
@@ -46,8 +46,6 @@ const RULE_ID = /^[A-Za-z0-9-]{1,64}$/;
 export const CHANGED_MEANWHILE = 'This rule was approved or removed meanwhile. Reload to see the current rules.';
 export const MAX_APPROVE = 50;
 const MAX_PATCH_BYTES = MAX_RULE_BYTES;
-/** Sentences that read like a requirement: the only ones draft-without-Rovo lists as needing a human. */
-const NORMATIVE = /\b(must|shall|requires?|required|needs?|approv\w*|only|before|after|never|prohibited|may not)\b/i;
 
 const ruleIdOf = (v: unknown): string => {
   if (typeof v !== 'string' || !RULE_ID.test(v)) throw new AuthzError();
@@ -64,10 +62,10 @@ async function canDo(p: Promise<void>): Promise<boolean> {
   }
 }
 
-const asSentences = (list: unknown[]): Sentence[] =>
+export const asSentences = (list: unknown[]): Sentence[] =>
   list.filter((s): s is Sentence => !!s && typeof s === 'object' && typeof (s as Sentence).id === 'string' && typeof (s as Sentence).text === 'string');
 
-const stripMeta = ({ createdBy: _c, approvedBy: _b, approvedAt: _a, ...rule }: StoredRule): Rule => rule;
+export const stripMeta = ({ createdBy: _c, approvedBy: _b, approvedAt: _a, ...rule }: StoredRule): Rule => rule;
 
 // ---------------------------------------------------------------------------------------------------------------
 // getPolicyState
@@ -237,10 +235,10 @@ export async function listAdminProjects(_input: Input, context: unknown, deps: E
 // ---------------------------------------------------------------------------------------------------------------
 // Mutations: shared checks
 
-type Owned = { caller: Caller; pageId: string; policy: Policy & { projectKey: string }; latest: number };
+export type Owned = { caller: Caller; pageId: string; policy: Policy & { projectKey: string }; latest: number };
 
 /** Page editor + admin of the page policy's linked project. Unknown or unlinked policy is a plain refusal. */
-async function ownedPolicy(input: Input, context: unknown, deps: EditorDeps): Promise<Owned> {
+export async function ownedPolicy(input: Input, context: unknown, deps: EditorDeps): Promise<Owned> {
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
   await deps.assertCanEditPage(caller.accountId, pageId);
@@ -382,9 +380,9 @@ const SAFE = [AuthzError, LimitError, RovoInputError, PolicyLinkError, PageTooLo
 export const EDITOR_GENERIC = "Rulebook couldn't do that right now. Try again in a moment.";
 
 /** `(req) => Result<T>`: typed refusals keep their plain message; field problems come back as fieldErrors. */
-export function editorResolver<T>(
-  fn: (input: Input, context: unknown, deps: EditorDeps) => Promise<T>,
-  depsFactory: () => EditorDeps,
+export function editorResolver<T, D extends EditorDeps = EditorDeps>(
+  fn: (input: Input, context: unknown, deps: D) => Promise<T>,
+  depsFactory: () => D,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
     try {

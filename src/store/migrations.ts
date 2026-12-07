@@ -120,4 +120,14 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v010_version_source',
     statement: 'ALTER TABLE policy_versions ADD COLUMN source VARCHAR(16) NULL',
   },
+  {
+    // Who started a replay: only they may read it (Task 12 ruling R3).
+    name: 'v011_replay_created_by',
+    statement: 'ALTER TABLE replays ADD COLUMN created_by VARCHAR(128) NULL',
+  },
+  {
+    // What a replay evaluates (old and new rules, window JQL, fields), written by startReplay, read by the consumer.
+    name: 'v012_replay_input',
+    statement: 'ALTER TABLE replays ADD COLUMN input_json LONGTEXT NULL',
+  },
 ];

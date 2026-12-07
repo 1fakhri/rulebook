@@ -119,6 +119,13 @@ modules:
   sql:
     - key: main
       engine: mysql
+  consumer:
+    # The as-of replay (src/queue/replayConsumer.ts): startReplay pushes {replayId}; one run reads up to 1,000 requests.
+    - key: rulebook-replay-consumer
+      queue: rulebook-replay
+      resolver:
+        function: replay-consumer
+        method: replay-listener
   function:
     - key: resolver
       handler: index.handler
@@ -130,6 +137,9 @@ modules:
       handler: index.rovoSaveDraftRules
     - key: rovo-check-policy
       handler: index.rovoCheckPolicy
+    - key: replay-consumer
+      handler: index.replayConsumer
+      timeoutSeconds: 900
 resources:
   - key: main
     path: static/ui/build

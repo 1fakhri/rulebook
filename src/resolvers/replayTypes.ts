@@ -1,0 +1,84 @@
+/**
+ * Wire types of the replay resolvers (startReplay, getReplay in src/resolvers/replay.ts), shared with the Custom UI
+ * (types only). No imports: it must stay free of server-only modules.
+ */
+
+export type ReplayVerdict = 'pass' | 'block' | 'not_applicable' | 'indeterminate';
+export type ReplayStatusView = 'queued' | 'running' | 'done' | 'failed';
+
+/** One request in the replay, judged as it was at its transition (past) or as it is now (open). */
+export type ReplayRowView = {
+  key: string;
+  /** Not yet through the governed transition: judged on current values as if it happened now. */
+  open: boolean;
+  /** YYYY-MM-DD: the Request date field when the issue has one, else the transition date (or created date, open). */
+  date: string;
+  dateSource: 'request' | 'transition' | 'created' | 'now';
+  /** When it first went through the governed transition (past requests). */
+  transitionAt?: string;
+  /** The first number condition field's value, as judged ("Amount"). */
+  amount?: number;
+  amountField?: string;
+  /** The other fields the rules use, as judged ("Customer plan": "Pro"). */
+  values: { field: string; value: string }[];
+  /** Approvals at the time (late = given after the transition, which never counts). */
+  approvers: { name: string; at: string; decision: 'approved' | 'declined'; late?: boolean }[];
+  before: ReplayVerdict;
+  after: ReplayVerdict;
+  /** Why, under the new rules, in THE rule wording. */
+  reason: string;
+};
+
+/** A sentence that differs from the version in force, and what the preview made of it. */
+export type ReplaySentenceView = {
+  kind: 'changed' | 'added' | 'removed' | 'moved';
+  before?: string;
+  after?: string;
+  preview: 'previewed' | 'kept' | 'dropped' | 'not_previewed' | 'no_rule';
+  reason?: string;
+};
+
+export type ReplayNotPreviewed = { text: string; reason: string };
+
+export type StartReplayResult = {
+  replayId: string;
+  /** Requests the window matched when it was counted (approximate). */
+  expected: number;
+  windowDays: number;
+  windowStart: string;
+  windowEnd: string;
+  sentences: ReplaySentenceView[];
+  notPreviewed: ReplayNotPreviewed[];
+};
+
+export type ReplayFailure = { keys: string[]; reason: string };
+
+export type ReplayView = {
+  replayId: string;
+  status: ReplayStatusView;
+  /** 0 to 100. */
+  progress: number;
+  windowStart: string;
+  windowEnd: string;
+  expected: number;
+  sentences: ReplaySentenceView[];
+  notPreviewed: ReplayNotPreviewed[];
+  /** Present once the replay finished (done, or failed with a partial result). Counts cover the rows shown. */
+  result?: {
+    total: number;
+    blockedBefore: number;
+    blockedAfter: number;
+    newlyBlocked: string[];
+    newlyAllowed: string[];
+    openAffected: string[];
+    rows: ReplayRowView[];
+    /** Rows left out because the caller can't view those requests. */
+    hidden: number;
+    /** Chunks Rulebook couldn't read (the rest of the result still stands). */
+    failed: ReplayFailure[];
+    partial: boolean;
+    elapsedMs?: number;
+  };
+  /** A plain reason when the replay failed. */
+  error?: string;
+};

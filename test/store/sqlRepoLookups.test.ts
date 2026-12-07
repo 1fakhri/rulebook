@@ -34,6 +34,25 @@ beforeEach(() => {
   affected = 1;
 });
 
+describe('SqlRepo replays (Task 12)', () => {
+  it('createReplay writes created_by and input_json; getReplay reads them back', async () => {
+    await new SqlRepo(() => new Date('2026-12-01T00:00:00.000Z')).createReplay({
+      id: 'rp1', policyId: 'p1', fromVersion: 2, draftHash: 'h', windowStart: 'a', windowEnd: 'b', createdBy: 'acc-lead', input: { jql: 'x' },
+    });
+    expect(executed[0].query).toContain('created_by, input_json');
+    expect(executed[0].params.slice(-2)).toEqual(['acc-lead', JSON.stringify({ jql: 'x' })]);
+    selectRows = [{
+      id: 'rp1', policy_id: 'p1', from_version: 2, draft_hash: 'h', window_start: 'a', window_end: 'b', status: 'queued', progress: 0,
+      result_json: null, created_at: 'c', created_by: 'acc-lead', input_json: '{"jql":"x"}',
+    }];
+    expect(await new SqlRepo().getReplay('rp1')).toMatchObject({ createdBy: 'acc-lead', input: { jql: 'x' }, status: 'queued' });
+    selectRows = [{ ...selectRows[0] as object, created_by: null, input_json: null }];
+    const old = await new SqlRepo().getReplay('rp1');
+    expect(old).not.toHaveProperty('createdBy');
+    expect(old).not.toHaveProperty('input');
+  });
+});
+
 describe('SqlRepo validator lookups', () => {
   it('listActiveRulesForProject selects active rules and filters by scope.projectKey', async () => {
     selectRows = [ruleRow('a', 'ENG'), ruleRow('b', 'OPS'), ruleRow('c', 'ENG', 'p2')];

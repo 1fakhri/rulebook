@@ -12,6 +12,8 @@ import { newId } from '../store/repo';
 
 export const UNKNOWN_SENTENCE_MESSAGE = "Rule cites a sentence that isn't on the page.";
 export const MAX_APPROVER_COUNT = 20;
+/** Sentences that read like a requirement: the only unmapped ones listed as needing a human (draft without Rovo, replay). */
+export const NORMATIVE = /\b(must|shall|requires?|required|needs?|approv\w*|only|before|after|never|prohibited|may not)\b/i;
 const NUMERIC_OPS = ['>', '>=', '<', '<='];
 
 export type Catalogs = {

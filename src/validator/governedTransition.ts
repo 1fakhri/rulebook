@@ -1,6 +1,7 @@
 import { describeConditions, evaluateRule, type EvalResult } from '../domain/evaluate';
 import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, requirementWords } from '../domain/ruleWords';
 import { buildEvidence, type BuiltEvidence } from '../domain/evidence';
+import { inTypeScope } from '../domain/scope';
 import type { Evidence, Rule } from '../domain/rules';
 import type { HistoryEntry, JiraIssue } from '../platform/jira';
 import type { JsmApprovals } from '../platform/jsm';
@@ -130,14 +131,6 @@ function resolveModified(raw: unknown, stored: unknown): unknown {
     return out.includes(UNREADABLE) ? UNREADABLE : out;
   }
   return one(raw, stored);
-}
-
-function inTypeScope(rule: Rule, stored: Record<string, unknown>, requestTypeField?: string): boolean {
-  const wanted = rule.scope.issueTypeOrRequestType;
-  if (!wanted) return true;
-  const issueType = (stored.issuetype as { name?: unknown } | undefined)?.name;
-  const rt = requestTypeField ? (stored[requestTypeField] as { requestType?: { name?: unknown } } | undefined)?.requestType?.name : undefined;
-  return [issueType, rt].some((n) => typeof n === 'string' && lc(n) === lc(wanted));
 }
 
 /** Compact a Jira field value for the decision log: option/user objects become their scalar. */

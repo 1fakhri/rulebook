@@ -82,6 +82,20 @@ describe('index wiring', () => {
     }
   });
 
+  it('registers the replay resolvers and the replay consumer method; bad events are ignored', async () => {
+    await import('./index');
+    for (const name of ['startReplay', 'getReplay']) {
+      expect(defined.has(name), name).toBe(true);
+      expect(await defined.get(name)!({ payload: { pageId: '1', replayId: 'r1' }, context: {} }))
+        .toEqual({ ok: false, error: "You don't have permission for this." });
+    }
+    expect(defined.has('replay-listener')).toBe(true);
+    const before = env.sqlQueries;
+    await defined.get('replay-listener')!({ payload: { replayId: '../../x' } });
+    await defined.get('replay-listener')!({ payload: {} });
+    expect(env.sqlQueries).toBe(before);
+  });
+
   it('registers the issue panel and home resolvers; an anonymous caller gets the plain refusal', async () => {
     await import('./index');
     for (const name of ['getIssueGovernance', 'requestApproval', 'listPolicies', 'getPolicyRules', 'listDecisions']) {

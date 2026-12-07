@@ -197,3 +197,12 @@ export async function getAdminProjects(): Promise<{ key: string; name: string }[
     .map((p) => ({ key: p.key, name: p.name }))
     .slice(0, MAX_ADMIN_PROJECTS);
 }
+
+/** Id of a date field with this name (`GET /rest/api/3/field`, as the app), or undefined when there is none or several. */
+export async function getDateFieldId(name: string): Promise<string | undefined> {
+  const body = await okJson<JiraField[]>(await jira('app', route`/rest/api/3/field`), 'getDateFieldId');
+  const hits = (Array.isArray(body) ? body : []).filter(
+    (f) => typeof f.id === 'string' && typeof f.name === 'string' && f.name.trim().toLowerCase() === name.trim().toLowerCase() && f.schema?.type === 'date',
+  );
+  return hits.length === 1 ? hits[0].id : undefined;
+}

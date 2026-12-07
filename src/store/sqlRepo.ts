@@ -81,6 +81,8 @@ function toReplay(r: Row): Replay {
     id: r.id, policyId: r.policy_id, fromVersion: Number(r.from_version), draftHash: r.draft_hash,
     windowStart: r.window_start, windowEnd: r.window_end, status: r.status, progress: Number(r.progress),
     result: r.result_json == null ? undefined : parse(r.result_json), createdAt: r.created_at,
+    ...(r.created_by != null ? { createdBy: String(r.created_by) } : {}),
+    ...(r.input_json != null ? { input: parse(r.input_json) } : {}),
   };
 }
 
@@ -384,9 +386,10 @@ export class SqlRepo implements Repo {
     const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
     await q(
       `INSERT INTO replays (id, policy_id, from_version, draft_hash, window_start, window_end, status, progress,
-         result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         result_json, created_at, created_by, input_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       full.id, full.policyId, full.fromVersion, full.draftHash, full.windowStart, full.windowEnd, full.status,
       full.progress, full.result === undefined ? null : JSON.stringify(full.result), full.createdAt,
+      nn(full.createdBy), full.input === undefined ? null : JSON.stringify(full.input),
     );
     return full;
   }

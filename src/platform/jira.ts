@@ -209,3 +209,99 @@ export async function postApprovalRequest(key: string, text: string, ruleId: str
   });
   if (!res.ok) throw new PlatformError(res.status, 'postApprovalRequest');
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Replay reads (src/queue/replayConsumer.ts): JQL search, approximate count and bulk changelogs, as the app.
+
+export type SearchPage = { issues: JiraIssue[]; nextPageToken?: string };
+
+/** One page (at most 100) of `POST /rest/api/3/search/jql` with exactly these fields. */
+export async function searchIssuesPage(jql: string, fields: string[], nextPageToken?: string, as: As = 'app'): Promise<SearchPage> {
+  const res = await jiraPost(as, route`/rest/api/3/search/jql`, {
+    jql, fields, maxResults: PAGE, ...(nextPageToken ? { nextPageToken } : {}),
+  });
+  const body = await okJson<{ issues?: JiraIssue[]; nextPageToken?: unknown; isLast?: unknown }>(res, 'searchIssues');
+  const token = typeof body.nextPageToken === 'string' && body.nextPageToken && body.isLast !== true ? body.nextPageToken : undefined;
+  return { issues: Array.isArray(body.issues) ? body.issues : [], ...(token ? { nextPageToken: token } : {}) };
+}
+
+/** `POST /rest/api/3/search/approximate-count`: how many issues the JQL matches (approximate, recent changes may lag). */
+export async function countIssues(jql: string, as: As = 'app'): Promise<number> {
+  const res = await jiraPost(as, route`/rest/api/3/search/approximate-count`, { jql });
+  const body = await okJson<{ count?: unknown }>(res, 'countIssues');
+  const n = Number(body.count);
+  if (!Number.isFinite(n) || n < 0) throw new PlatformError(0, 'countIssues');
+  return n;
+}
+
+export type ChangeHistoryEntry = {
+  at: string;
+  accountId: string;
+  displayName: string;
+  items: { fieldId: string; from: string | null; fromString: string | null; to: string | null; toString: string | null }[];
+};
+
+type BulkChangelogBody = {
+  issueChangeLogs?: {
+    issueId?: unknown;
+    changeHistories?: {
+      created?: unknown;
+      author?: { accountId?: string; displayName?: string };
+      items?: { field?: string; fieldId?: string; from?: string | null; fromString?: string | null; to?: string | null; toString?: string | null }[];
+    }[];
+  }[];
+  nextPageToken?: unknown;
+};
+
+/** Jira gives `created` as epoch milliseconds (or seconds) here, and as an ISO string elsewhere. */
+function changeTime(v: unknown): string {
+  if (typeof v === 'number') return iso(v < 1e11 ? v * 1000 : v);
+  if (typeof v === 'string' && /^\d+$/.test(v)) return changeTime(Number(v));
+  return iso(v);
+}
+
+export const MAX_BULK_CHANGELOG_ISSUES = 1000;
+const MAX_CHANGELOG_PAGES = 50;
+
+/**
+ * `POST /rest/api/3/changelog/bulkfetch` for up to 1000 issue ids: their change histories by issue id (oldest first),
+ * limited to `fieldIds` when there are at most 10 of them. Truncation at the page cap throws.
+ */
+export async function bulkChangelogs(issueIds: string[], fieldIds: string[]): Promise<Map<string, ChangeHistoryEntry[]>> {
+  if (issueIds.length > MAX_BULK_CHANGELOG_ISSUES) throw new PlatformError(0, 'bulkChangelogs', 'TRUNCATED');
+  const out = new Map<string, ChangeHistoryEntry[]>(issueIds.map((id) => [id, []]));
+  if (issueIds.length === 0) return out;
+  const filter = fieldIds.length > 0 && fieldIds.length <= 10 ? { fieldIds } : {};
+  let token: string | undefined;
+  for (let page = 0; page < MAX_CHANGELOG_PAGES; page++) {
+    const res = await jiraPost('app', route`/rest/api/3/changelog/bulkfetch`, {
+      issueIdsOrKeys: issueIds, maxResults: 1000, ...filter, ...(token ? { nextPageToken: token } : {}),
+    });
+    const body = await okJson<BulkChangelogBody>(res, 'bulkChangelogs');
+    for (const log of body.issueChangeLogs ?? []) {
+      const id = String(log.issueId ?? '');
+      const list = out.get(id);
+      if (!list) continue;
+      for (const h of log.changeHistories ?? []) {
+        list.push({
+          at: changeTime(h.created),
+          accountId: h.author?.accountId ?? '',
+          displayName: h.author?.displayName ?? '',
+          items: (h.items ?? []).map((it) => ({
+            fieldId: it.fieldId ?? it.field ?? '',
+            from: it.from ?? null,
+            fromString: it.fromString ?? null,
+            to: it.to ?? null,
+            toString: it.toString ?? null,
+          })),
+        });
+      }
+    }
+    token = typeof body.nextPageToken === 'string' && body.nextPageToken ? body.nextPageToken : undefined;
+    if (!token) {
+      for (const list of out.values()) list.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      return out;
+    }
+  }
+  throw truncated('bulkChangelogs');
+}

@@ -1,0 +1,209 @@
+import { approverIdsOf, itemFromIssue, replayRules, type BuiltItem, type ChangeHistory, type FieldSpec } from '../domain/replay';
+import type { Rule } from '../domain/rules';
+import type { SearchPage } from '../platform/jira';
+import type { JsmApprovals } from '../platform/jsm';
+import type { ReplayFailure, ReplayRowView } from '../resolvers/replayTypes';
+import type { NotPreviewed, PlanSentence } from '../rules/replayPlan';
+import type { Repo } from '../store/repo';
+
+/**
+ * The replay's async consumer (manifest `consumer` on queue `rulebook-replay`, function timeout 900 s).
+ *
+ * startReplay (src/resolvers/replay.ts) stores what to compare in the replay row (`input`) and pushes one event
+ * `{replayId}`. This reads the window's issues AS THE APP (no user token in an async event; ruling R3) in chunks of 100:
+ * one JQL search page, one bulk changelog read for the page, JSM approvals only on service desk projects, approvers'
+ * groups once per run (R4). After each chunk it writes progress. A chunk that fails is recorded (its keys and a plain
+ * reason) and the replay carries on; the result is marked partial. Jira's 429 is retried with backoff.
+ *
+ * Never throws: an unexpected error fails the replay (status failed, plain reason), so the platform never redelivers a
+ * half-done run. A redelivered event for a finished replay does nothing.
+ */
+
+export const REPLAY_QUEUE = 'rulebook-replay';
+export const REPLAY_CHUNK = 100;
+export const MAX_REPLAY_ISSUES = 1000;
+
+export type ReplayInput = {
+  v: 1;
+  projectKey: string;
+  jql: string;
+  /** What the window count said when the replay started (for progress). */
+  expected: number;
+  windowDays: number;
+  windowStart: string;
+  windowEnd: string;
+  oldRules: Rule[];
+  newRules: Rule[];
+  fields: FieldSpec[];
+  requestDateFieldId?: string;
+  sentences: PlanSentence[];
+  notPreviewed: NotPreviewed[];
+};
+
+export type StoredReplayResult = {
+  rows: ReplayRowView[];
+  failed: ReplayFailure[];
+  partial: boolean;
+  processed: number;
+  elapsedMs: number;
+  error?: string;
+};
+
+export type ConsumerDeps = {
+  repo: Repo;
+  prepare?: () => Promise<void>;
+  searchPage(jql: string, fields: string[], nextPageToken?: string): Promise<SearchPage>;
+  bulkChangelogs(issueIds: string[], fieldIds: string[]): Promise<Map<string, ChangeHistory[]>>;
+  getApprovals(key: string): Promise<JsmApprovals>;
+  getUserGroups(accountId: string): Promise<string[]>;
+  getRequestTypeFieldId(): Promise<string | undefined>;
+  now(): Date;
+  sleep(ms: number): Promise<void>;
+};
+
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
+const STATUS_ID = /^\d{1,18}$/;
+const jqlDate = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '/');
+
+/**
+ * The window (ruling R1): issues of the project that entered a governed status since the window start, or that are
+ * open (not Done and not in a governed status now). The JQL date is a day early (JQL dates are in the reader's time
+ * zone); the consumer keeps only requests whose FIRST governed transition is inside the exact window.
+ */
+export function windowJql(projectKey: string, statusIds: string[], windowStart: string): string {
+  if (!PROJECT_KEY.test(projectKey)) throw new Error('bad project key');
+  if (statusIds.length === 0 || !statusIds.every((s) => STATUS_ID.test(s))) throw new Error('bad status id');
+  const since = jqlDate(new Date(Date.parse(windowStart) - 86_400_000));
+  const changed = statusIds.map((s) => `status CHANGED TO ${s} AFTER "${since}"`).join(' OR ');
+  return `project = "${projectKey}" AND (${changed} OR (statusCategory != Done AND status NOT IN (${statusIds.join(', ')}))) ORDER BY created ASC`;
+}
+
+const statusOf = (e: unknown): number | undefined => {
+  const s = (e as { status?: unknown } | null)?.status;
+  return typeof s === 'number' ? s : undefined;
+};
+const isRateLimited = (e: unknown) =>
+  statusOf(e) === 429 || ['TooManyRequestsError', 'RateLimitError'].includes((e as { name?: string } | null)?.name ?? '');
+
+/** fn, retried on Jira's 429 (rate limit) after 1 s, 2 s, 4 s; any other error throws at once. */
+export async function withBackoff<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise<void>, tries = 4): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isRateLimited(e) || i >= tries - 1) throw e;
+      await sleep(1000 * 2 ** i);
+    }
+  }
+}
+
+/** A plain reason for a chunk (or the whole replay) Rulebook couldn't read. */
+export function plainReason(e: unknown): string {
+  const status = statusOf(e);
+  if ((e as { code?: unknown } | null)?.code === 'TRUNCATED') return 'These requests have more history than Rulebook reads.';
+  if (isRateLimited(e)) return 'Jira asked Rulebook to slow down, so these requests were not read.';
+  if (status === 401 || status === 403) return `Rulebook isn't allowed to read these requests (HTTP ${status}).`;
+  if (status !== undefined && status > 0) return `Jira didn't answer for these requests (HTTP ${status}).`;
+  return "Rulebook couldn't read these requests from Jira.";
+}
+
+function parseInput(raw: unknown): ReplayInput | null {
+  const i = raw as Partial<ReplayInput> | null;
+  if (!i || i.v !== 1 || typeof i.jql !== 'string' || !Array.isArray(i.oldRules) || !Array.isArray(i.newRules) || !Array.isArray(i.fields)) return null;
+  return i as ReplayInput;
+}
+
+const pct = (done: number, expected: number) => Math.min(99, Math.round((done / Math.max(expected, done, 1)) * 100));
+
+export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<void> {
+  const started = deps.now().getTime();
+  const elapsed = () => deps.now().getTime() - started;
+  try {
+    await deps.prepare?.();
+    const replay = await deps.repo.getReplay(replayId);
+    if (!replay || replay.status === 'done' || replay.status === 'failed') return;
+    const input = parseInput(replay.input);
+    if (!input) {
+      const result: StoredReplayResult = { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 0, error: "Rulebook couldn't read what to preview. Start the preview again." };
+      await deps.repo.updateReplay(replayId, { status: 'failed', result });
+      return;
+    }
+    await deps.repo.updateReplay(replayId, { status: 'running', progress: 0 });
+
+    const rules = [...input.newRules, ...input.oldRules];
+    const typed = rules.some((r) => r.scope.issueTypeOrRequestType);
+    const requestTypeFieldId = typed ? await withBackoff(() => deps.getRequestTypeFieldId(), deps.sleep).catch(() => undefined) : undefined;
+    const fieldIds = input.fields.map((f) => f.id);
+    const searchFields = [
+      ...new Set(['status', 'project', 'issuetype', 'reporter', 'creator', 'created', ...fieldIds,
+        ...(input.requestDateFieldId ? [input.requestDateFieldId] : []), ...(requestTypeFieldId ? [requestTypeFieldId] : [])]),
+    ];
+    const changelogFields = ['status', ...fieldIds.filter((f) => f !== 'status')];
+    const groups = new Map<string, string[]>();
+    const now = deps.now().toISOString();
+    const window = { start: input.windowStart, end: input.windowEnd };
+
+    const chunk = async (issues: SearchPage['issues']): Promise<ReplayRowView[]> => {
+      const logs = await withBackoff(() => deps.bulkChangelogs(issues.map((i) => i.id), changelogFields), deps.sleep);
+      const datas = [];
+      for (const issue of issues) {
+        const project = issue.fields.project as { projectTypeKey?: unknown } | undefined;
+        const jsm = project?.projectTypeKey === 'service_desk'
+          ? await withBackoff(() => deps.getApprovals(issue.key), deps.sleep)
+          : { present: false, entries: [] };
+        const status = issue.fields.status as { statusCategory?: { key?: unknown } } | undefined;
+        datas.push({ issue, changelog: logs.get(issue.id) ?? [], jsm, done: status?.statusCategory?.key === 'done' });
+      }
+      for (const d of datas) {
+        for (const id of approverIdsOf(d)) {
+          if (!groups.has(id)) groups.set(id, await withBackoff(() => deps.getUserGroups(id), deps.sleep));
+        }
+      }
+      const groupsByUser = Object.fromEntries(groups);
+      const items = datas
+        .map((d) => itemFromIssue(d, { rules, fields: input.fields, groupsByUser, window, now, requestTypeFieldId, requestDateFieldId: input.requestDateFieldId }))
+        .filter((i): i is BuiltItem => i !== null);
+      const details = new Map(items.map((i) => [i.key, i.details]));
+      return replayRules(input.oldRules, input.newRules, items).perItem.map((row) => ({ ...details.get(row.key)!, ...row }));
+    };
+
+    const rows: ReplayRowView[] = [];
+    const failed: ReplayFailure[] = [];
+    let processed = 0;
+    let token: string | undefined;
+    let partial = false;
+    for (;;) {
+      let page: SearchPage;
+      try {
+        page = await withBackoff(() => deps.searchPage(input.jql, searchFields, token), deps.sleep);
+      } catch (e) {
+        if (processed === 0) throw e;
+        failed.push({ keys: [], reason: `Rulebook stopped after ${processed} requests: ${plainReason(e)}` });
+        partial = true;
+        break;
+      }
+      if (page.issues.length === 0) break;
+      try {
+        rows.push(...(await chunk(page.issues)));
+      } catch (e) {
+        failed.push({ keys: page.issues.map((i) => i.key), reason: plainReason(e) });
+        partial = true;
+      }
+      processed += page.issues.length;
+      await deps.repo.updateReplay(replayId, { progress: pct(processed, input.expected) }).catch(() => {}); // progress is best-effort
+      token = page.nextPageToken;
+      if (!token) break;
+      if (processed >= MAX_REPLAY_ISSUES) {
+        failed.push({ keys: [], reason: 'More than 1,000 requests matched; only the first 1,000 were previewed.' });
+        partial = true;
+        break;
+      }
+    }
+    const result: StoredReplayResult = { rows, failed, partial, processed, elapsedMs: elapsed() };
+    await deps.repo.updateReplay(replayId, { status: 'done', progress: 100, result });
+  } catch (e) {
+    console.error(`replay ${replayId} failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+    const result: StoredReplayResult = { rows: [], failed: [], partial: false, processed: 0, elapsedMs: elapsed(), error: plainReason(e) };
+    await deps.repo.updateReplay(replayId, { status: 'failed', result }).catch(() => {});
+  }
+}
