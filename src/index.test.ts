@@ -64,11 +64,11 @@ describe('index wiring', () => {
     env.sqlUp = false;
   });
 
-  it('health gives a Jira admin the active rule count and the app version', async () => {
+  it('health gives a Jira admin the active rule count, the feedback answer count and the app version', async () => {
     await import('./index');
     Object.assign(env, { sqlUp: true, admin: true, sqlQueries: 0, permissionUrls: [] });
     expect(await defined.get('health')!({ context: { accountId: 'acc-admin' } })).toEqual({
-      ok: true, rulesActive: 2, appVersion: '7.1.0', environment: 'PRODUCTION',
+      ok: true, rulesActive: 2, feedbackAnswers: 2, appVersion: '7.1.0', environment: 'PRODUCTION',
     });
     Object.assign(env, { sqlUp: false, admin: false });
   });
@@ -93,6 +93,17 @@ describe('index wiring', () => {
     const before = env.sqlQueries;
     await defined.get('replay-listener')!({ payload: { replayId: '../../x' } });
     await defined.get('replay-listener')!({ payload: {} });
+    expect(env.sqlQueries).toBe(before);
+  });
+
+  it('registers the feedback resolvers; an anonymous caller gets the plain refusal and nothing is stored', async () => {
+    await import('./index');
+    const before = env.sqlQueries;
+    for (const name of ['feedbackPrompt', 'saveFeedback']) {
+      expect(defined.has(name), name).toBe(true);
+      expect(await defined.get(name)!({ payload: { answer: 'yes', accountId: 'acc-1' }, context: {} }))
+        .toEqual({ ok: false, error: "You don't have permission for this." });
+    }
     expect(env.sqlQueries).toBe(before);
   });
 

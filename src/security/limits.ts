@@ -15,7 +15,8 @@ import { windowStartIso, type Clock, type Repo } from '../store/repo';
  * `run` returns is passed through unchanged. `createLimiter(repo, clock)` is the injectable form for tests.
  *
  * Limits: replay 6/user/hour AND 20/install/hour; draft 30/user/hour; sample 1/install/10 minutes;
- * read (check-policy, read-policy-page: many Jira calls as the app) 60/user/hour AND 600/install/hour.
+ * read (check-policy, read-policy-page: many Jira calls as the app) 60/user/hour AND 600/install/hour;
+ * feedback (the preview prompt) 5/user/hour AND 200/install/hour.
  */
 
 export const LIMIT_MESSAGE = 'Too many tries. Wait a moment and retry.';
@@ -27,7 +28,7 @@ export class LimitError extends Error {
   }
 }
 
-export type LimitKind = 'replay' | 'draft' | 'sample' | 'read';
+export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback';
 /**
  * Forge SQL is per installation, so the installation bucket key is the constant INSTALL_KEY: every context shape
  * (resolver, Rovo action, ...) lands in the same bucket whatever install id fields it carries.
@@ -48,6 +49,7 @@ export const LIMITS: Record<LimitKind, Spec> = {
   draft: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 30 }] },
   sample: { windowSeconds: 600, buckets: [{ scope: 'install', limit: 1 }] },
   read: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }, { scope: 'install', limit: 600 }] },
+  feedback: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 5 }, { scope: 'install', limit: 200 }] },
 };
 
 const isRefused = (r: unknown): r is typeof REFUSED => r === REFUSED;

@@ -264,3 +264,28 @@ describe('SqlRepo validator lookups', () => {
     expect(await new SqlRepo().getVersion('p1', 9)).toBeNull();
   });
 });
+
+describe('SqlRepo feedback (Task 13)', () => {
+  it('saveFeedback is one INSERT IGNORE (UNIQUE account_id): false when the account already answered', async () => {
+    const repo = new SqlRepo();
+    const f = { id: 'f1', accountId: 'acc-lead', answer: 'yes' as const, comment: 'as typed  ', mayQuote: true, createdAt: '2026-12-07T10:00:00.000Z' };
+    expect(await repo.saveFeedback(f)).toBe(true);
+    expect(executed[0].query).toBe('INSERT IGNORE INTO feedback (id, account_id, answer, comment, may_quote, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    expect(executed[0].params).toEqual(['f1', 'acc-lead', 'yes', 'as typed  ', true, '2026-12-07T10:00:00.000Z']);
+    affected = 0;
+    expect(await repo.saveFeedback({ ...f, id: 'f2', comment: undefined })).toBe(false);
+    expect(executed[1].params[3]).toBeNull();
+  });
+
+  it('hasFeedback and countFeedback (answers only, dismissals not counted)', async () => {
+    const repo = new SqlRepo();
+    selectRows = [];
+    expect(await repo.hasFeedback('acc-lead')).toBe(false);
+    selectRows = [{ id: 'f1' }];
+    expect(await repo.hasFeedback('acc-lead')).toBe(true);
+    expect(executed[1]).toEqual({ query: 'SELECT id FROM feedback WHERE account_id = ? LIMIT 1', params: ['acc-lead'] });
+    selectRows = [{ n: 4 }];
+    expect(await repo.countFeedback()).toBe(4);
+    expect(executed[2].query).toBe("SELECT COUNT(*) AS n FROM feedback WHERE answer <> 'dismissed'");
+  });
+});

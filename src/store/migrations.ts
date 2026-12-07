@@ -135,4 +135,18 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v013_replay_updated_at',
     statement: 'ALTER TABLE replays ADD COLUMN updated_at VARCHAR(32) NULL',
   },
+  {
+    // One answer per user to "Did this preview change what you'd publish?" (Task 13 traction prompt), or a dismissal.
+    // The UNIQUE account_id makes "once per user" a property of the store, not of the client.
+    name: 'v014_feedback',
+    statement: `CREATE TABLE IF NOT EXISTS feedback (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  account_id VARCHAR(128) NOT NULL,
+  answer VARCHAR(16) NOT NULL,
+  comment TEXT NULL,
+  may_quote BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at VARCHAR(32) NOT NULL,
+  UNIQUE KEY uq_feedback_account (account_id)
+)`,
+  },
 ];

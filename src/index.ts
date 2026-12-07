@@ -19,6 +19,7 @@ import {
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
 import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsumer';
 import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
+import { feedbackPrompt, feedbackResolver, saveFeedback, type FeedbackDeps } from './resolvers/feedback';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom, isSiteAdmin } from './security/authz';
@@ -33,13 +34,14 @@ resolver.define('ping', async () => ({ ok: true }));
 
 /**
  * Health check: proves Forge SQL works live. Jira admins (global ADMINISTER, asked as the caller) get the active rule
- * count and the app version; anyone else gets only `{ok: true}` and nothing touches the store (security review M1(d)).
+ * count, the number of preview feedback answers (count only) and the app version; anyone else gets only `{ok: true}` and nothing touches the store (security review M1(d)).
  */
 resolver.define('health', async (req) => {
   const caller = callerFrom(req.context);
   if (!(await isSiteAdmin(caller.accountId))) return { ok: true };
   await ensureSchema();
-  return { ok: true, rulesActive: await new SqlRepo().countActiveRules(), ...appVersionOf() };
+  const repo = new SqlRepo();
+  return { ok: true, rulesActive: await repo.countActiveRules(), feedbackAnswers: await repo.countFeedback(), ...appVersionOf() };
 });
 
 /** The deployed app version and environment type from the Forge context ({} outside Forge). */
@@ -141,6 +143,11 @@ const replayDeps = (): ReplayDeps => ({
 });
 resolver.define('startReplay', editorResolver(startReplay, replayDeps));
 resolver.define('getReplay', editorResolver(getReplay, replayDeps));
+
+/** The impact preview's one-question feedback prompt (src/resolvers/feedback.ts): once per user, limited. */
+const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, guarded, now: () => new Date() });
+resolver.define('feedbackPrompt', feedbackResolver(feedbackPrompt, feedbackDeps));
+resolver.define('saveFeedback', feedbackResolver(saveFeedback, feedbackDeps));
 
 /** Issue panel and home (src/resolvers/home.ts): visibility checks and comments run as the caller. */
 const homeDeps = (): HomeDeps => ({

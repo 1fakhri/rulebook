@@ -5,7 +5,7 @@ import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
-  type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
+  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
 /**
@@ -476,5 +476,24 @@ export class SqlRepo implements Repo {
 
   async refundLimit(bucket: string, windowStart: string) {
     await q('UPDATE limits SET `count` = GREATEST(`count` - 1, 0) WHERE bucket = ? AND window_start = ?', bucket, windowStart);
+  }
+
+  /** INSERT IGNORE on the UNIQUE account_id: a second answer from the same account changes nothing (affected 0). */
+  async saveFeedback(f: Feedback) {
+    const n = await exec(
+      'INSERT IGNORE INTO feedback (id, account_id, answer, comment, may_quote, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      f.id, f.accountId, f.answer, nn(f.comment), f.mayQuote, f.createdAt,
+    );
+    return n > 0;
+  }
+
+  async hasFeedback(accountId: string) {
+    const rows = await q('SELECT id FROM feedback WHERE account_id = ? LIMIT 1', accountId);
+    return rows.length > 0;
+  }
+
+  async countFeedback() {
+    const rows = await q("SELECT COUNT(*) AS n FROM feedback WHERE answer <> 'dismissed'");
+    return Number(rows[0]?.n ?? 0);
   }
 }

@@ -209,7 +209,7 @@ describe('fix round 1 semantics (MemoryRepo; SqlRepo shares the helpers and mirr
 });
 
 describe('migrations', () => {
-  it('are a list of CREATE TABLE statements covering all 7 tables, then ADD COLUMN migrations', () => {
+  it('are a list of CREATE TABLE statements covering all 8 tables, then ADD COLUMN migrations, then the feedback table', () => {
     const creates = MIGRATIONS.filter((m) => !m.statement.startsWith('ALTER TABLE'));
     const tables = creates.map((m) => {
       const match = /^CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*)\)$/.exec(m.statement.trim());
@@ -217,12 +217,15 @@ describe('migrations', () => {
       expect(m.statement.includes(';'), m.name).toBe(false);
       return match![1];
     });
-    expect(tables.sort()).toEqual(['decisions', 'limits', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
+    expect(tables.sort()).toEqual(['decisions', 'feedback', 'limits', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
     // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
     expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
-    const alters = MIGRATIONS.slice(7);
+    const alters = MIGRATIONS.slice(7, 13);
     expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source', 'v011_replay_created_by', 'v012_replay_input', 'v013_replay_updated_at']);
+    // Task 13: a new table, appended as its own migration.
+    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback']);
+    expect(MIGRATIONS[13].statement).toContain('UNIQUE KEY uq_feedback_account (account_id)');
     for (const m of alters) {
       expect(m.statement).toMatch(/^ALTER TABLE \w+ ADD COLUMN \w+ [A-Z]+(\(\d+\))? NULL$/);
     }

@@ -114,6 +114,17 @@ export type Replay = {
   /** Last write (create, progress, status; v013). Absent on older rows: createdAt stands in. */
   updatedAt?: string;
 };
+/** The preview feedback prompt's answer ('dismissed': closed without answering; never shown again either way). */
+export type FeedbackAnswer = 'yes' | 'no' | 'not_sure' | 'dismissed';
+export type Feedback = {
+  id: string;
+  accountId: string;
+  answer: FeedbackAnswer;
+  /** As typed (at most 500 characters; longer is refused upstream, never cut). */
+  comment?: string;
+  mayQuote: boolean;
+  createdAt: string;
+};
 export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status' | 'updatedAt'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
 export type ReplayPatch = Partial<Pick<Replay, 'status' | 'progress' | 'result'>>;
 
@@ -208,6 +219,12 @@ export interface Repo {
   reserveLimit(bucket: string, windowStart: string): Promise<number>;
   /** Subtracts 1 from the (bucket, windowStart) counter only, never below 0. A missing row is a no-op. */
   refundLimit(bucket: string, windowStart: string): Promise<void>;
+  /** Stores a user's one feedback row. False when that account already has one (nothing is overwritten). */
+  saveFeedback(f: Feedback): Promise<boolean>;
+  /** Whether this account has answered or dismissed the feedback prompt. */
+  hasFeedback(accountId: string): Promise<boolean>;
+  /** Number of feedback answers (dismissals not counted), for the admin Settings tab. */
+  countFeedback(): Promise<number>;
 }
 
 export type Clock = () => Date;

@@ -3,7 +3,7 @@ import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
-  type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
+  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
 } from './repo';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -17,6 +17,7 @@ export class MemoryRepo implements Repo {
   private replays = new Map<string, Replay>();
   private samples: SampleSetup[] = [];
   private limits = new Map<string, number>();
+  private feedback: Feedback[] = [];
   constructor(private now: Clock = () => new Date()) {}
 
   async upsertPolicy(p: Policy) {
@@ -329,5 +330,20 @@ export class MemoryRepo implements Repo {
     const k = `${bucket}|${windowStart}`;
     const n = this.limits.get(k);
     if (n !== undefined) this.limits.set(k, Math.max(n - 1, 0));
+  }
+  async saveFeedback(f: Feedback) {
+    if (this.feedback.some((x) => x.accountId === f.accountId)) return false;
+    this.feedback.push(clone(f));
+    return true;
+  }
+  async hasFeedback(accountId: string) {
+    return this.feedback.some((x) => x.accountId === accountId);
+  }
+  async countFeedback() {
+    return this.feedback.filter((x) => x.answer !== 'dismissed').length;
+  }
+  /** Test helper: the stored feedback rows. */
+  feedbackRows(): Feedback[] {
+    return clone(this.feedback);
   }
 }
