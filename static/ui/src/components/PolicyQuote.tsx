@@ -13,6 +13,8 @@ export type QuoteItem = {
   n: number | null;
   /** The number is from the drafted version and the sentence is gone: the chip is struck through. */
   struck?: boolean;
+  /** No number to show (a proposed edit's new sentence): an empty chip slot keeps the text aligned. */
+  noChip?: boolean;
   text: ReactNode;
   /** A small line under the text ("1 rule", "Needs a human"). */
   note?: ReactNode;
@@ -47,7 +49,7 @@ export function QuoteChip({ n, onClick, label, struck }: { n: number | null; onC
 function Line({ item }: { item: QuoteItem }) {
   const body = (
     <>
-      <QuoteChip n={item.n} struck={item.struck} />
+      {item.noChip ? <span className="rb-pq-chip rb-pq-chip--none" aria-hidden="true" /> : <QuoteChip n={item.n} struck={item.struck} />}
       <span className="rb-pq-text">
         {item.text}
         {item.note && <span className={`rb-pq-note${item.noteTone ? ` rb-pq-note--${item.noteTone}` : ''}`}>{item.note}</span>}

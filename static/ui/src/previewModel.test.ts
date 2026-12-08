@@ -12,7 +12,7 @@ import type { ReplayRowView, ReplayView, RuleView } from './types';
 const START = '2026-11-07T10:00:00.000Z';
 const END = '2026-12-07T10:00:00.000Z';
 const day = (i: number) => new Date(Date.parse(START) + (i % 31) * 86_400_000).toISOString().slice(0, 10);
-const verdict = (blocked: boolean) => (blocked ? 'block' : 'pass') as const;
+const verdict = (blocked: boolean): 'block' | 'pass' => (blocked ? 'block' : 'pass');
 
 function fixture() {
   const rows: (ReplayRowView & { _amount: number; _approved: boolean })[] = [];
