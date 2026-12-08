@@ -253,7 +253,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
   useEffect(() => {
     if (!start) return;
     if (view && (view.status === 'done' || view.status === 'failed')) return;
-    if (expired) return;
+    if (expired || pollError) return;
     let stopped = false;
     let errors = 0;
     let timer = 0;
