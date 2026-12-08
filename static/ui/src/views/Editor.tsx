@@ -16,6 +16,7 @@ import { LoadError } from '../components/LoadError';
 import { PolicyQuote, type QuoteItem } from '../components/PolicyQuote';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
+import { Preview } from './Preview';
 import { plural, shortDate } from '../format';
 import { openPage, openRovo, setEditorView, type Host } from '../host';
 import {
@@ -413,20 +414,7 @@ export function Editor({ host }: { host: Host }) {
 
   // ---- right pane content
   let main: ReactNode;
-  if (mode === 'preview') {
-    main = (
-      <SectionMessage
-        appearance="information"
-        title="Impact preview arrives with the next step"
-        actions={[<SectionMessageAction key="back" onClick={() => toMode('rules')}>Review the draft rules</SectionMessageAction>]}
-      >
-        <p className="rb-p">
-          The preview will replay recent requests against the draft and show which would have been blocked. It isn't built yet, so there
-          are no numbers to show. The sentence changes on the left are real.
-        </p>
-      </SectionMessage>
-    );
-  } else if (drafting && ruleCount === 0) {
+  if (drafting && ruleCount === 0) {
     main = (
       <section className="rb-stack-200" aria-live="polite">
         <div role="status">
@@ -508,6 +496,10 @@ export function Editor({ host }: { host: Host }) {
     );
   }
 
+  if (mode === 'preview') {
+    return <Preview host={host} state={s} safe={safe} onBack={() => toMode('rules')} />;
+  }
+
   return (
     <main className="rb-editor">
       <header className="rb-editor-header rb-spread rb-spread--top">
@@ -525,9 +517,12 @@ export function Editor({ host }: { host: Host }) {
             {s.coverage.text}
           </p>
         </div>
-        <Button appearance="subtle" onClick={() => void openPage(pageId)}>
-          View page
-        </Button>
+        <div className="rb-row rb-header-actions">
+          {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
+          <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+            View page
+          </Button>
+        </div>
       </header>
 
       <div className="rb-panes">

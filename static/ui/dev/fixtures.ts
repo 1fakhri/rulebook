@@ -3,6 +3,7 @@
  * UI review gate. None of it is a real customer, page or record.
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView } from '../src/types';
+import * as P from './fixturesPreview';
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
@@ -353,8 +354,120 @@ export const SCENARIOS: Scenario[] = [
     extension: editor(), storage: COACH_DISMISSED,
     responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 2, total: 7, needsHuman: 1, text: '2 of 7 sentences mapped · 1 needs a human' } }) },
   },
-  {
-    view: 'editor', name: 'preview', title: 'Impact preview placeholder', note: '?view=preview: honest placeholder until the impact preview exists.',
-    extension: editor(`?pageId=${SAMPLE_PAGE_ID}&view=preview`), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.pending) },
-  },
+  ...previewScenarios(),
 ];
+
+// ---------------- impact preview (Task 13)
+function previewScenarios(): Scenario[] {
+  const ext = editor(`?pageId=${SAMPLE_PAGE_ID}&view=preview`);
+  const base = { view: 'editor' as const, extension: ext, storage: COACH_DISMISSED };
+  const noPrompt = ok({ show: false });
+  const done = (o: Parameters<typeof P.replayView>[0] = {}) => ok(P.replayView(o));
+  const draft = (getReplay: Responder, extra: Record<string, Responder> = {}): Record<string, Responder> => ({
+    getPolicyState: ok(S.pending), startReplay: P.startFor(), getReplay, feedbackPrompt: noPrompt, saveFeedback: ok({ saved: true }), ...extra,
+  });
+  const tab = (label: string) => async (root: HTMLElement) => {
+    const t = await waitFor(() => [...root.querySelectorAll<HTMLElement>('[role="tab"]')].find((x) => x.textContent?.startsWith(label)) ?? null);
+    t.click();
+    await wait(200);
+  };
+  const editAmount = async (root: HTMLElement) => {
+    const area = await waitFor(() => root.querySelector<HTMLTextAreaElement>('.rb-preview-edit textarea'));
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    setter.call(area, area.value.replace('over $500', 'over $300'));
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(100);
+  };
+  const notes = P.started({ sentences: P.DIFF_NOTES, notPreviewed: [{ text: '"Refunds to a new card should be checked by Finance where appropriate"', reason: 'needs a human (relies on judgment: "where appropriate"); not previewed' }], notes: ["Open requests created more than 90 days ago aren't previewed."] });
+  const loosened = P.started({ sentences: P.DIFF_800 });
+  return [
+    {
+      ...base, name: 'preview-draft-diff', title: 'Preview: page draft, done', note: 'Draft differs: previewed at once. Diff, headline, strip, tabs.',
+      responses: draft(done()),
+    },
+    {
+      ...base, name: 'preview-proposed-edit', title: 'Preview: proposed edit box', note: 'Page matches the rules: edit a sentence ($500 to $300), then Preview this edit.',
+      responses: { getPolicyState: ok(S.active), startReplay: P.startFor(), getReplay: done(), feedbackPrompt: noPrompt },
+      after: editAmount,
+    },
+    {
+      ...base, name: 'preview-proposed-done', title: 'Preview: proposed edit, done', note: 'After Preview this edit.',
+      responses: { getPolicyState: ok(S.active), startReplay: P.startFor(), getReplay: done(), feedbackPrompt: noPrompt },
+      after: async (root) => {
+        await editAmount(root);
+        await click(root, 'Preview this edit');
+        await wait(1600);
+      },
+    },
+    {
+      ...base, name: 'preview-progress', title: 'Preview: replaying', note: '"Replaying 87 of about 149…", progress bar, skeleton strip.',
+      responses: draft(ok(P.replayView({ status: 'running', progress: 58 }))),
+    },
+    {
+      ...base, name: 'preview-done-open', title: 'Preview: open requests tab', note: 'Open requests affected.',
+      responses: draft(done()), after: tab('Open requests'),
+    },
+    {
+      ...base, name: 'preview-done-unchanged', title: 'Preview: unchanged tab', note: 'Unchanged requests (blocked either way, or passing).',
+      responses: draft(done()), after: tab('Unchanged'),
+    },
+    {
+      ...base, name: 'preview-tooltip', title: 'Preview: strip tooltip (keyboard)', note: 'Strip focused, arrow key on a newly blocked request.',
+      responses: draft(done()),
+      after: async (root) => {
+        const plot = await waitFor(() => root.querySelector<HTMLElement>('.rb-strip-plot'));
+        plot.focus();
+        plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await wait(150);
+      },
+    },
+    {
+      ...base, name: 'preview-allowed', title: 'Preview: loosening edit', note: '$500 to $800: a fourth tab, "Would no longer be blocked".',
+      responses: draft(done({ start: loosened, rows: P.sampleRows(500, 800) }), { startReplay: P.startFor({ sentences: P.DIFF_800 }) }),
+    },
+    {
+      ...base, name: 'preview-partial', title: 'Preview: partial result', note: 'One chunk unread: the banner says which and why.',
+      responses: draft(done({
+        rows: P.sampleRows().slice(0, 100).concat(P.sampleRows().filter((r) => r.open)),
+        extra: { partial: true, failed: [{ keys: Array.from({ length: 40 }, (_, i) => `RFS-${220 + i}`), reason: 'Jira asked Rulebook to slow down, so these requests were not read.' }] },
+      })),
+    },
+    {
+      ...base, name: 'preview-notes', title: 'Preview: notes', note: 'A sentence not previewed and the older-open-requests note.',
+      responses: draft(done({ start: notes }), { startReplay: P.startFor({ sentences: notes.sentences, notPreviewed: notes.notPreviewed, notes: notes.notes }) }),
+    },
+    {
+      ...base, name: 'preview-empty', title: 'Preview: empty window', note: 'No past requests in the last 7 days: pick a wider window.',
+      responses: draft(done({ rows: [] }), { startReplay: P.startFor({ expected: 0 }) }),
+      after: async (root) => {
+        await wait(1600);
+        await click(root, 'Last 7 days');
+        await wait(1600);
+      },
+    },
+    {
+      ...base, name: 'preview-failed-stale', title: 'Preview: stopped (took too long)', note: 'The run went silent: plain next steps.',
+      responses: draft(ok(P.replayView({ status: 'failed', view: { error: 'The preview took too long and stopped. Try a shorter window.' } }))),
+    },
+    {
+      ...base, name: 'preview-expired', title: 'Preview: expired', note: 'getReplay refuses a preview older than 14 days.',
+      responses: draft({ ok: false, error: 'This preview has expired. Run it again.' }),
+    },
+    {
+      ...base, name: 'preview-refused-window', title: 'Preview: window too large', note: 'startReplay refused over 1,000 requests.',
+      responses: draft(done(), { startReplay: { ok: false, error: 'Narrow the window (limit 1,000 requests).' } }),
+    },
+    {
+      ...base, name: 'preview-limited', title: 'Preview: too many tries', note: 'The limiter refused a start.',
+      responses: draft(done(), { startReplay: { ok: false, error: 'Too many tries. Wait a moment and retry.' } }),
+    },
+    {
+      ...base, name: 'preview-feedback', title: 'Preview: feedback prompt', note: 'First completed preview: the one-question prompt below the results.',
+      responses: draft(done(), { feedbackPrompt: ok({ show: true }) }),
+    },
+    {
+      ...base, name: 'preview-read-only', title: 'Preview: read-only user', note: 'No edit access: no replay is started.',
+      responses: { getPolicyState: ok({ ...S.pending, canEdit: false, catalogs: null }) },
+    },
+  ];
+}

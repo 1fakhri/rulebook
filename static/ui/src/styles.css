@@ -1402,3 +1402,271 @@ button.rb-pq-chip:hover {
   text-align: left;
   display: inline-block;
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Impact preview (Task 13): diff, headline, window control, outcome strip, tabs, stage bar, feedback prompt */
+.rb-preview-body {
+  max-width: 1280px;
+  padding-bottom: var(--ds-space-600);
+}
+.rb-header-actions {
+  flex: none;
+}
+.rb-preview-edit {
+  max-width: 880px;
+}
+.rb-preview-headline {
+  max-width: 72ch;
+}
+.rb-pq-chip--none {
+  visibility: hidden;
+}
+.rb-stack-025 > * + * {
+  margin-top: var(--ds-space-025);
+}
+span.rb-stack-025,
+span.rb-stack-050 {
+  display: flex;
+  flex-direction: column;
+}
+span.rb-stack-025 > * + *,
+span.rb-stack-050 > * + * {
+  margin-top: 0;
+}
+span.rb-stack-025 {
+  gap: var(--ds-space-025);
+}
+span.rb-stack-050 {
+  gap: var(--ds-space-050);
+}
+.rb-block {
+  display: block;
+}
+.rb-window-row {
+  row-gap: var(--ds-space-100);
+}
+
+/* The outcome strip: the validated data palette (design direction; the only raw colours in the UI).
+ * Light on surface, dark on #1D2125; the neutral is a base (color.icon.subtle), not a category. */
+.rb-strip {
+  --rb-o-blocked: #ae2e24;
+  --rb-o-newly: #e56910;
+  --rb-o-allowed: #1d7afc;
+  --rb-o-neutral: var(--ds-icon-subtle);
+}
+html[data-color-mode='dark'] .rb-strip {
+  --rb-o-blocked: #c9372c;
+  --rb-o-newly: #d98a1f;
+  --rb-o-allowed: #4688ec;
+}
+.rb-strip-plot {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--ds-radius-small);
+  outline: none;
+}
+.rb-strip-plot:focus-visible {
+  box-shadow: 0 0 0 2px var(--ds-border-focused);
+}
+.rb-strip-line {
+  display: block;
+  overflow: visible;
+}
+.rb-tick--unchanged {
+  fill: var(--rb-o-neutral);
+}
+.rb-tick--blocked {
+  fill: var(--rb-o-blocked);
+}
+.rb-tick--newly_blocked {
+  fill: var(--rb-o-newly);
+}
+.rb-tick--newly_allowed {
+  fill: var(--rb-o-allowed);
+}
+.rb-tick-hollow {
+  fill: var(--ds-surface);
+  stroke: var(--rb-o-allowed);
+  stroke-width: 1;
+}
+.rb-strip-axis,
+.rb-strip-week line {
+  stroke: var(--ds-border);
+  stroke-width: 1;
+}
+.rb-strip-week text {
+  font: var(--ds-font-body-small);
+  fill: var(--ds-text-subtlest);
+}
+.rb-strip-col {
+  fill: var(--ds-background-neutral-subtle-hovered);
+}
+.rb-strip-focus {
+  fill: none;
+  stroke: var(--ds-border-focused);
+  stroke-width: 2;
+}
+.rb-tick-in {
+  opacity: 0;
+  animation: rb-tick-fade 200ms ease-out forwards;
+}
+@keyframes rb-tick-fade {
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-tick-in {
+    opacity: 1;
+    animation: none;
+  }
+}
+.rb-strip-tip {
+  position: absolute;
+  z-index: 2;
+  width: 300px;
+  max-width: 100%;
+  padding: var(--ds-space-100) var(--ds-space-150);
+  background: var(--ds-surface-overlay);
+  box-shadow: var(--ds-shadow-overlay);
+  border-radius: var(--ds-radius-medium);
+  font: var(--ds-font-body-small);
+  color: var(--ds-text);
+  pointer-events: none;
+}
+.rb-strip-tip p {
+  margin: 0;
+}
+.rb-strip-tip-head {
+  font: var(--ds-font-body);
+}
+.rb-strip-tip-line {
+  margin-top: var(--ds-space-025) !important;
+}
+.rb-strip-tip-reason {
+  margin-top: var(--ds-space-075) !important;
+  color: var(--ds-text-subtle);
+}
+.rb-legend {
+  list-style: none;
+  margin: var(--ds-space-150) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-100) var(--ds-space-300);
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+}
+.rb-legend-item {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: var(--ds-space-075);
+}
+.rb-legend-glyph {
+  flex: none;
+}
+.rb-legend-count {
+  color: var(--ds-text);
+  font-weight: var(--ds-font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+/* With forced colours the ticks use system colours; the heights, caret and hollow top still tell them apart */
+@media (forced-colors: active) {
+  .rb-tick--unchanged {
+    fill: GrayText;
+  }
+  .rb-tick--blocked {
+    fill: CanvasText;
+  }
+  .rb-tick--newly_blocked {
+    fill: Highlight;
+  }
+  .rb-tick--newly_allowed {
+    fill: LinkText;
+  }
+  .rb-tick-hollow {
+    fill: Canvas;
+    stroke: LinkText;
+  }
+  .rb-strip-axis,
+  .rb-strip-week line {
+    stroke: GrayText;
+  }
+  .rb-strip-week text {
+    fill: CanvasText;
+  }
+  .rb-strip-focus {
+    stroke: Highlight;
+  }
+}
+.rb-strip-skel {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  height: 30px;
+  border-bottom: 1px solid var(--ds-border);
+  overflow: hidden;
+}
+.rb-strip-skel .rb-skel {
+  flex: none;
+  width: 3px;
+  border-radius: 0;
+}
+
+/* The single primary action of the screen, with its helper text */
+.rb-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-150);
+  padding: var(--ds-space-150) var(--ds-space-200);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+}
+.rb-tab-body {
+  padding-top: var(--ds-space-200);
+  width: 100%;
+}
+.rb-tab-empty {
+  padding: var(--ds-space-200) 0;
+}
+.rb-preview-table td .rb-meta {
+  display: block;
+  margin-top: var(--ds-space-025);
+}
+.rb-reason-text {
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+  overflow-wrap: break-word;
+}
+
+/* The one-question feedback prompt: inline below the results, never an overlay */
+.rb-feedback {
+  max-width: 640px;
+  padding: var(--ds-space-200);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+}
+.rb-feedback-set {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.rb-feedback-q {
+  padding: 0;
+  margin-bottom: var(--ds-space-100);
+  font: var(--ds-font-heading-xsmall);
+  color: var(--ds-text);
+}
+
+@media (max-width: 767px) {
+  .rb-preview-body {
+    padding-bottom: var(--ds-space-400);
+  }
+  .rb-stage-bar {
+    padding: var(--ds-space-150);
+  }
+}
