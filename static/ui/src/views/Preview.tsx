@@ -12,13 +12,14 @@ import { FeedbackPrompt } from '../components/FeedbackPrompt';
 import { OutcomeStrip } from '../components/OutcomeStrip';
 import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
+import { PUBLISHED_DIFFERS, StagingStatus } from '../components/StagingStatus';
 import { RESULT_APPEARANCE, RESULT_LABEL, plural, shortDate } from '../format';
-import type { Host } from '../host';
+import { openPage, type Host } from '../host';
 import {
   editGroup, groupRows, headlineFigures, headlineParts, headlineText, outcomeOf, progressText, runKey, windowChange,
   type HeadlinePart, type PreviewSource,
 } from '../previewModel';
-import type { PolicyState, ReplayRowView, ReplayView, Result, StartReplayResult } from '../types';
+import type { PolicyState, ReplayRowView, ReplayView, Result, StageResult, StagingView, StartReplayResult } from '../types';
 
 /**
  * The impact preview (design direction, screen 3), the editor global page with `?view=preview`. Top to bottom: the
@@ -204,7 +205,9 @@ function ProgressBlock({ start, view }: { start: StartReplayResult | null; view:
   );
 }
 
-export function Preview({ host, state, safe, onBack }: { host: Host; state: PolicyState; safe: Safe; onBack: () => void }) {
+type PreviewProps = { host: Host; state: PolicyState; safe: Safe; onBack: () => void; onStaged?: (r: StageResult) => void };
+
+export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
   const s = state;
   const pageId = s.pageId;
   const differs = s.pageChanged || s.draftPending;
@@ -223,6 +226,10 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
   const [pollError, setPollError] = useState<string | null>(null);
   const [expired, setExpired] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<boolean>(false);
+  /** The change staged from a replay of this visit (the bar shows it while that replay is on screen). */
+  const [staged, setStaged] = useState<{ replayId: string; result: StageResult; at: string } | null>(null);
+  const [stageBusy, setStageBusy] = useState(false);
+  const [stageError, setStageError] = useState<StartError | null>(null);
   const runId = useRef(0);
   const asked = useRef(false);
   /** Started replays per source and window: switching back to a window shows its replay without starting another. */
@@ -239,6 +246,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
       setStartError(null);
       setPollError(null);
       setExpired(null);
+      setStageError(null);
       if (fresh) cache.current.delete(key);
       const cached = cache.current.get(key);
       if (cached) {
@@ -310,6 +318,19 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
       if (r.ok && r.data.show) setFeedback(true);
     });
   }, [view?.status, safe]);
+
+  /** "Stage change": the finished preview becomes the next version, live when the page is published with this text. */
+  const stageIt = async () => {
+    if (!start) return;
+    const replayId = start.replayId;
+    setStageBusy(true);
+    setStageError(null);
+    const res = await safe(api.stageChange(replayId));
+    setStageBusy(false);
+    if (!res.ok) return setStageError({ error: res.error, code: res.code });
+    setStaged({ replayId, result: res.data, at: new Date().toISOString() });
+    onStaged?.(res.data);
+  };
 
   /** "Run it again" after a failure or expiry: always a new start (the server may still reuse a running one). */
   const rerun = (days = windowDays) => {
@@ -471,6 +492,106 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
     </div>
   );
 
+  // ---- the stage bar: "Stage change", then the staged change's status (live from the editor's state while it waits)
+  const stagedHere = staged && start && staged.replayId === start.replayId ? staged : null;
+  const stagedView: StagingView | null = stagedHere
+    ? s.staging && s.staging.version === stagedHere.result.version
+      ? s.staging
+      : {
+        version: stagedHere.result.version,
+        state: stagedHere.result.activated ? 'active' : 'staged',
+        stagedAt: stagedHere.at,
+        notPreviewed: stagedHere.result.notPreviewed,
+        openAffected: stagedHere.result.openAffected,
+        ...(stagedHere.result.activated ? { flagged: stagedHere.result.activated.flagged } : {}),
+      }
+    : null;
+  const nextVersion = Math.max(s.policy?.latestVersion ?? 0, activeVersion ?? 0) + 1;
+  const proposed = source?.kind === 'proposed';
+  const stageBar = (openCount: number) => {
+    if (stagedView) {
+      const differs = stagedView.state === 'staged' && stagedView.publishedDiffers !== undefined;
+      return (
+        <div className="rb-stack-150">
+          <div className="rb-stage-bar rb-stage-bar--done">
+            <div className="rb-stack-050">
+              <StagingStatus staging={stagedView} />
+              <p className="rb-meta">
+                {stagedView.state === 'active'
+                  ? `Jira checks v${stagedView.version} at ${s.policy?.projectKey ?? 'the project'}'s transitions now.`
+                  : differs
+                    ? PUBLISHED_DIFFERS
+                    : proposed
+                      ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
+                      : `Publish the page with this text to make it live.${openCount ? ` Rulebook then comments on the ${plural(openCount, 'open request')} it affects.` : ''}`}
+              </p>
+            </div>
+            <div className="rb-row">
+              {stagedView.state === 'active' ? (
+                <Button appearance="primary" onClick={onBack}>
+                  Back to rules
+                </Button>
+              ) : (
+                <>
+                  <Button appearance="subtle" onClick={onBack}>
+                    Back to rules
+                  </Button>
+                  {differs ? (
+                    <Button appearance="primary" onClick={() => rerun()}>
+                      Preview again
+                    </Button>
+                  ) : (
+                    <Button appearance="primary" onClick={() => void openPage(pageId, true)}>
+                      Open page to publish
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const notPreviewedCount = (view?.notPreviewed ?? start?.notPreviewed ?? []).length;
+    const replaces = s.staging?.state === 'staged' ? ` It replaces v${s.staging.version}, staged ${shortDate(s.staging.stagedAt)}.` : '';
+    return (
+      <div className="rb-stack-150">
+        <div className="rb-stage-bar">
+          <div className="rb-stack-025">
+            <p className="rb-p rb-strong">Stage this change</p>
+            <p className="rb-meta" id="rb-stage-help">
+              {`It goes live as v${nextVersion} when the page is published with this text.`}
+              {openCount ? ` The ${plural(openCount, 'open request')} it affects then get a comment.` : ''}
+              {notPreviewedCount ? ` ${plural(notPreviewedCount, 'sentence')} ${notPreviewedCount === 1 ? "wasn't" : "weren't"} previewed: ${notPreviewedCount === 1 ? 'its rule stays' : 'their rules stay'} as before.` : ''}
+              {replaces}
+            </p>
+          </div>
+          <div className="rb-row">
+            <Button appearance="subtle" onClick={onBack}>
+              Back to rules
+            </Button>
+            <Button appearance="primary" isLoading={stageBusy} aria-describedby="rb-stage-help" onClick={() => void stageIt()}>
+              Stage change
+            </Button>
+          </div>
+        </div>
+        {stageError && (
+          <SectionMessage
+            appearance="error"
+            title="The change wasn't staged"
+            actions={
+              stageError.code === 'PREVIEW_AGAIN' || stageError.code === 'PREVIEW_EXPIRED'
+                ? [<SectionMessageAction key="again" onClick={() => rerun()}>Preview again</SectionMessageAction>]
+                : undefined
+            }
+          >
+            <p className="rb-p">{stageError.error}</p>
+          </SectionMessage>
+        )}
+      </div>
+    );
+  };
+
   // ---- results
   let results: ReactNode = null;
   let resultsShown = false;
@@ -594,22 +715,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
             <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} />
           )}
         </div>
-        <div className="rb-stage-bar">
-          <div className="rb-stack-025">
-            <p className="rb-p rb-strong">Stage this change</p>
-            <p className="rb-meta" id="rb-stage-help">
-              Staging arrives in the next build step.
-            </p>
-          </div>
-          <div className="rb-row">
-            <Button appearance="subtle" onClick={onBack}>
-              Back to rules
-            </Button>
-            <Button appearance="primary" isDisabled aria-describedby="rb-stage-help">
-              Stage change
-            </Button>
-          </div>
-        </div>
+        {stageBar(groups.openAffected.length)}
         <Tabs id="rb-preview-tabs">
           <TabList>
             {tabs.map((t) => (

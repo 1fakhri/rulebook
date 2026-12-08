@@ -3,7 +3,7 @@ import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 import type {
   AdminProject, ApproveResult, DecisionPage, DecisionResultView, DraftResult, DraftStatus, FeedbackAnswerView, FeedbackPromptView,
   FeedbackSavedView, HomeHealth, IssueGovernance, PolicyList, PolicyRules, PolicyState, ReplayView, RequestApprovalResult, Result, RulePatch,
-  RuleView, SampleStatusResult, SampleView, StartReplayResult,
+  RuleView, SampleStatusResult, SampleView, StageResult, StartReplayResult,
 } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
@@ -64,6 +64,8 @@ export const api = {
   startReplay: (input: { pageId: string; windowDays: number; draft?: boolean; proposedText?: string }) =>
     call<StartReplayResult>('startReplay', { ...input }),
   getReplay: (replayId: string) => call<ReplayView>('getReplay', { replayId }),
+  /** Stage a finished preview as the next version: it goes live when the page is published with the previewed text. */
+  stageChange: (replayId: string) => call<StageResult>('stageChange', { replayId }),
   feedbackPrompt: () => call<FeedbackPromptView>('feedbackPrompt'),
   saveFeedback: (input: { answer: FeedbackAnswerView | 'dismissed'; comment?: string; mayQuote?: boolean }) =>
     call<FeedbackSavedView>('saveFeedback', { ...input }),

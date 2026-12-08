@@ -1682,3 +1682,32 @@ html[data-color-mode='dark'] .rb-strip {
   outline: 2px solid transparent;
   outline-offset: 2px;
 }
+
+/* Task 14: the rule activation lozenge, "Staged" -> "Active". Both lozenges share one grid cell; only opacity changes
+   (200 ms cross-fade, design direction Motion). Reduced motion: an instant swap. */
+.rb-xfade {
+  display: inline-grid;
+  flex: none;
+  vertical-align: middle;
+}
+.rb-xfade-item {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  transition: opacity 200ms ease-out;
+}
+.rb-xfade[data-state='staged'] .rb-xfade-active,
+.rb-xfade[data-state='active'] .rb-xfade-staged {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 200ms ease-out, visibility 0s linear 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-xfade-item,
+  .rb-xfade[data-state='staged'] .rb-xfade-active,
+  .rb-xfade[data-state='active'] .rb-xfade-staged {
+    transition: none;
+  }
+}
+.rb-stage-bar--done {
+  border-color: var(--ds-border-information);
+}

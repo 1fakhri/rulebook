@@ -2,7 +2,7 @@
  * DEV HARNESS ONLY. SAMPLE DATA: a made-up refund policy, project and groups used to render every UI state for the
  * UI review gate. None of it is a real customer, page or record.
  */
-import type { Catalogs, PolicyState, Result, RuleView, SentenceView } from '../src/types';
+import type { Catalogs, PolicyState, Result, RuleView, SentenceView, StagingView } from '../src/types';
 import * as P from './fixturesPreview';
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
@@ -355,7 +355,114 @@ export const SCENARIOS: Scenario[] = [
     responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 2, total: 7, needsHuman: 1, text: '2 of 7 sentences mapped · 1 needs a human' } }) },
   },
   ...previewScenarios(),
+  ...stagingScenarios(),
 ];
+
+// ---------------- stage -> publish (Task 14)
+function stagingScenarios(): Scenario[] {
+  const sv = (o: Partial<StagingView> = {}): StagingView => ({ version: 2, state: 'staged', stagedAt: daysAgo(0), notPreviewed: 0, openAffected: 3, ...o });
+  const stagedState = (o: Partial<StagingView> = {}) => ({ ...S.staged, pageChanged: true, staging: sv(o) });
+  const text300 = 'Refunds over $300 require Finance approval before Pay refund.';
+  const activeV2 = rules('active', 2).map((r, i) => (i === 0
+    ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(1), text: text300 }, cite(2)] }
+    : { ...r, approvedAt: daysAgo(0) }));
+  const liveState = state({
+    policy: linked({ latestVersion: 2, activeVersion: 2, activeSince: daysAgo(0), draftedAt: daysAgo(0) }),
+    rules: { draft: [], staged: [], active: activeV2 }, needsHuman: NEEDS_HUMAN, coverage: { ...MAPPED, version: 2 },
+    staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 3 }), pageVersion: 5,
+    // the published page now says $300 (what was previewed and staged)
+    sentences: sentences({ 1: { text: text300 } }),
+  });
+  const ext = editor(`?pageId=${SAMPLE_PAGE_ID}&view=preview`);
+  const pre = { view: 'editor' as const, extension: ext, storage: COACH_DISMISSED };
+  const noPrompt = ok({ show: false });
+  const done: Responder = () => ok(P.replayView({ start: P.started({ windowDays: 30, replayId: 'sample-replay-30' }) }));
+  const stage = async (root: HTMLElement) => {
+    await wait(1600);
+    await click(root, 'Stage change');
+    await wait(700);
+  };
+  /** Before staging: v1 in force and the page draft says $300 (previewed at once). */
+  const edited = state({ ...S.active, pageChanged: true, sentences: changedSentences.slice(0, 6) });
+  /** getPolicyState: the edited page first, then (after staging) the given state. */
+  const before = (after: PolicyState): Responder => (_p, n) => ok(n === 0 ? edited : after);
+  return [
+    {
+      ...pre, name: 'preview-stage-ready', title: 'Stage: ready', note: 'Preview done: the live primary "Stage change" with what it will do.',
+      responses: { getPolicyState: ok(edited), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt },
+      after: async (root) => {
+        await wait(1600);
+        const bar = await waitFor(() => root.querySelector<HTMLElement>('.rb-stage-bar'));
+        bar.scrollIntoView({ block: 'center' });
+      },
+    },
+    {
+      ...pre, name: 'preview-staged', title: 'Stage: staged (Flag)', note: 'After Stage change: Flag bottom-left, the bar shows "v2 staged · goes live on publish".',
+      responses: {
+        getPolicyState: before(stagedState()), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
+      },
+      after: stage,
+    },
+    {
+      ...pre, name: 'preview-staged-differs', title: 'Stage: published text differs', note: 'The page was published with other text: staged stays, "Preview again".',
+      responses: {
+        getPolicyState: before(stagedState({ publishedDiffers: 5 })), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), getDraftStatus: ok({ latestVersion: 2, staging: sv({ publishedDiffers: 5 }) }),
+      },
+      after: stage,
+    },
+    {
+      ...pre, name: 'preview-staged-live', title: 'Stage: already published (live at once)', note: 'The page already had the previewed text: v2 live, open requests flagged.',
+      responses: {
+        getPolicyState: before(liveState), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3, activated: { flagged: 3 } }),
+      },
+      after: stage,
+    },
+    {
+      ...pre, name: 'preview-stage-error', title: 'Stage: refused (preview again)', note: 'The rules in force changed since the preview: inline error with "Preview again".',
+      responses: {
+        getPolicyState: ok(edited), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: { ok: false, error: 'The rules in force changed since this preview. Preview again, then stage it.', code: 'PREVIEW_AGAIN' },
+      },
+      after: stage,
+    },
+    {
+      view: 'editor', name: 'staged-change', title: 'Staged change (waiting for publish)', note: 'v2 staged from the preview: header status, the staged rules, what happens on publish.',
+      extension: editor(), storage: COACH_DISMISSED,
+      responses: { getPolicyState: ok(stagedState({ notPreviewed: 1 })), getDraftStatus: ok({ latestVersion: 2, staging: sv({ notPreviewed: 1 }) }) },
+    },
+    {
+      view: 'editor', name: 'staged-differs', title: 'Staged, published text differs', note: 'Page v5 published with other text: warning with "Preview again".',
+      extension: editor(), storage: COACH_DISMISSED,
+      responses: { getPolicyState: ok(stagedState({ publishedDiffers: 5 })), getDraftStatus: ok({ latestVersion: 2, staging: sv({ publishedDiffers: 5 }) }) },
+    },
+    {
+      view: 'editor', name: 'goes-live', title: 'Goes live (lozenge cross-fade)', note: 'Staged, then the publish lands: the poll reloads and the lozenge cross-fades Staged to Active.',
+      extension: editor(), storage: COACH_DISMISSED,
+      responses: {
+        getPolicyState: (_p, n) => ok(n === 0 ? stagedState() : liveState),
+        getDraftStatus: ok({ latestVersion: 2, staging: sv({ state: 'active', flagged: 3 }) }),
+      },
+      after: async () => {
+        await wait(5600);
+      },
+    },
+    {
+      view: 'byline', name: 'staged', title: 'Staged change', note: '"v2 staged · goes live on publish" with the Staged lozenge; a sentence not previewed.',
+      extension: byline(), responses: { getPolicyState: ok(stagedState({ notPreviewed: 1 })) },
+    },
+    {
+      view: 'byline', name: 'staged-differs', title: 'Published text differs', note: 'Warning and the primary "Preview again".',
+      extension: byline(), responses: { getPolicyState: ok(stagedState({ publishedDiffers: 5 })) },
+    },
+    {
+      view: 'byline', name: 'activated', title: 'Activated', note: '"v2 active · 3 requests flagged" with the Active lozenge.',
+      extension: byline(), responses: { getPolicyState: ok(liveState) },
+    },
+  ];
+}
 
 // ---------------- impact preview (Task 13)
 function previewScenarios(): Scenario[] {

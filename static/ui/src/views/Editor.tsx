@@ -16,15 +16,18 @@ import { LoadError } from '../components/LoadError';
 import { PolicyQuote, type QuoteItem } from '../components/PolicyQuote';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
+import { StagingStatus } from '../components/StagingStatus';
 import { Preview } from './Preview';
 import { plural, shortDate } from '../format';
 import { openPage, openRovo, setEditorView, type Host } from '../host';
 import {
   DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
 } from '../prefs';
-import type { Catalogs, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView } from '../types';
+import type { Catalogs, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
 
 const POLL_MS = 5000;
+/** A staged change is watched this long for its publish (the page event can take a few minutes to arrive). */
+const STAGED_WATCH_MS = 20 * 60_000;
 
 type FlagItem = { id: number; title: string; description: string };
 
@@ -157,6 +160,26 @@ export function Editor({ host }: { host: Host }) {
     }, POLL_MS);
     return () => window.clearInterval(t);
   }, [drafting, pageId, load, safe]);
+
+  // While a change is staged: the cheap status poll; one quiet reload when it goes live or the publish differs.
+  const staging = state?.staging ?? null;
+  const stagingKey = staging ? `${staging.version}|${staging.state}|${staging.publishedDiffers ?? ''}` : '';
+  useEffect(() => {
+    if (!pageId || !staging || staging.state !== 'staged') return;
+    const since = Date.now();
+    const t = window.setInterval(() => {
+      if (Date.now() - since > STAGED_WATCH_MS) return window.clearInterval(t);
+      void safe(api.getDraftStatus(pageId)).then((res) => {
+        const next = res.ok ? res.data.staging : undefined;
+        if (next === undefined) return;
+        const key = next ? `${next.version}|${next.state}|${next.publishedDiffers ?? ''}` : '';
+        if (key !== stagingKey) void load(true);
+      });
+    }, POLL_MS);
+    return () => window.clearInterval(t);
+    // restart only when the staging itself changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId, stagingKey]);
 
   const pushFlag = (title: string, description: string) => setFlags((f) => [{ id: ++flagId.current, title, description }, ...f]);
 
@@ -496,9 +519,34 @@ export function Editor({ host }: { host: Host }) {
     );
   }
 
+  const flagGroup = (
+    <FlagGroup onDismissed={(id) => setFlags((f) => f.filter((x) => x.id !== id))}>
+      {flags.map((f) => (
+        <AutoDismissFlag
+          key={f.id}
+          id={f.id}
+          icon={<StatusSuccessIcon label="Success" color={token('color.icon.success')} />}
+          title={f.title}
+          description={f.description}
+        />
+      ))}
+    </FlagGroup>
+  );
+  const onStaged = (r: StageResult) => {
+    if (r.activated) pushFlag(`v${r.version} is live`, `The page already had this text. ${plural(r.activated.flagged, 'open request')} flagged.`);
+    else pushFlag(`Staged v${r.version}`, 'It goes live when you publish the page.');
+    void load(true);
+  };
+
   if (mode === 'preview') {
-    return <Preview host={host} state={s} safe={safe} onBack={() => toMode('rules')} />;
+    return (
+      <>
+        <Preview host={host} state={s} safe={safe} onBack={() => toMode('rules')} onStaged={onStaged} />
+        {flagGroup}
+      </>
+    );
   }
+  const stagedNow = s.staging?.state === 'staged' ? s.staging : null;
 
   return (
     <main className="rb-editor">
@@ -513,9 +561,10 @@ export function Editor({ host }: { host: Host }) {
             {s.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
           <p className="rb-meta">
-            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version} draft: ` : ''}
+            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version} ${stagedNow ? 'staged' : 'draft'}: ` : ''}
             {s.coverage.text}
           </p>
+          {s.staging && <StagingStatus staging={s.staging} inRulebook />}
         </div>
         <div className="rb-row rb-header-actions">
           {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
@@ -542,7 +591,22 @@ export function Editor({ host }: { host: Host }) {
               </p>
             </SectionMessage>
           )}
-          {s.pageChanged && ruleCount > 0 && mode === 'rules' && (
+          {stagedNow && (
+            <SectionMessage
+              appearance={stagedNow.publishedDiffers !== undefined ? 'warning' : 'information'}
+              title={stagedNow.publishedDiffers !== undefined ? 'Published text differs from what you previewed' : `v${stagedNow.version} is staged`}
+              actions={s.canEdit && stagedNow.publishedDiffers !== undefined
+                ? [<SectionMessageAction key="again" onClick={() => toMode('preview')}>Preview again</SectionMessageAction>]
+                : undefined}
+            >
+              <p className="rb-p">
+                {stagedNow.publishedDiffers !== undefined
+                  ? `Page v${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} stays staged${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
+                  : `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.${stagedNow.openAffected ? ` Rulebook then comments on the ${plural(stagedNow.openAffected, 'open request')} the preview flagged.` : ''}`}
+              </p>
+            </SectionMessage>
+          )}
+          {!stagedNow && s.pageChanged && ruleCount > 0 && mode === 'rules' && (
             <SectionMessage
               appearance="information"
               title={`The page changed since v${s.policy?.latestVersion} was drafted`}
@@ -590,17 +654,7 @@ export function Editor({ host }: { host: Host }) {
         </div>
       </div>
 
-      <FlagGroup onDismissed={(id) => setFlags((f) => f.filter((x) => x.id !== id))}>
-        {flags.map((f) => (
-          <AutoDismissFlag
-            key={f.id}
-            id={f.id}
-            icon={<StatusSuccessIcon label="Success" color={token('color.icon.success')} />}
-            title={f.title}
-            description={f.description}
-          />
-        ))}
-      </FlagGroup>
+      {flagGroup}
     </main>
   );
 }

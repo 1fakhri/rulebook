@@ -9,6 +9,7 @@ import { NeedsAccess } from '../components/NeedsAccess';
 import { PolicyQuote } from '../components/PolicyQuote';
 import { RuleSentence } from '../components/RuleSentence';
 import { LinesSkeleton } from '../components/Skeleton';
+import { PUBLISHED_DIFFERS, StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
@@ -26,7 +27,8 @@ function metaLine(s: PolicyState): string {
   const p = s.policy;
   const parts: string[] = [];
   if (p?.activeVersion) parts.push(`v${p.activeVersion}`, `Active since ${shortDate(p.activeSince)}`);
-  if (p && p.latestVersion && p.latestVersion !== p.activeVersion && (s.rules.draft.length || s.rules.staged.length)) {
+  // A staged change says so on its own line (StagingStatus); a waiting draft is summarised here.
+  if (s.staging?.state !== 'staged' && p && p.latestVersion && p.latestVersion !== p.activeVersion && (s.rules.draft.length || s.rules.staged.length)) {
     const waiting = s.rules.draft.length + s.rules.staged.length;
     parts.push(p.activeVersion ? `v${p.latestVersion} draft: ${plural(waiting, 'rule')} to review` : `v${p.latestVersion} draft, not in force yet`);
   }
@@ -124,7 +126,13 @@ export function Byline({ host }: { host: Host }) {
   };
 
   const drafts = state.rules.draft.length;
-  const primary = !hasRules || (state.pageChanged && !state.draftPending)
+  const staged = state.staging?.state === 'staged' ? state.staging : null;
+  const differs = staged?.publishedDiffers !== undefined;
+  const primary = staged
+    ? differs && state.canEdit
+      ? { label: 'Preview again', run: () => toEditor({ view: 'preview' }), busy: 'open' as const }
+      : null
+    : !hasRules || (state.pageChanged && !state.draftPending)
     ? state.canEdit
       ? note?.kind === 'rovo-unavailable' && projectKey
         ? { label: 'Draft without Rovo', run: draftWithoutRovo, busy: 'fallback' as const }
@@ -149,7 +157,14 @@ export function Byline({ host }: { host: Host }) {
             {state.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
         )}
+        {state.staging && <StagingStatus staging={state.staging} />}
       </header>
+
+      {differs && staged && (
+        <SectionMessage appearance="warning" title={`v${staged.version} didn't go live with page v${staged.publishedDiffers}`}>
+          <p className="rb-p">{PUBLISHED_DIFFERS}</p>
+        </SectionMessage>
+      )}
 
       {hasRules ? (
         <ul className="rb-byline-rules" aria-label="Rules from this policy">
@@ -178,9 +193,9 @@ export function Byline({ host }: { host: Host }) {
       )}
 
       <p className="rb-meta">
-        {state.policy?.activeVersion && state.coverage.version && state.coverage.version !== state.policy.activeVersion ? `v${state.coverage.version} draft: ` : ''}
+        {state.policy?.activeVersion && state.coverage.version && state.coverage.version !== state.policy.activeVersion ? `v${state.coverage.version} ${staged ? 'staged' : 'draft'}: ` : ''}
         {state.coverage.text}
-        {state.pageChanged && hasRules ? ` · Page changed since v${state.policy?.latestVersion} was drafted` : ''}
+        {state.pageChanged && hasRules && !staged ? ` · Page changed since v${state.policy?.latestVersion} was drafted` : ''}
       </p>
 
       {note?.kind === 'rovo-opened' && (
