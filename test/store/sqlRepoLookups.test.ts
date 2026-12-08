@@ -38,9 +38,10 @@ describe('SqlRepo replays (Task 12)', () => {
   it('createReplay writes created_by and input_json; getReplay reads them back', async () => {
     await new SqlRepo(() => new Date('2026-12-01T00:00:00.000Z')).createReplay({
       id: 'rp1', policyId: 'p1', fromVersion: 2, draftHash: 'h', windowStart: 'a', windowEnd: 'b', createdBy: 'acc-lead', input: { jql: 'x' },
+      inputHash: 'HASH',
     });
-    expect(executed[0].query).toContain('created_by, input_json, updated_at');
-    expect(executed[0].params.slice(-3)).toEqual(['acc-lead', JSON.stringify({ jql: 'x' }), '2026-12-01T00:00:00.000Z']);
+    expect(executed[0].query).toContain('created_by, input_json, updated_at, input_hash');
+    expect(executed[0].params.slice(-4)).toEqual(['acc-lead', JSON.stringify({ jql: 'x' }), '2026-12-01T00:00:00.000Z', 'HASH']);
     selectRows = [{
       id: 'rp1', policy_id: 'p1', from_version: 2, draft_hash: 'h', window_start: 'a', window_end: 'b', status: 'queued', progress: 0,
       result_json: null, created_at: 'c', created_by: 'acc-lead', input_json: '{"jql":"x"}',
@@ -262,6 +263,21 @@ describe('SqlRepo validator lookups', () => {
     expect(executed[0].params).toEqual(['p1', 3]);
     selectRows = [];
     expect(await new SqlRepo().getVersion('p1', 9)).toBeNull();
+  });
+});
+
+describe('SqlRepo latestReplayFor (Task 13 fix round 1)', () => {
+  it("is one query on the caller and the input hash, newest first", async () => {
+    selectRows = [{
+      id: 'rp9', policy_id: 'p1', from_version: 1, draft_hash: 'h', window_start: 'a', window_end: 'b', status: 'done', progress: 100,
+      result_json: null, created_at: 'c', created_by: 'acc-lead', input_json: '{}', updated_at: 'u', input_hash: 'HASH',
+    }];
+    expect(await new SqlRepo().latestReplayFor('acc-lead', 'HASH')).toMatchObject({ id: 'rp9', inputHash: 'HASH', updatedAt: 'u' });
+    expect(executed[0]).toEqual({
+      query: 'SELECT * FROM replays WHERE created_by = ? AND input_hash = ? ORDER BY created_at DESC LIMIT 1', params: ['acc-lead', 'HASH'],
+    });
+    selectRows = [];
+    expect(await new SqlRepo().latestReplayFor('acc-lead', 'HASH')).toBeNull();
   });
 });
 

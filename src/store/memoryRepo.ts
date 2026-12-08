@@ -271,6 +271,11 @@ export class MemoryRepo implements Repo {
     this.replays.set(full.id, clone(full));
     return full;
   }
+  async latestReplayFor(createdBy: string, inputHash: string) {
+    const mine = [...this.replays.values()].filter((r) => r.createdBy === createdBy && r.inputHash === inputHash);
+    mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return mine[0] ? clone(mine[0]) : null;
+  }
   async updateReplay(id: string, patch: ReplayPatch) {
     const r = this.replays.get(id);
     if (!r) throw new StoreError('NOT_FOUND', `Replay ${id} not found`);

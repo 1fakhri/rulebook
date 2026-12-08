@@ -149,4 +149,9 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   UNIQUE KEY uq_feedback_account (account_id)
 )`,
   },
+  {
+    // What a replay previewed (page, text, rules in force, window), hashed: startReplay reuses a recent identical run.
+    name: 'v015_replay_input_hash',
+    statement: 'ALTER TABLE replays ADD COLUMN input_hash VARCHAR(64) NULL',
+  },
 ];

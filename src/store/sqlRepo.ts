@@ -84,6 +84,7 @@ function toReplay(r: Row): Replay {
     ...(r.created_by != null ? { createdBy: String(r.created_by) } : {}),
     ...(r.input_json != null ? { input: parse(r.input_json) } : {}),
     ...(r.updated_at != null ? { updatedAt: String(r.updated_at) } : {}),
+    ...(r.input_hash != null ? { inputHash: String(r.input_hash) } : {}),
   };
 }
 
@@ -387,12 +388,17 @@ export class SqlRepo implements Repo {
     const full: Replay = { status: 'queued', progress: 0, createdAt: this.now().toISOString(), ...r };
     await q(
       `INSERT INTO replays (id, policy_id, from_version, draft_hash, window_start, window_end, status, progress,
-         result_json, created_at, created_by, input_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         result_json, created_at, created_by, input_json, updated_at, input_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       full.id, full.policyId, full.fromVersion, full.draftHash, full.windowStart, full.windowEnd, full.status,
       full.progress, full.result === undefined ? null : JSON.stringify(full.result), full.createdAt,
-      nn(full.createdBy), full.input === undefined ? null : JSON.stringify(full.input), full.createdAt,
+      nn(full.createdBy), full.input === undefined ? null : JSON.stringify(full.input), full.createdAt, nn(full.inputHash),
     );
     return { ...full, updatedAt: full.createdAt };
+  }
+
+  async latestReplayFor(createdBy: string, inputHash: string) {
+    const rows = await q('SELECT * FROM replays WHERE created_by = ? AND input_hash = ? ORDER BY created_at DESC LIMIT 1', createdBy, inputHash);
+    return rows[0] ? toReplay(rows[0]) : null;
   }
 
   async updateReplay(id: string, patch: ReplayPatch) {

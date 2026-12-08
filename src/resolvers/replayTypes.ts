@@ -51,6 +51,8 @@ export type StartReplayResult = {
   notPreviewed: ReplayNotPreviewed[];
   /** Plain notes ("Open requests created more than 90 days ago aren't previewed."). */
   notes: string[];
+  /** An identical recent replay of this caller was returned instead of starting a new one (no limiter point, no push). */
+  reused?: boolean;
 };
 
 export type ReplayFailure = { keys: string[]; reason: string };

@@ -113,6 +113,8 @@ export type Replay = {
   input?: unknown;
   /** Last write (create, progress, status; v013). Absent on older rows: createdAt stands in. */
   updatedAt?: string;
+  /** Hash of what was previewed (page, text, rules in force, window; v015), for reuse by startReplay. */
+  inputHash?: string;
 };
 /** The preview feedback prompt's answer ('dismissed': closed without answering; never shown again either way). */
 export type FeedbackAnswer = 'yes' | 'no' | 'not_sure' | 'dismissed';
@@ -204,6 +206,8 @@ export interface Repo {
    * Returns false when the replay is missing, finished, or running and fresh (another run owns it).
    */
   claimReplay(id: string, staleBefore: string): Promise<boolean>;
+  /** The caller's newest replay with this input hash (any status), or null. */
+  latestReplayFor(createdBy: string, inputHash: string): Promise<Replay | null>;
   /** One row per project_key: re-recording updates pageId/details and keeps the original id and createdAt. */
   recordSample(s: NewSample): Promise<SampleSetup>;
   /** Latest sample setup (optionally for one project). */

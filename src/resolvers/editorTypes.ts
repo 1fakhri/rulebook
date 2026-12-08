@@ -86,7 +86,9 @@ export type RulePatch = {
 };
 
 export type FieldError = { path: string; message: string };
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[] };
+/** Refusals the UI acts on, by code (the message is for people and may change). */
+export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED';
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode };
 
 /** `staged`: rules approved by this call; `activated`: of those, live now (0 when they wait for the page publish). */
 export type ApproveResult = { staged: number; activated: number; activatesOnPublish: boolean };

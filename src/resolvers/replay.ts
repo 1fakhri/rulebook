@@ -11,7 +11,7 @@ import { readPage, type Input } from '../rovo/actions';
 import { planReplayRules } from '../rules/replayPlan';
 import { AuthzError, callerFrom } from '../security/authz';
 import { REFUSED } from '../security/limits';
-import { DEFAULT_REPLAY_RETENTION_DAYS, newId } from '../store/repo';
+import { DEFAULT_REPLAY_RETENTION_DAYS, newId, type Replay } from '../store/repo';
 import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
 import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from './replayTypes';
 
@@ -96,6 +96,28 @@ const ruleHash = (rules: Rule[]) =>
     .update(JSON.stringify(rules.map(({ id: _id, policyId: _p, version: _v, status: _s, ...r }) => r)))
     .digest('hex');
 
+/** Done replays are reused this long after their last write; a queued or running one while it isn't stale. */
+export const REUSE_DONE_MS = 15 * 60_000;
+
+/** What was previewed: the page, its sentences (sorted, normalised: moving a sentence changes nothing), the rules in
+ * force and the window. */
+export function replayInputHash(pageId: string, windowDays: number, sentences: Sentence[], active: Rule[]): string {
+  const texts = sentences.map((s) => s.text.toLowerCase().replace(/\s+/g, ' ').trim()).sort();
+  return createHash('sha256').update(JSON.stringify({ pageId, windowDays, texts, rules: ruleHash(active) })).digest('hex');
+}
+
+function reusedResult(prior: Replay, now: number): StartReplayResult | null {
+  const last = Date.parse(prior.updatedAt ?? prior.createdAt);
+  const live = (prior.status === 'queued' || prior.status === 'running') && last >= now - STALE_MS;
+  const fresh = prior.status === 'done' && last >= now - REUSE_DONE_MS;
+  const i = prior.input as Partial<ReplayInput> | undefined;
+  if (!(live || fresh) || !i || typeof i.windowDays !== 'number') return null;
+  return {
+    replayId: prior.id, expected: i.expected ?? 0, windowDays: i.windowDays, windowStart: prior.windowStart, windowEnd: prior.windowEnd,
+    sentences: i.sentences ?? [], notPreviewed: i.notPreviewed ?? [], notes: i.notes ?? [], reused: true,
+  };
+}
+
 export async function startReplay(input: Input, context: unknown, deps: ReplayDeps): Promise<StartReplayResult> {
   callerFrom(context as Record<string, any>);
   const windowDays = windowDaysOf(input);
@@ -105,6 +127,13 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
   const sentences = proposed ?? (input?.draft === true ? await draftSentences(deps, o.pageId) : (await readPage(deps, o.pageId)).sentences);
   const active = (await deps.repo.listRules(o.policy.id, 'active')).map(stripMeta);
   const activeVersion = active.length ? Math.max(...active.map((r) => r.version)) : null;
+
+  // Reuse: the caller's identical recent replay (same page, same text, same rules in force, same window) is returned
+  // as it is, before any count, limiter point or push. Running and fresh, or done within REUSE_DONE_MS.
+  const inputHash = replayInputHash(o.pageId, windowDays, sentences, active);
+  const prior = await deps.repo.latestReplayFor(o.caller.accountId, inputHash);
+  const reused = prior ? reusedResult(prior, deps.now().getTime()) : null;
+  if (reused) return reused;
   const base = activeVersion ? asSentences((await deps.repo.getVersion(o.policy.id, activeVersion))?.sentences ?? []) : [];
   const projectKey = o.policy.projectKey;
   const [fields, transitions, issueTypes, groups] = await Promise.all([
@@ -122,9 +151,9 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
   const openSince = new Date(end.getTime() - OPEN_DAYS * 86_400_000).toISOString();
   const statuses = [...new Set([...plan.oldRules, ...plan.newRules].map((r) => r.scope.toStatusId))];
   const past = await deps.countIssues(pastJql(projectKey, statuses, windowStart));
-  if (past > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW);
+  if (past > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW, 'NARROW_WINDOW');
   const open = await deps.countIssues(openJql(projectKey, statuses, openSince));
-  if (open > MAX_REPLAY_ISSUES) throw new EditorInputError(TOO_MANY_OPEN);
+  if (open > MAX_REPLAY_ISSUES) throw new EditorInputError(TOO_MANY_OPEN, 'TOO_MANY_OPEN');
   // Only say older open requests were skipped when there are some (one cheap count; best-effort).
   const older = await deps.countIssues(olderOpenJql(projectKey, statuses, openSince)).catch(() => 0);
   const notes = older > 0 ? [OLDER_OPEN_NOTE] : [];
@@ -144,7 +173,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
     await deps.repo.purgeReplays().catch(() => 0);
     await deps.repo.createReplay({
       id: replayId, policyId: o.policy.id, fromVersion: activeVersion ?? 0, draftHash: ruleHash(plan.newRules),
-      windowStart, windowEnd, createdBy: o.caller.accountId, input: replayInput,
+      windowStart, windowEnd, createdBy: o.caller.accountId, input: replayInput, inputHash,
     });
     try {
       await deps.pushReplay(replayId);
@@ -184,7 +213,7 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
   const policy = await deps.repo.getPolicy(replay.policyId);
   if (!policy || !(await deps.canViewPage(policy.pageId).catch(() => false))) throw new AuthzError();
   const now = deps.now().getTime();
-  if (Date.parse(replay.createdAt) < now - DEFAULT_REPLAY_RETENTION_DAYS * 86_400_000) throw new EditorInputError(PREVIEW_EXPIRED);
+  if (Date.parse(replay.createdAt) < now - DEFAULT_REPLAY_RETENTION_DAYS * 86_400_000) throw new EditorInputError(PREVIEW_EXPIRED, 'PREVIEW_EXPIRED');
   const stored = (replay.input ?? {}) as Partial<ReplayInput>;
   const view: ReplayView = {
     replayId,

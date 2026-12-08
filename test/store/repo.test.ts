@@ -208,6 +208,21 @@ describe('fix round 1 semantics (MemoryRepo; SqlRepo shares the helpers and mirr
   });
 });
 
+describe('latestReplayFor (Task 13 fix round 1)', () => {
+  it("returns the caller's newest replay with that input hash, never another user's", async () => {
+    const repo = new MemoryRepo(() => new Date('2026-12-07T10:00:00.000Z'));
+    const mk = (id: string, createdBy: string, inputHash: string, createdAt: string) =>
+      repo.createReplay({ id, policyId: 'p1', fromVersion: 1, draftHash: 'h', windowStart: 'a', windowEnd: 'b', createdBy, inputHash, createdAt });
+    await mk('old', 'acc-1', 'H', '2026-12-07T09:00:00.000Z');
+    await mk('new', 'acc-1', 'H', '2026-12-07T09:30:00.000Z');
+    await mk('other', 'acc-2', 'H', '2026-12-07T09:45:00.000Z');
+    await mk('diff', 'acc-1', 'G', '2026-12-07T09:50:00.000Z');
+    expect((await repo.latestReplayFor('acc-1', 'H'))?.id).toBe('new');
+    expect((await repo.latestReplayFor('acc-2', 'H'))?.id).toBe('other');
+    expect(await repo.latestReplayFor('acc-3', 'H')).toBeNull();
+  });
+});
+
 describe('migrations', () => {
   it('are a list of CREATE TABLE statements covering all 8 tables, then ADD COLUMN migrations, then the feedback table', () => {
     const creates = MIGRATIONS.filter((m) => !m.statement.startsWith('ALTER TABLE'));
@@ -224,8 +239,9 @@ describe('migrations', () => {
     const alters = MIGRATIONS.slice(7, 13);
     expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source', 'v011_replay_created_by', 'v012_replay_input', 'v013_replay_updated_at']);
     // Task 13: a new table, appended as its own migration.
-    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback']);
+    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback', 'v015_replay_input_hash']);
     expect(MIGRATIONS[13].statement).toContain('UNIQUE KEY uq_feedback_account (account_id)');
+    expect(MIGRATIONS[14].statement).toBe('ALTER TABLE replays ADD COLUMN input_hash VARCHAR(64) NULL');
     for (const m of alters) {
       expect(m.statement).toMatch(/^ALTER TABLE \w+ ADD COLUMN \w+ [A-Z]+(\(\d+\))? NULL$/);
     }

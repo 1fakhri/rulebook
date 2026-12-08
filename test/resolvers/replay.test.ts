@@ -5,7 +5,7 @@ import { splitSentences } from '../../src/domain/sentences';
 import type { PageStorage } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
 import type { ReplayInput, StoredReplayResult } from '../../src/queue/replayConsumer';
-import { fallbackCandidates } from '../../src/resolvers/editor';
+import { editorResolver, fallbackCandidates } from '../../src/resolvers/editor';
 import {
   NARROW_WINDOW, PREVIEW_EXPIRED, PREVIEW_STALE, PROPOSED_TOO_LONG, START_FAILED, TOO_MANY_OPEN, getReplay, startReplay, type ReplayDeps,
 } from '../../src/resolvers/replay';
@@ -194,8 +194,77 @@ describe('startReplay', () => {
 
   it('counts a started replay against the 6/user/hour limit', async () => {
     const { deps } = await setup();
-    for (let i = 0; i < 6; i++) await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
-    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(LimitError);
+    // distinct windows: each is a new replay (an identical one would be reused)
+    for (let i = 0; i < 6; i++) await startReplay({ pageId: PAGE_ID, draft: true, windowDays: i + 1 }, CONTEXT, deps);
+    await expect(startReplay({ pageId: PAGE_ID, draft: true, windowDays: 7 }, CONTEXT, deps)).rejects.toThrow(LimitError);
+  });
+
+  describe('reuse (fix round 1)', () => {
+    const at = (ms: number) => () => new Date(Date.parse(NOW) + ms);
+    const probe = (repo: MemoryRepo) => repo.reserveLimit(`replay:user:${LEAD}`, '2026-12-07T10:00:00.000Z');
+
+    it('reopening the same preview returns the running replay: no count, no limiter point, no push', async () => {
+      const { repo, deps, order, pushed } = await setup();
+      const first = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+      order.length = 0;
+      const again = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, { ...deps, now: at(5 * 60_000) });
+      expect(again).toEqual({ ...first, reused: true });
+      expect(first.reused).toBeUndefined();
+      expect(order).toEqual(['editPage', 'projectAdmin']); // no count, no guarded:replay, no push
+      expect(pushed).toEqual([first.replayId]);
+      expect(await probe(repo)).toBe(2); // the first start's point + this probe
+    });
+
+    it('the same text as a proposed edit of the draft is the same input; a different window or text is a new replay', async () => {
+      const { deps, pushed } = await setup();
+      const first = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+      const sameText = splitSentences(EDITED).map((x) => x.text).join('\n');
+      expect((await startReplay({ pageId: PAGE_ID, proposedText: sameText }, CONTEXT, deps)).replayId).toBe(first.replayId);
+      const week = await startReplay({ pageId: PAGE_ID, draft: true, windowDays: 7 }, CONTEXT, deps);
+      expect(week.replayId).not.toBe(first.replayId);
+      expect(week.reused).toBeUndefined();
+      const other = await startReplay({ pageId: PAGE_ID, proposedText: sameText.replace('$300', '$250') }, CONTEXT, deps);
+      expect(other.replayId).not.toBe(first.replayId);
+      expect(pushed).toHaveLength(3);
+      // another user never gets this caller's replay
+      const lead2 = await startReplay({ pageId: PAGE_ID, draft: true }, { ...CONTEXT, accountId: 'acc-2' }, deps);
+      expect(lead2.replayId).not.toBe(first.replayId);
+    });
+
+    it('a done replay is reused for 15 minutes, then a new one starts; a failed or stale one is never reused', async () => {
+      const { repo, deps } = await setup();
+      const first = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+      await repo.updateReplay(first.replayId, { status: 'done', progress: 100, result: { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 1 } });
+      expect((await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, { ...deps, now: at(14 * 60_000) })).replayId).toBe(first.replayId);
+      const later = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, { ...deps, now: at(16 * 60_000) });
+      expect(later.replayId).not.toBe(first.replayId);
+      expect(later.reused).toBeUndefined();
+
+      const f = await setup();
+      const failed = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, f.deps);
+      await f.repo.updateReplay(failed.replayId, { status: 'failed' });
+      expect((await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, f.deps)).replayId).not.toBe(failed.replayId);
+
+      const st = await setup();
+      const stale = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, st.deps);
+      expect((await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, { ...st.deps, now: at(17 * 60_000) })).replayId).not.toBe(stale.replayId);
+    });
+
+    it('refusals the UI acts on carry a typed code', async () => {
+      const narrow = await setup({ count: 1001 });
+      expect(await editorResolver(startReplay, () => narrow.deps)({ payload: { pageId: PAGE_ID, draft: true }, context: CONTEXT }))
+        .toEqual({ ok: false, error: NARROW_WINDOW, code: 'NARROW_WINDOW' });
+      const open = await setup({ open: 1001 });
+      expect(await editorResolver(startReplay, () => open.deps)({ payload: { pageId: PAGE_ID, draft: true }, context: CONTEXT }))
+        .toEqual({ ok: false, error: TOO_MANY_OPEN, code: 'TOO_MANY_OPEN' });
+      const { deps } = await setup();
+      const r = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+      expect(await editorResolver(getReplay, () => ({ ...deps, now: at(15 * 86_400_000) }))({ payload: { replayId: r.replayId }, context: CONTEXT }))
+        .toEqual({ ok: false, error: PREVIEW_EXPIRED, code: 'PREVIEW_EXPIRED' });
+      // other refusals keep no code
+      expect(await editorResolver(startReplay, () => deps)({ payload: { pageId: PAGE_ID, windowDays: 0 }, context: CONTEXT }))
+        .toEqual({ ok: false, error: 'Choose a window between 1 and 90 days.' });
+    });
   });
 
   it('uses proposedText when given, and rejects text over 60 KB or 200 sentences (never truncates)', async () => {

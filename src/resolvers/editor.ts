@@ -10,7 +10,7 @@ import { AuthzError, callerFrom, isConsentError, type Caller } from '../security
 import { LimitError } from '../security/limits';
 import { StoreError, type Policy, type StoredRule } from '../store/repo';
 import type {
-  AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView,
+  RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView,
 } from './editorTypes';
 
 /**
@@ -29,7 +29,8 @@ export type EditorDeps = RovoDeps & {
 
 /** A refusal whose message is safe to show as is. */
 export class EditorInputError extends Error {
-  constructor(message: string) {
+  /** A stable code for refusals the UI acts on (it matches codes, never message text). */
+  constructor(message: string, public readonly code?: RefusalCode) {
     super(message);
     this.name = 'EditorInputError';
   }
@@ -393,6 +394,7 @@ export function editorResolver<T, D extends EditorDeps = EditorDeps>(
       if (e instanceof RuleEditError) {
         return { ok: false, error: e.message, fieldErrors: e.problems.map((p): FieldError => ({ path: p.path, message: p.message })) };
       }
+      if (e instanceof EditorInputError && e.code) return { ok: false, error: e.message, code: e.code };
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
       if (e instanceof StoreError && e.code === 'RULE_CAP') return { ok: false, error: e.message };
       console.error(`editor resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
