@@ -154,4 +154,41 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v015_replay_input_hash',
     statement: 'ALTER TABLE replays ADD COLUMN input_hash VARCHAR(64) NULL',
   },
+  {
+    // Stage -> publish (Task 14): one row per "Stage change". expected_json is the previewed text as its ordered
+    // sentence ids; the rules go live only when the page is published with exactly that text. open_affected_json is
+    // copied from the replay (replays are purged after 14 days; a staging may wait longer).
+    name: 'v016_stagings',
+    statement: `CREATE TABLE IF NOT EXISTS stagings (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  policy_id VARCHAR(64) NOT NULL,
+  version INT NOT NULL,
+  replay_id VARCHAR(64) NULL,
+  staged_by VARCHAR(128) NOT NULL,
+  staged_at VARCHAR(32) NOT NULL,
+  base_page_version INT NOT NULL,
+  expected_json LONGTEXT NOT NULL,
+  open_affected_json LONGTEXT NOT NULL,
+  changed_rule_ids_json LONGTEXT NOT NULL,
+  not_previewed_json LONGTEXT NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  published_differs INT NULL,
+  activated_page_version INT NULL,
+  activated_at VARCHAR(32) NULL,
+  flagged INT NULL,
+  KEY ix_stagings_policy (policy_id, staged_at)
+)`,
+  },
+  {
+    // One row per (policy version, issue) Rulebook flagged after an activation: the primary key makes "one comment
+    // per issue and version" a property of the store, so a redelivered page event never comments twice.
+    name: 'v017_notices',
+    statement: `CREATE TABLE IF NOT EXISTS notices (
+  policy_id VARCHAR(64) NOT NULL,
+  version INT NOT NULL,
+  issue_key VARCHAR(64) NOT NULL,
+  created_at VARCHAR(32) NOT NULL,
+  PRIMARY KEY (policy_id, version, issue_key)
+)`,
+  },
 ];

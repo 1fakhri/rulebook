@@ -224,7 +224,7 @@ describe('latestReplayFor (Task 13 fix round 1)', () => {
 });
 
 describe('migrations', () => {
-  it('are a list of CREATE TABLE statements covering all 8 tables, then ADD COLUMN migrations, then the feedback table', () => {
+  it('are a list of CREATE TABLE statements covering all 10 tables, then ADD COLUMN migrations, then the feedback table', () => {
     const creates = MIGRATIONS.filter((m) => !m.statement.startsWith('ALTER TABLE'));
     const tables = creates.map((m) => {
       const match = /^CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*)\)$/.exec(m.statement.trim());
@@ -232,14 +232,16 @@ describe('migrations', () => {
       expect(m.statement.includes(';'), m.name).toBe(false);
       return match![1];
     });
-    expect(tables.sort()).toEqual(['decisions', 'feedback', 'limits', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups']);
+    expect(tables.sort()).toEqual(['decisions', 'feedback', 'limits', 'notices', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups', 'stagings']);
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
     // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
     expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
     const alters = MIGRATIONS.slice(7, 13);
     expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source', 'v011_replay_created_by', 'v012_replay_input', 'v013_replay_updated_at']);
     // Task 13: a new table, appended as its own migration.
-    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback', 'v015_replay_input_hash']);
+    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices']);
+    // Task 14: one notice per (policy, version, issue) is the primary key, so a redelivered event can't comment twice.
+    expect(MIGRATIONS[16].statement).toContain('PRIMARY KEY (policy_id, version, issue_key)');
     expect(MIGRATIONS[13].statement).toContain('UNIQUE KEY uq_feedback_account (account_id)');
     expect(MIGRATIONS[14].statement).toBe('ALTER TABLE replays ADD COLUMN input_hash VARCHAR(64) NULL');
     for (const m of alters) {

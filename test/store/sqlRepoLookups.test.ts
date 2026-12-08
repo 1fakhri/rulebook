@@ -305,3 +305,63 @@ describe('SqlRepo feedback (Task 13)', () => {
     expect(executed[2].query).toBe("SELECT COUNT(*) AS n FROM feedback WHERE answer <> 'dismissed'");
   });
 });
+
+describe('SqlRepo stagings, notices and purges (Task 14)', () => {
+  const staging = {
+    id: 'st1', policyId: 'p1', version: 2, replayId: 'rp1', stagedBy: 'acc-lead', stagedAt: '2026-12-07T10:00:00.000Z', basePageVersion: 3,
+    expected: ['s1', 's2'], openAffected: ['RFS-1'], changedRuleIds: ['r9'], notPreviewed: [{ text: '"x"', reason: 'y' }], status: 'staged' as const,
+  };
+
+  it('createStaging writes every column; latestStaging reads the newest back', async () => {
+    await new SqlRepo().createStaging(staging);
+    expect(executed[0].query).toContain('INSERT INTO stagings');
+    expect(executed[0].params).toEqual([
+      'st1', 'p1', 2, 'rp1', 'acc-lead', '2026-12-07T10:00:00.000Z', 3, '["s1","s2"]', '["RFS-1"]', '["r9"]', JSON.stringify(staging.notPreviewed), 'staged',
+      null, null, null, null,
+    ]);
+    selectRows = [{
+      id: 'st1', policy_id: 'p1', version: 2, replay_id: 'rp1', staged_by: 'acc-lead', staged_at: 'a', base_page_version: 3, expected_json: '["s1"]',
+      open_affected_json: '["RFS-1"]', changed_rule_ids_json: '[]', not_previewed_json: '[]', status: 'active', published_differs: null,
+      activated_page_version: 4, activated_at: 'b', flagged: 1,
+    }];
+    const got = await new SqlRepo().latestStaging('p1');
+    expect(executed[1].query).toContain('ORDER BY staged_at DESC');
+    expect(got).toMatchObject({ id: 'st1', version: 2, expected: ['s1'], openAffected: ['RFS-1'], status: 'active', activatedPageVersion: 4, flagged: 1 });
+    expect(got).not.toHaveProperty('publishedDiffers');
+  });
+
+  it('state changes are conditional single statements', async () => {
+    const repo = new SqlRepo();
+    await repo.markPublishedDiffers('st1', 4);
+    expect(executed[0].query).toContain("WHERE id = ? AND status = 'staged'");
+    affected = 0;
+    expect(await repo.markStagingActive('st1', 5, 'now')).toBe(false);
+    affected = 1;
+    expect(await repo.markStagingActive('st1', 5, 'now')).toBe(true);
+    expect(executed[1].query).toContain("SET status = 'active'");
+    expect(executed[1].query).toContain("AND status = 'staged'");
+    await repo.supersedeStagings('p1');
+    expect(executed[3].query).toBe("UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged'");
+    await repo.retireStagedRules('p1');
+    expect(executed[4].query).toBe("UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged'");
+  });
+
+  it('claimNotice is INSERT IGNORE on the primary key: true only when a row went in', async () => {
+    const repo = new SqlRepo(() => new Date('2026-12-07T10:00:00.000Z'));
+    expect(await repo.claimNotice('p1', 2, 'RFS-1')).toBe(true);
+    expect(executed[0].query).toContain('INSERT IGNORE INTO notices');
+    expect(executed[0].params).toEqual(['p1', 2, 'RFS-1', '2026-12-07T10:00:00.000Z']);
+    affected = 0;
+    expect(await repo.claimNotice('p1', 2, 'RFS-1')).toBe(false);
+    await repo.releaseNotice('p1', 2, 'RFS-1');
+    expect(executed[2].query).toBe('DELETE FROM notices WHERE policy_id = ? AND version = ? AND issue_key = ?');
+  });
+
+  it('purgeLimits deletes counters whose window started before the cutoff', async () => {
+    affected = 7;
+    const n = await new SqlRepo(() => new Date('2026-12-07T10:00:00.000Z')).purgeLimits(2);
+    expect(n).toBe(7);
+    expect(executed[0].query).toBe('DELETE FROM limits WHERE window_start < ?');
+    expect(executed[0].params).toEqual(['2026-12-05T10:00:00.000Z']);
+  });
+});

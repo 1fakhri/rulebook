@@ -3,7 +3,7 @@ import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
-  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
+  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
 } from './repo';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -18,6 +18,8 @@ export class MemoryRepo implements Repo {
   private samples: SampleSetup[] = [];
   private limits = new Map<string, number>();
   private feedback: Feedback[] = [];
+  private stagings: Staging[] = [];
+  private notices = new Set<string>();
   constructor(private now: Clock = () => new Date()) {}
 
   async upsertPolicy(p: Policy) {
@@ -335,6 +337,73 @@ export class MemoryRepo implements Repo {
     const k = `${bucket}|${windowStart}`;
     const n = this.limits.get(k);
     if (n !== undefined) this.limits.set(k, Math.max(n - 1, 0));
+  }
+  async createStaging(st: Staging) {
+    if (this.stagings.some((x) => x.id === st.id)) throw new StoreError('DUPLICATE', `Staging ${st.id} already exists`);
+    this.stagings.push(clone(st));
+  }
+  async latestStaging(policyId: string) {
+    const mine = this.stagings.filter((x) => x.policyId === policyId);
+    mine.sort((a, b) => (a.stagedAt < b.stagedAt ? 1 : a.stagedAt > b.stagedAt ? -1 : b.version - a.version));
+    return mine[0] ? clone(mine[0]) : null;
+  }
+  async supersedeStagings(policyId: string) {
+    let n = 0;
+    for (const x of this.stagings) {
+      if (x.policyId === policyId && x.status === 'staged') {
+        x.status = 'superseded';
+        n++;
+      }
+    }
+    return n;
+  }
+  async markPublishedDiffers(id: string, pageVersion: number) {
+    const x = this.stagings.find((y) => y.id === id && y.status === 'staged');
+    if (x) x.publishedDiffers = pageVersion;
+  }
+  async markStagingActive(id: string, pageVersion: number, at: string) {
+    const x = this.stagings.find((y) => y.id === id && y.status === 'staged');
+    if (!x) return false;
+    Object.assign(x, { status: 'active', activatedPageVersion: pageVersion, activatedAt: at });
+    return true;
+  }
+  async setStagingFlagged(id: string, flagged: number) {
+    const x = this.stagings.find((y) => y.id === id);
+    if (x) x.flagged = flagged;
+  }
+  async retireStagedRules(policyId: string) {
+    let n = 0;
+    for (const x of this.entriesOf(policyId)) {
+      if (x.r.status !== 'staged') continue;
+      this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
+      n++;
+    }
+    return n;
+  }
+  async claimNotice(policyId: string, version: number, issueKey: string) {
+    const k = `${policyId}|${version}|${issueKey}`;
+    if (this.notices.has(k)) return false;
+    this.notices.add(k);
+    return true;
+  }
+  async releaseNotice(policyId: string, version: number, issueKey: string) {
+    this.notices.delete(`${policyId}|${version}|${issueKey}`);
+  }
+  async purgeLimits(olderThanDays: number) {
+    const cut = cutoffIso(this.now(), olderThanDays);
+    let n = 0;
+    for (const k of [...this.limits.keys()]) {
+      const windowStart = k.slice(k.lastIndexOf('|') + 1);
+      if (windowStart < cut) {
+        this.limits.delete(k);
+        n++;
+      }
+    }
+    return n;
+  }
+  /** Test helper: the limiter counters as `bucket|windowStart` keys. */
+  limitKeys(): string[] {
+    return [...this.limits.keys()];
   }
   async saveFeedback(f: Feedback) {
     if (this.feedback.some((x) => x.accountId === f.accountId)) return false;

@@ -5,7 +5,7 @@ import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
-  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type StoredDecision, type StoredRule,
+  type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
 } from './repo';
 
 /**
@@ -85,6 +85,25 @@ function toReplay(r: Row): Replay {
     ...(r.input_json != null ? { input: parse(r.input_json) } : {}),
     ...(r.updated_at != null ? { updatedAt: String(r.updated_at) } : {}),
     ...(r.input_hash != null ? { inputHash: String(r.input_hash) } : {}),
+  };
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+function toStaging(r: Row): Staging {
+  const np = parse(r.not_previewed_json);
+  return {
+    id: String(r.id), policyId: String(r.policy_id), version: Number(r.version), stagedBy: String(r.staged_by),
+    stagedAt: String(r.staged_at), basePageVersion: Number(r.base_page_version),
+    expected: strings(parse(r.expected_json)), openAffected: strings(parse(r.open_affected_json)),
+    changedRuleIds: strings(parse(r.changed_rule_ids_json)),
+    notPreviewed: Array.isArray(np) ? np.filter((x) => x && typeof x.text === 'string' && typeof x.reason === 'string') : [],
+    status: r.status,
+    ...(r.replay_id != null ? { replayId: String(r.replay_id) } : {}),
+    ...(r.published_differs != null ? { publishedDiffers: Number(r.published_differs) } : {}),
+    ...(r.activated_page_version != null ? { activatedPageVersion: Number(r.activated_page_version) } : {}),
+    ...(r.activated_at != null ? { activatedAt: String(r.activated_at) } : {}),
+    ...(r.flagged != null ? { flagged: Number(r.flagged) } : {}),
   };
 }
 
@@ -482,6 +501,64 @@ export class SqlRepo implements Repo {
 
   async refundLimit(bucket: string, windowStart: string) {
     await q('UPDATE limits SET `count` = GREATEST(`count` - 1, 0) WHERE bucket = ? AND window_start = ?', bucket, windowStart);
+  }
+
+  async createStaging(st: Staging) {
+    await q(
+      `INSERT INTO stagings (id, policy_id, version, replay_id, staged_by, staged_at, base_page_version, expected_json,
+         open_affected_json, changed_rule_ids_json, not_previewed_json, status, published_differs, activated_page_version,
+         activated_at, flagged)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      st.id, st.policyId, st.version, nn(st.replayId), st.stagedBy, st.stagedAt, st.basePageVersion, JSON.stringify(st.expected),
+      JSON.stringify(st.openAffected), JSON.stringify(st.changedRuleIds), JSON.stringify(st.notPreviewed), st.status,
+      nn(st.publishedDiffers), nn(st.activatedPageVersion), nn(st.activatedAt), nn(st.flagged),
+    );
+  }
+
+  async latestStaging(policyId: string) {
+    const rows = await q('SELECT * FROM stagings WHERE policy_id = ? ORDER BY staged_at DESC, version DESC LIMIT 1', policyId);
+    return rows[0] ? toStaging(rows[0]) : null;
+  }
+
+  async supersedeStagings(policyId: string) {
+    return exec("UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged'", policyId);
+  }
+
+  async markPublishedDiffers(id: string, pageVersion: number) {
+    await exec("UPDATE stagings SET published_differs = ? WHERE id = ? AND status = 'staged'", pageVersion, id);
+  }
+
+  async markStagingActive(id: string, pageVersion: number, at: string) {
+    const n = await exec(
+      "UPDATE stagings SET status = 'active', activated_page_version = ?, activated_at = ? WHERE id = ? AND status = 'staged'",
+      pageVersion, at, id,
+    );
+    return n > 0;
+  }
+
+  async setStagingFlagged(id: string, flagged: number) {
+    await exec('UPDATE stagings SET flagged = ? WHERE id = ?', flagged, id);
+  }
+
+  async retireStagedRules(policyId: string) {
+    return exec("UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged'", policyId);
+  }
+
+  /** INSERT IGNORE on the (policy, version, issue) primary key: only the first claim inserts a row. */
+  async claimNotice(policyId: string, version: number, issueKey: string) {
+    const n = await exec(
+      'INSERT IGNORE INTO notices (policy_id, version, issue_key, created_at) VALUES (?, ?, ?, ?)',
+      policyId, version, issueKey, this.now().toISOString(),
+    );
+    return n > 0;
+  }
+
+  async releaseNotice(policyId: string, version: number, issueKey: string) {
+    await exec('DELETE FROM notices WHERE policy_id = ? AND version = ? AND issue_key = ?', policyId, version, issueKey);
+  }
+
+  async purgeLimits(olderThanDays: number) {
+    return exec('DELETE FROM limits WHERE window_start < ?', cutoffIso(this.now(), olderThanDays));
   }
 
   /** INSERT IGNORE on the UNIQUE account_id: a second answer from the same account changes nothing (affected 0). */

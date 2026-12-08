@@ -127,6 +127,39 @@ export type Feedback = {
   mayQuote: boolean;
   createdAt: string;
 };
+/**
+ * One "Stage change" (Task 14). `staged` waits for the page to be published with exactly `expected` (the previewed
+ * text's ordered sentence ids); `active` once it went live; `superseded` when a later staging replaced it.
+ */
+export type StagingStatus = 'staged' | 'active' | 'superseded';
+export type Staging = {
+  id: string;
+  policyId: string;
+  /** The policy version the staged rules carry. Its policy_versions row has page_version 0 until the publish. */
+  version: number;
+  /** The replay that previewed it (for the record; openAffected is copied below). */
+  replayId?: string;
+  stagedBy: string;
+  stagedAt: string;
+  /** The published page version when it was staged: only a later published version can activate it. */
+  basePageVersion: number;
+  /** Ordered sentence ids of the previewed text ("the expected published text"). */
+  expected: string[];
+  /** Open requests the preview said the change would stop (keys), flagged on activation if still blocked. */
+  openAffected: string[];
+  /** Rules of this version that came from changed or added sentences (the rest were carried over unchanged). */
+  changedRuleIds: string[];
+  /** Sentences the preview couldn't read as rules (carried over as they were). */
+  notPreviewed: { text: string; reason: string }[];
+  status: StagingStatus;
+  /** The last published page version whose text differed from `expected` (while still staged). */
+  publishedDiffers?: number;
+  activatedPageVersion?: number;
+  activatedAt?: string;
+  /** Open requests flagged (comment + label) after the activation. */
+  flagged?: number;
+};
+
 export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status' | 'updatedAt'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
 export type ReplayPatch = Partial<Pick<Replay, 'status' | 'progress' | 'result'>>;
 
@@ -223,6 +256,32 @@ export interface Repo {
   reserveLimit(bucket: string, windowStart: string): Promise<number>;
   /** Subtracts 1 from the (bucket, windowStart) counter only, never below 0. A missing row is a no-op. */
   refundLimit(bucket: string, windowStart: string): Promise<void>;
+  /** Stores a new staging row as given. */
+  createStaging(s: Staging): Promise<void>;
+  /** The policy's newest staging (any status), or null. */
+  latestStaging(policyId: string): Promise<Staging | null>;
+  /** Every still-staged staging of the policy becomes superseded; returns how many. */
+  supersedeStagings(policyId: string): Promise<number>;
+  /** Records the published page version whose text differed, only while the staging is still staged. */
+  markPublishedDiffers(id: string, pageVersion: number): Promise<void>;
+  /**
+   * staged -> active in ONE conditional write, stamping the published page version and time. False when it wasn't
+   * staged any more (a concurrent delivery won).
+   */
+  markStagingActive(id: string, pageVersion: number, at: string): Promise<boolean>;
+  /** How many open requests were flagged after the activation. */
+  setStagingFlagged(id: string, flagged: number): Promise<void>;
+  /** Every staged rule row of the policy (any version) -> retired; returns how many. Re-staging replaces a staged set. */
+  retireStagedRules(policyId: string): Promise<number>;
+  /**
+   * Claims the one notice of (policy, version, issue): INSERT IGNORE on the primary key. True only for the first
+   * claim, so a redelivered event never comments twice.
+   */
+  claimNotice(policyId: string, version: number, issueKey: string): Promise<boolean>;
+  /** Gives a claim back (the comment was refused, so a later delivery may try again). */
+  releaseNotice(policyId: string, version: number, issueKey: string): Promise<void>;
+  /** Deletes limiter counters whose window started more than N days ago; returns the number deleted. */
+  purgeLimits(olderThanDays: number): Promise<number>;
   /** Stores a user's one feedback row. False when that account already has one (nothing is overwritten). */
   saveFeedback(f: Feedback): Promise<boolean>;
   /** Whether this account has answered or dismissed the feedback prompt. */
@@ -233,6 +292,8 @@ export interface Repo {
 
 export type Clock = () => Date;
 export const DEFAULT_REPLAY_RETENTION_DAYS = 14;
+/** Limiter counters older than this are purged by the daily job (the longest window is one hour). */
+export const LIMITS_RETENTION_DAYS = 2;
 export const newId = (): string => globalThis.crypto.randomUUID();
 export const cutoffIso = (now: Date, days: number): string => new Date(now.getTime() - days * 86_400_000).toISOString();
 
