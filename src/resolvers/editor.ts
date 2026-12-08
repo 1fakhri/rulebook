@@ -8,9 +8,9 @@ import {
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError } from '../security/limits';
-import { StoreError, type Policy, type StoredRule } from '../store/repo';
+import { StoreError, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
-  RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView,
+  RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView, StagingView,
 } from './editorTypes';
 
 /**
@@ -103,6 +103,20 @@ export function coverageText(mapped: number, total: number, needsHuman: number):
   return needsHuman ? `${base} · ${needsHuman} need${needsHuman === 1 ? 's' : ''} a human` : base;
 }
 
+/** The latest staging while it matters: still staged, or active and still the version in force. */
+export function stagingView(st: Staging | null, activeVersion: number | null): StagingView | null {
+  if (!st) return null;
+  if (st.status === 'staged' || (st.status === 'active' && st.version === activeVersion)) {
+    return {
+      version: st.version, state: st.status, stagedAt: st.stagedAt, notPreviewed: st.notPreviewed.length, openAffected: st.openAffected.length,
+      ...(st.status === 'staged' && st.publishedDiffers !== undefined ? { publishedDiffers: st.publishedDiffers } : {}),
+      ...(st.activatedAt ? { activatedAt: st.activatedAt } : {}),
+      ...(st.status === 'active' ? { flagged: st.flagged ?? 0 } : {}),
+    };
+  }
+  return null;
+}
+
 export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
@@ -178,6 +192,7 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
   }
 
   return {
+    staging: stagingView(await deps.repo.latestStaging(policy.id), activeVersion),
     pageId,
     title: page.title,
     pageVersion: page.version.number,
@@ -339,6 +354,12 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
   // already live adds them to it at once (it retires nothing of its own version).
   const laterVersion = all.some((r) => r.status === 'active' && r.version !== o.latest);
   if (laterVersion) {
+    // Staging a later version replaces a set staged earlier ("Stage change" or an older approval) of other versions.
+    if (!all.some((r) => r.status === 'staged' && r.version === o.latest)) {
+      const others = all.filter((r) => r.status === 'staged' && r.version !== o.latest);
+      if (others.length) await deps.repo.retireStagedRules(o.policy.id);
+      await deps.repo.supersedeStagings(o.policy.id);
+    }
     const staged = await deps.repo.stageRules(o.policy.id, o.latest, ruleIds, o.caller.accountId);
     return { staged, activated: 0, activatesOnPublish: true };
   }

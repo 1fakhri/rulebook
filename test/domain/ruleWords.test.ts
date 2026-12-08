@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conditionsWords, requirementWords, ruleParts, ruleSentence, type RuleShape } from '../../src/domain/ruleWords';
+import { conditionsWords, needsActionNotice, nowPhrase, requirementWords, ruleParts, ruleSentence, type RuleShape } from '../../src/domain/ruleWords';
 
 const RULE: RuleShape = {
   conditions: [{ fieldId: 'customfield_1', fieldName: 'Amount', op: '>', value: 500 }],
@@ -45,5 +45,28 @@ describe('ruleWords: one wording for a rule', () => {
 
   it('requirement words', () => {
     expect(requirementWords(RULE)).toBe('1 Finance approval before Pay refund');
+  });
+});
+
+describe('activation notice wording (Task 14)', () => {
+  const amount = { fieldId: 'f1', fieldName: 'Amount', op: '>' as const, value: 300 };
+  const plan = { fieldId: 'f2', fieldName: 'Customer plan', op: '=' as const, value: 'Pro' };
+  const rule = (conditions: (typeof amount | typeof plan)[], minCount = 1) => ({
+    conditions, requirement: { group: 'Finance', minCount }, scope: { transitionName: 'Pay refund' },
+  });
+  it('one number condition reads as its operator and value; others in full', () => {
+    expect(nowPhrase([amount])).toBe('over $300');
+    expect(nowPhrase([{ ...amount, op: '>=' }])).toBe('at least $300');
+    expect(nowPhrase([plan])).toBe('Customer plan is Pro');
+    expect(nowPhrase([amount, plan])).toBe('Amount is over $300 and Customer plan is Pro');
+    expect(nowPhrase([])).toBe('every request');
+  });
+  it('builds the brief\'s sentence from data', () => {
+    expect(needsActionNotice('Refund Policy', 2, 3, rule([amount]))).toBe(
+      'Refund Policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund',
+    );
+    expect(needsActionNotice('Refund Policy', 4, null, rule([amount], 2))).toBe(
+      'Refund Policy changed to v4 (now over $300): this request needs 2 Finance approvals before Pay refund',
+    );
   });
 });

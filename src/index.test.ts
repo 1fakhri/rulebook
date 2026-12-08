@@ -115,4 +115,20 @@ describe('index wiring', () => {
         .toEqual({ ok: false, error: "You don't have permission for this." });
     }
   });
+
+  it('registers stageChange; exports the page trigger and the daily purge; bad events never touch the store', async () => {
+    const mod = await import('./index');
+    expect(defined.has('stageChange')).toBe(true);
+    expect(await defined.get('stageChange')!({ payload: { replayId: 'r1' }, context: {} }))
+      .toEqual({ ok: false, error: "You don't have permission for this." });
+    const before = env.sqlQueries;
+    await mod.pageUpdated({ content: { id: '../x', type: 'page' } });
+    await mod.pageUpdated({ content: { id: '1', type: 'blogpost' } });
+    await mod.pageUpdated({ content: { id: '1', type: 'page', status: 'draft' } });
+    await mod.pageUpdated(undefined);
+    expect(env.sqlQueries).toBe(before);
+    // The store is down: the trigger logs and returns (never throws to the platform).
+    await expect(mod.pageUpdated({ content: { id: '1', type: 'page', status: 'current' } })).resolves.toBeUndefined();
+    expect(typeof mod.purgeDaily).toBe('function');
+  });
 });

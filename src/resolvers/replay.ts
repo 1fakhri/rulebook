@@ -91,7 +91,8 @@ async function draftSentences(deps: ReplayDeps, pageId: string): Promise<Sentenc
   return (await readPage(deps, pageId)).sentences;
 }
 
-const ruleHash = (rules: Rule[]) =>
+/** Hash of rule contents (ids, policy, version and status left out): "the same rules". */
+export const ruleHash = (rules: Rule[]) =>
   createHash('sha256')
     .update(JSON.stringify(rules.map(({ id: _id, policyId: _p, version: _v, status: _s, ...r }) => r)))
     .digest('hex');
@@ -167,6 +168,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
     fields: fieldsUsed([...plan.newRules, ...plan.oldRules], fields),
     ...(requestDateFieldId ? { requestDateFieldId } : {}),
     sentences: plan.sentences, notPreviewed: plan.notPreviewed,
+    draftSentences: sentences.map((x) => ({ id: x.id, index: x.index, text: x.text })),
   };
   const replayId = newId();
   const started = await deps.guarded<string>({ user: o.caller.accountId }, 'replay', async () => {

@@ -74,7 +74,31 @@ export type PolicyState = {
   canEdit: boolean;
   /** Catalogs for the inline editors: only for a project admin of the linked project, else null (read-only). */
   catalogs: Catalogs | null;
+  /**
+   * The latest "Stage change" while it matters: still staged (waiting for the publish), or active and still the
+   * version in force. Null otherwise (and absent on older servers).
+   */
+  staging?: StagingView | null;
 };
+
+/** A staged change (Task 14): `staged` waits for the page publish with the previewed text; `active` went live. */
+export type StagingView = {
+  version: number;
+  state: 'staged' | 'active';
+  stagedAt: string;
+  /** Sentences the preview couldn't read as rules (their rules were carried over as they were). */
+  notPreviewed: number;
+  /** Open requests the preview said the change would stop. */
+  openAffected: number;
+  /** The page was published (this page version) with text that differs from what was previewed. */
+  publishedDiffers?: number;
+  activatedAt?: string;
+  /** Open requests flagged with a comment and the rulebook-needs-action label after the activation. */
+  flagged?: number;
+};
+
+/** stageChange: the staged version; `activated` when the published page already had the previewed text. */
+export type StageResult = { version: number; staged: number; notPreviewed: number; openAffected: number; activated?: { flagged: number } };
 
 export type AdminProject = { key: string; name: string };
 
@@ -87,7 +111,7 @@ export type RulePatch = {
 
 export type FieldError = { path: string; message: string };
 /** Refusals the UI acts on, by code (the message is for people and may change). */
-export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED';
+export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED' | 'PREVIEW_NOT_DONE' | 'PREVIEW_AGAIN';
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode };
 
 /** `staged`: rules approved by this call; `activated`: of those, live now (0 when they wait for the page publish). */

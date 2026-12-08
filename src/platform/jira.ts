@@ -1,5 +1,5 @@
 import { assumeTrustedRoute, route } from '@forge/api';
-import { PlatformError, iso, jira, jiraPost, okJson, truncated, type As } from './http';
+import { PlatformError, iso, jira, jiraPost, okJson, request, truncated, type As } from './http';
 
 export type JiraIssue = {
   id: string;
@@ -208,6 +208,28 @@ export async function postApprovalRequest(key: string, text: string, ruleId: str
     properties: [{ key: APPROVAL_REQUEST_PROPERTY, value: { ruleId } }],
   });
   if (!res.ok) throw new PlatformError(res.status, 'postApprovalRequest');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Activation notices (src/triggers/pageUpdated.ts): as the app, because a page event carries no user.
+
+/** Entity property that marks a comment Rulebook posted when a new policy version made a request need action. */
+export const NEEDS_ACTION_PROPERTY = 'rulebook-needs-action';
+export const NEEDS_ACTION_LABEL = 'rulebook-needs-action';
+
+/** Posts a plain-text comment AS THE APP, marked with the policy and version it is about. */
+export async function postNeedsActionComment(key: string, text: string, mark: { policyId: string; version: number }): Promise<void> {
+  const res = await jiraPost('app', route`/rest/api/3/issue/${key}/comment`, {
+    body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+    properties: [{ key: NEEDS_ACTION_PROPERTY, value: mark }],
+  });
+  if (!res.ok) throw new PlatformError(res.status, 'postNeedsActionComment');
+}
+
+/** Adds one label AS THE APP (an existing label is left as it is). */
+export async function addIssueLabel(key: string, label: string): Promise<void> {
+  const res = await request('app', 'jira', 'PUT', route`/rest/api/3/issue/${key}`, { update: { labels: [{ add: label }] } });
+  if (!res.ok) throw new PlatformError(res.status, 'addIssueLabel');
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -127,3 +127,26 @@ export const ruleSentence = (r: RuleShape, opts?: PartsOptions) => ruleParts(r, 
 export const NOT_CHECKED_INTERNAL = 'Not checked: Rulebook hit an internal error, so the transition was let through.';
 export const NOT_CHECKED_INVALID = "Not checked: the rule's saved data is invalid, so the transition was let through.";
 export const NOT_CHECKED_PLATFORM = "Not checked: Rulebook couldn't read this request from Jira just then, so it refused the transition. Try again.";
+
+/**
+ * What a changed rule now asks for, after "now" in the activation notice: one number condition reads as its operator
+ * and value ("over $300"); anything else is the conditions in full ("Customer plan is Pro"); none is "every request".
+ */
+export function nowPhrase(conditions: CondWords[]): string {
+  if (conditions.length === 1 && NUMERIC_WORD_OPS.includes(conditions[0].op)) {
+    const c = conditions[0];
+    return `${OP_WORDS[c.op].replace(/^is /, '')} ${valueWords(c.value, c.fieldName)}`;
+  }
+  return conditions.length ? conditionsWords(conditions) : 'every request';
+}
+
+/**
+ * The comment Rulebook leaves on an open request a newly active version now stops (Task 14):
+ * "Refund Policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund"
+ */
+export function needsActionNotice(title: string, version: number, sentenceNumber: number | null, rule: Pick<RuleShape, 'conditions' | 'requirement' | 'scope'>): string {
+  const n = rule.requirement.minCount;
+  const what = `${n === 1 ? '' : `${n} `}${rule.requirement.group} approval${n === 1 ? '' : 's'}`;
+  const where = sentenceNumber ? `§${sentenceNumber} now ${nowPhrase(rule.conditions)}` : `now ${nowPhrase(rule.conditions)}`;
+  return `${title} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}`;
+}

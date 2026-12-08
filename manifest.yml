@@ -126,6 +126,17 @@ modules:
       resolver:
         function: replay-consumer
         method: replay-listener
+  trigger:
+    # Stage -> publish (src/triggers/pageUpdated.ts): a publish with exactly the staged text activates the staged rules.
+    - key: rulebook-page-updated
+      function: page-updated
+      events:
+        - avi:confluence:updated:page
+  scheduledTrigger:
+    # Daily purge (src/triggers/purge.ts): replays older than 14 days, limiter counters older than 2 days.
+    - key: rulebook-daily-purge
+      function: daily-purge
+      interval: day
   function:
     - key: resolver
       handler: index.handler
@@ -140,6 +151,10 @@ modules:
     - key: replay-consumer
       handler: index.replayConsumer
       timeoutSeconds: 900
+    - key: page-updated
+      handler: index.pageUpdated
+    - key: daily-purge
+      handler: index.purgeDaily
 resources:
   - key: main
     path: static/ui/build
@@ -164,6 +179,8 @@ permissions:
     - write:jira-work
     - write:space:confluence
     - write:page:confluence
+    # Confluence page events (avi:confluence:updated:page) for activate-on-publish (Task 14).
+    - read:confluence-content.summary
 app:
   runtime:
     name: nodejs24.x

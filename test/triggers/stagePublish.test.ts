@@ -1,0 +1,368 @@
+import { describe, expect, it } from 'vitest';
+import type { FieldCatalog, TransitionCatalog } from '../../src/domain/parseFallback';
+import type { Rule } from '../../src/domain/rules';
+import { splitSentences } from '../../src/domain/sentences';
+import type { JiraIssue } from '../../src/platform/jira';
+import type { PageStorage } from '../../src/platform/confluence';
+import type { StoredReplayResult } from '../../src/queue/replayConsumer';
+import { editorResolver, fallbackCandidates, getPolicyState } from '../../src/resolvers/editor';
+import { PREVIEW_EXPIRED, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
+import type { ReplayRowView } from '../../src/resolvers/replayTypes';
+import { STAGE_NOT_DONE, STAGE_RULES_CHANGED, stageChange, type StageDeps } from '../../src/resolvers/stage';
+import { buildRule } from '../../src/rules/builder';
+import { policyStorage } from '../../src/sample/policy';
+import { AuthzError } from '../../src/security/authz';
+import { createLimiter } from '../../src/security/limits';
+import { MemoryRepo } from '../../src/store/memoryRepo';
+import { onPageUpdated, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
+import { dailyPurge } from '../../src/triggers/purge';
+
+/**
+ * Task 14: Stage -> publish. The lead previews $500 -> $300 (a real startReplay over the page draft), stages it, and the
+ * page publish activates it; the preview's open requests that the new rules still stop get one comment and a label.
+ */
+
+const T0 = '2026-12-07T10:00:00.000Z';
+const LEAD = 'acc-lead';
+const PAGE_ID = '3407896';
+const CONTEXT = { accountId: LEAD };
+const GROUP = 'Finance';
+const AMOUNT = 'customfield_20001';
+const PLAN = 'customfield_20002';
+const FIELDS: FieldCatalog = [
+  { id: AMOUNT, name: 'Amount', type: 'number' },
+  { id: PLAN, name: 'Customer plan', type: 'option' },
+];
+const TRANSITIONS: TransitionCatalog = [
+  { id: '11', name: 'Approve', toStatusId: '10022' },
+  { id: '31', name: 'Pay refund', toStatusId: '10400' },
+];
+const PUBLISHED = policyStorage(GROUP);
+const EDITED = PUBLISHED.replace('$500', '$300');
+const OTHER_EDIT = PUBLISHED.replace('$500', '$350');
+const SENTENCES = splitSentences(PUBLISHED);
+const CAT = { fields: FIELDS, transitions: TRANSITIONS, issueTypes: ['Task'], groups: [GROUP] };
+const OPEN_STATUS = { id: '10010', statusCategory: { key: 'indeterminate' } };
+
+function activeRules(): Rule[] {
+  const cat = { ...CAT, sentences: new Map(SENTENCES.map((s) => [s.id, s])) };
+  return fallbackCandidates(SENTENCES, cat, 'RFS').candidates.map((c, i) => {
+    const built = buildRule(c, i + 1, cat, { policyId: 'pol1', version: 1, projectKey: 'RFS', id: `active-${i + 1}` });
+    return { ...built.rule!, status: 'active' as const };
+  });
+}
+
+const row = (key: string, open: boolean, before: ReplayRowView['before'], after: ReplayRowView['after']): ReplayRowView => ({
+  key, open, date: '2026-12-01', dateSource: 'created', values: [], approvers: [], before, after, reason: 'r',
+});
+
+type Site = {
+  now: Date;
+  published: { version: number; body: string; title: string };
+  draft: string;
+  canEdit: boolean;
+  admin: boolean;
+  issues: Map<string, Record<string, unknown>>;
+  comments: { key: string; text: string; mark: unknown }[];
+  labels: { key: string; label: string }[];
+  commentFails: Set<string>;
+};
+
+function issueFields(amount: number, status: Record<string, unknown> = OPEN_STATUS) {
+  return {
+    project: { key: 'RFS' }, issuetype: { name: 'Task' }, reporter: { accountId: 'acc-req' }, creator: { accountId: 'acc-req' },
+    status, [AMOUNT]: amount, [PLAN]: { value: 'Pro' },
+  };
+}
+
+async function setup() {
+  const site: Site = {
+    now: new Date(T0),
+    published: { version: 3, body: PUBLISHED, title: 'Refund Policy' },
+    draft: EDITED,
+    canEdit: true,
+    admin: true,
+    // RFS-1, RFS-2: open, stopped under $300 only (openAffected). RFS-3: open, would be blocked now but the preview
+    // didn't list it. RFS-4: a past request (newly blocked, never flagged).
+    issues: new Map([
+      ['RFS-1', issueFields(400)],
+      ['RFS-2', issueFields(450)],
+      ['RFS-3', issueFields(420)],
+      ['RFS-4', issueFields(420)],
+    ]),
+    comments: [],
+    labels: [],
+    commentFails: new Set(),
+  };
+  const repo = new MemoryRepo(() => site.now);
+  const limiter = createLimiter(repo, () => site.now);
+  await repo.upsertPolicy({ id: 'pol1', pageId: PAGE_ID, spaceKey: 'RB', title: 'Refund Policy', currentVersion: 1, ownerAccountId: LEAD, createdAt: T0, projectKey: 'RFS' });
+  await repo.saveVersion({ id: 'v1', policyId: 'pol1', version: 1, pageVersion: 2, sentences: SENTENCES, publishedAt: T0 });
+  await repo.saveRules(activeRules());
+  const page = (body: string, version = site.published.version): PageStorage => ({
+    id: PAGE_ID, title: site.published.title, spaceId: '1', version: { number: version }, body: { storage: { value: body } },
+  });
+  const check = {
+    getIssue: async (key: string): Promise<JiraIssue> => {
+      const f = site.issues.get(key);
+      if (!f) throw new Error('no such issue');
+      return { id: key, key, fields: { ...f } };
+    },
+    getTransitionsHistory: async () => [],
+    getApprovals: async () => ({ present: false, entries: [] }),
+    getUserGroups: async () => [] as string[],
+    getRequestTypeFieldId: async () => undefined,
+  };
+  const actions = {
+    postComment: async (key: string, text: string, mark: unknown) => {
+      if (site.commentFails.has(key)) throw new Error('comment refused');
+      site.comments.push({ key, text, mark });
+    },
+    addLabel: async (key: string, label: string) => {
+      site.labels.push({ key, label });
+    },
+  };
+  const deps: ReplayDeps & StageDeps = {
+    repo,
+    prepare: async () => {},
+    guarded: (key, kind, run) => limiter.guarded(key, kind, run),
+    assertCanEditPage: async () => {
+      if (!site.canEdit) throw new AuthzError();
+    },
+    assertProjectAdmin: async () => {
+      if (!site.admin) throw new AuthzError();
+    },
+    assertCanViewIssue: async () => {},
+    getPage: async () => page(site.published.body),
+    getDraftPage: async () => page(site.draft),
+    getSpaceKey: async () => 'RB',
+    getFields: async () => FIELDS,
+    getTransitions: async () => TRANSITIONS,
+    getIssueTypes: async () => ['Task'],
+    getGroups: async () => [GROUP],
+    canViewPage: async () => true,
+    getIssueProject: async () => 'RFS',
+    check,
+    now: () => site.now,
+    listAdminProjects: async () => [],
+    countIssues: async () => 10,
+    getDateFieldId: async () => undefined,
+    pushReplay: async () => {},
+    visibleIssueKeys: async (keys) => new Set(keys),
+    ...actions,
+  };
+  const trigger: PageUpdatedDeps = {
+    repo, prepare: async () => {}, check, ...actions, now: () => site.now,
+    getPublishedPage: async () => page(site.published.body),
+  };
+  /** A finished preview of the page draft by `by`, with the given rows. */
+  const preview = async (rows: ReplayRowView[] = [row('RFS-1', true, 'pass', 'block'), row('RFS-2', true, 'pass', 'block'), row('RFS-3', true, 'pass', 'pass'), row('RFS-4', false, 'pass', 'block')], status: 'done' | 'running' = 'done') => {
+    const started = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+    const result: StoredReplayResult = { rows, failed: [], partial: false, processed: rows.length, elapsedMs: 10 };
+    await repo.updateReplay(started.replayId, { status, ...(status === 'done' ? { result } : {}) });
+    return started.replayId;
+  };
+  /** The lead publishes the page with this body (a new published version). */
+  const publish = async (body: string) => {
+    site.published = { ...site.published, version: site.published.version + 1, body };
+    return onPageUpdated(event(), trigger);
+  };
+  const event = (status = 'current') => ({ eventType: 'avi:confluence:updated:page', content: { id: PAGE_ID, type: 'page', status, version: { number: site.published.version } } });
+  const versions = async () => {
+    const all = await repo.listRules('pol1');
+    const by = (s: string) => [...new Set(all.filter((r) => r.status === s).map((r) => r.version))];
+    return { active: by('active'), staged: by('staged') };
+  };
+  return { site, repo, deps, trigger, preview, publish, event, versions };
+}
+
+describe('stage and activate on publish', () => {
+  it('activates only when published text matches staged', async () => {
+    const t = await setup();
+    const replayId = await t.preview();
+    const staged = await stageChange({ replayId }, CONTEXT, t.deps);
+    expect(staged).toMatchObject({ version: 2, notPreviewed: 0, openAffected: 2 });
+    expect(staged.activated).toBeUndefined();
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+
+    // The event for the page as it was when staged (no newer publish): nothing happens.
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ kind: 'not-newer', pageVersion: 3 });
+    // Published with different text ($350): v2 stays staged, v1 stays in force, the difference is recorded.
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'differs', pageVersion: 4, version: 2 });
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'staged', publishedDiffers: 4 });
+    const differs = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(differs.staging).toMatchObject({ version: 2, state: 'staged', publishedDiffers: 4 });
+    expect(t.site.comments).toEqual([]);
+
+    // Published with exactly the previewed text: v2 goes live, v1 retires, the stager stays the approver.
+    const out = await t.publish(EDITED);
+    expect(out).toMatchObject({ kind: 'activated', pageVersion: 5, version: 2, retired: activeRules().length });
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    const live = await t.repo.listRules('pol1', 'active');
+    expect(live.every((r) => r.approvedBy === LEAD && r.approvedAt === T0)).toBe(true);
+    expect(live.map((r) => r.conditions.find((c) => c.fieldId === AMOUNT)?.value).sort()).toEqual([300, 5000]);
+    expect((await t.repo.getVersion('pol1', 2))?.pageVersion).toBe(5);
+    const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(state.staging).toMatchObject({ version: 2, state: 'active', flagged: 2 });
+    expect(state.staging).not.toHaveProperty('publishedDiffers');
+    expect(state.policy?.activeVersion).toBe(2);
+    expect(state.pageChanged).toBe(false);
+  });
+
+  it('flags exactly openAffected', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const out = await t.publish(EDITED);
+    // RFS-3 would be blocked now too, but the preview didn't list it; RFS-4 is a past request.
+    expect(out.kind === 'activated' && out.flags.flagged).toEqual(['RFS-1', 'RFS-2']);
+    expect(t.site.comments.map((c) => c.key)).toEqual(['RFS-1', 'RFS-2']);
+    expect(t.site.labels).toEqual([{ key: 'RFS-1', label: 'rulebook-needs-action' }, { key: 'RFS-2', label: 'rulebook-needs-action' }]);
+    // The copy is built from data: page title, version, the cited sentence's number and the rule's own wording.
+    const n = splitSentences(EDITED).findIndex((s) => s.text.includes('$300')) + 1;
+    expect(t.site.comments[0].text).toBe(`Refund Policy changed to v2 (§${n} now over $300): this request needs Finance approval before Pay refund`);
+    expect(t.site.comments[0].mark).toEqual({ policyId: 'pol1', version: 2 });
+  });
+
+  it('flags only openAffected requests that are still open and still blocked', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.issues.set('RFS-2', issueFields(250)); // amount lowered since the preview: passes now
+    t.site.issues.set('RFS-1', issueFields(400, { id: '10400', statusCategory: { key: 'indeterminate' } })); // already paid
+    const out = await t.publish(EDITED);
+    expect(out).toMatchObject({ kind: 'activated', flags: { flagged: [], skipped: ['RFS-1', 'RFS-2'] } });
+    expect(t.site.comments).toEqual([]);
+
+    const t2 = await setup();
+    await stageChange({ replayId: await t2.preview() }, CONTEXT, t2.deps);
+    t2.site.issues.set('RFS-1', issueFields(400, { id: '10099', statusCategory: { key: 'done' } })); // closed
+    const out2 = await t2.publish(EDITED);
+    expect(out2).toMatchObject({ kind: 'activated', flags: { flagged: ['RFS-2'], skipped: ['RFS-1'] } });
+  });
+
+  it('a redelivered event never comments twice', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.commentFails.add('RFS-2'); // the first delivery can't comment on RFS-2
+    const first = await t.publish(EDITED);
+    expect(first).toMatchObject({ kind: 'activated', flags: { flagged: ['RFS-1'], failed: ['RFS-2'] } });
+    t.site.commentFails.clear();
+    // The same event again: the activation is already done; RFS-1 is not commented again, RFS-2 is retried.
+    const again = await onPageUpdated(t.event(), t.trigger);
+    expect(again).toMatchObject({ kind: 'activated', activated: 0, flags: { flagged: ['RFS-2'], already: ['RFS-1'] } });
+    const third = await onPageUpdated(t.event(), t.trigger);
+    expect(third).toMatchObject({ kind: 'activated', flags: { flagged: [], already: ['RFS-1', 'RFS-2'] } });
+    expect(t.site.comments.map((c) => c.key)).toEqual(['RFS-1', 'RFS-2']);
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    expect((await t.repo.latestStaging('pol1'))?.flagged).toBe(2);
+  });
+
+  it('a draft save does not activate', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    // The event of a draft, and an event whose published body is unchanged (still the version it was staged against).
+    expect(await onPageUpdated(t.event('draft'), t.trigger)).toEqual({ kind: 'ignored' });
+    t.site.draft = OTHER_EDIT;
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ kind: 'not-newer' });
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect((await t.repo.latestStaging('pol1'))?.publishedDiffers).toBeUndefined();
+    // Other pages and bad ids are ignored without reading anything.
+    expect(await onPageUpdated({ content: { id: '999', type: 'page', status: 'current' } }, t.trigger)).toEqual({ kind: 'ignored' });
+    expect(await onPageUpdated({ content: { id: '../x' } }, t.trigger)).toEqual({ kind: 'ignored' });
+    expect(await onPageUpdated(null, t.trigger)).toEqual({ kind: 'ignored' });
+  });
+
+  it('activates at once when the published page already has the previewed text', async () => {
+    const t = await setup();
+    t.site.published = { ...t.site.published, version: 4, body: EDITED }; // published first, then previewed
+    const out = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(out).toMatchObject({ version: 2, activated: { flagged: 2 } });
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+  });
+});
+
+describe('stageChange', () => {
+  it('refuses anyone but the preview creator, and a caller who lost edit or admin rights', async () => {
+    const t = await setup();
+    const replayId = await t.preview();
+    await expect(stageChange({ replayId }, { accountId: 'acc-other' }, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    await expect(stageChange({ replayId: 'nope' }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    await expect(stageChange({ replayId: '../../x' }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    await expect(stageChange({ replayId }, {}, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    t.site.canEdit = false;
+    await expect(stageChange({ replayId }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    t.site.canEdit = true;
+    t.site.admin = false;
+    await expect(stageChange({ replayId }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    expect(await t.repo.latestStaging('pol1')).toBeNull();
+  });
+
+  it('refuses a preview that is not done or has expired, with typed codes', async () => {
+    const t = await setup();
+    const running = await t.preview(undefined, 'running');
+    await expect(stageChange({ replayId: running }, CONTEXT, t.deps)).rejects.toThrow(STAGE_NOT_DONE);
+    const res = await editorResolver(stageChange, () => t.deps)({ payload: { replayId: running }, context: CONTEXT });
+    expect(res).toEqual({ ok: false, error: STAGE_NOT_DONE, code: 'PREVIEW_NOT_DONE' });
+
+    const done = await t.preview([row('RFS-9', true, 'pass', 'block')]);
+    t.site.now = new Date(Date.parse(T0) + 15 * 86_400_000);
+    const expired = await editorResolver(stageChange, () => t.deps)({ payload: { replayId: done }, context: CONTEXT });
+    expect(expired).toEqual({ ok: false, error: PREVIEW_EXPIRED, code: 'PREVIEW_EXPIRED' });
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+  });
+
+  it('refuses when the rules in force changed since the preview', async () => {
+    const t = await setup();
+    const replayId = await t.preview();
+    const [first] = activeRules();
+    await t.repo.saveRules([{ ...first, id: 'extra', requirement: { ...first.requirement, minCount: 3 } }]);
+    const res = await editorResolver(stageChange, () => t.deps)({ payload: { replayId }, context: CONTEXT });
+    expect(res).toEqual({ ok: false, error: STAGE_RULES_CHANGED, code: 'PREVIEW_AGAIN' });
+  });
+
+  it('re-staging replaces the earlier staged set', async () => {
+    const t = await setup();
+    const first = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.draft = OTHER_EDIT;
+    const second = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect([first.version, second.version]).toEqual([2, 3]);
+    expect(await t.versions()).toEqual({ active: [1], staged: [3] });
+    expect((await t.repo.listRules('pol1')).filter((r) => r.version === 2).every((r) => r.status === 'retired')).toBe(true);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ version: 3, status: 'staged' });
+    // Publishing the first staged text now does nothing; the second activates.
+    expect(await t.publish(EDITED)).toMatchObject({ kind: 'differs', version: 3 });
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'activated', version: 3 });
+    expect(await t.versions()).toEqual({ active: [3], staged: [] });
+  });
+
+  it('stages a sentence the preview could not read with its rule as it was, and says so', async () => {
+    const t = await setup();
+    t.site.draft = PUBLISHED.replace('Refunds over $500 require', 'Refunds over $300 should probably get');
+    const out = await stageChange({ replayId: await t.preview([]) }, CONTEXT, t.deps);
+    expect(out.notPreviewed).toBe(1);
+    const staged = await t.repo.listRules('pol1', 'staged');
+    const carried = staged.find((r) => r.conditions.some((c) => c.fieldId === AMOUNT && c.value === 500));
+    expect(carried).toBeDefined();
+    // It now cites the sentence's new text (the old one is gone from the staged text).
+    const draft = splitSentences(t.site.draft);
+    expect(draft.map((s) => s.id)).toContain(carried!.sentenceIds[0]);
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'staged', notPreviewed: 1 });
+  });
+});
+
+describe('daily purge', () => {
+  it('purges replays older than 14 days and limiter counters older than 2 days', async () => {
+    const t = await setup();
+    await t.preview();
+    await t.deps.guarded({ user: LEAD }, 'draft', async () => 1);
+    t.site.now = new Date(Date.parse(T0) + 3 * 86_400_000);
+    await t.deps.guarded({ user: LEAD }, 'draft', async () => 1);
+    expect(t.repo.limitKeys().length).toBeGreaterThan(1);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ replays: 0 });
+    // Only the counters of the window 3 days ago went; today's stays.
+    expect(t.repo.limitKeys().every((k) => k.endsWith(new Date(Date.parse(T0) + 3 * 86_400_000).toISOString().slice(0, 13) + ':00:00.000Z'))).toBe(true);
+    t.site.now = new Date(Date.parse(T0) + 15 * 86_400_000);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ replays: 1 });
+  });
+});

@@ -1,5 +1,6 @@
 import { approverIdsOf, itemFromIssue, replayRules, type BuiltItem, type ChangeHistory, type FieldSpec } from '../domain/replay';
 import type { Rule } from '../domain/rules';
+import type { Sentence } from '../domain/sentences';
 import type { SearchPage } from '../platform/jira';
 import type { JsmApprovals } from '../platform/jsm';
 import type { ReplayFailure, ReplayRowView } from '../resolvers/replayTypes';
@@ -55,6 +56,11 @@ export type ReplayInput = {
   requestDateFieldId?: string;
   sentences: PlanSentence[];
   notPreviewed: NotPreviewed[];
+  /**
+   * The previewed text itself, in page order (Task 14: "Stage change" stages exactly this text; the page must be
+   * published with the same sentences). Absent on replays started before Task 14, which can't be staged.
+   */
+  draftSentences?: Sentence[];
 };
 
 export type StoredReplayResult = {

@@ -1,0 +1,120 @@
+import { summarize } from '../domain/replay';
+import type { Rule } from '../domain/rules';
+import { matchSentences } from '../domain/sentences';
+import type { ReplayInput, StoredReplayResult } from '../queue/replayConsumer';
+import { readPage, type Input } from '../rovo/actions';
+import { buildRule, candidateOf, type Catalogs } from '../rules/builder';
+import { AuthzError, callerFrom } from '../security/authz';
+import { DEFAULT_REPLAY_RETENTION_DAYS, newId } from '../store/repo';
+import { settlePublished, type ActivationDeps } from '../triggers/pageUpdated';
+import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
+import type { StageResult } from './editorTypes';
+import { PREVIEW_EXPIRED, ruleHash } from './replay';
+
+/**
+ * "Stage change" (Task 14): turns a finished impact preview into the policy's next version, staged until the page is
+ * published with exactly the previewed text (src/triggers/pageUpdated.ts activates it).
+ *
+ * Checks, in order: caller from the context; the replay is the caller's (any other: the same plain refusal); the
+ * caller can edit the page and administer its linked project NOW (ownedPolicy); the replay hasn't expired (14 days)
+ * and is done; it carries the previewed text (replays from before Task 14 don't); the rules in force are still the
+ * ones it was compared with.
+ *
+ * The staged set is the replay's new rule set: rules of unchanged sentences carried over, rules of changed or added
+ * sentences as the preview re-parsed them, every one rebuilt through the shared builder against today's catalogs
+ * (a field, transition or group that disappeared refuses with "Preview again"). A changed sentence the preview
+ * couldn't read keeps its rule as it was (that is what the preview showed), now citing the sentence's new text, and
+ * is listed as not previewed. Re-staging replaces an earlier staged set of the policy.
+ */
+
+export type StageDeps = EditorDeps & Omit<ActivationDeps, 'repo' | 'now' | 'check'>;
+
+export const STAGE_NOT_DONE = 'Wait for the preview to finish, then stage it.';
+export const STAGE_OLD_PREVIEW = 'This preview was made before staging existed. Preview again, then stage it.';
+export const STAGE_RULES_CHANGED = 'The rules in force changed since this preview. Preview again, then stage it.';
+export const STAGE_CATALOG_CHANGED = "The project's fields, workflow or groups changed since this preview. Preview again, then stage it.";
+export const STAGE_NOTHING = 'This edit leaves no rules to stage. Keep at least one rule, or retire the policy instead.';
+const REPLAY_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+export async function stageChange(input: Input, context: unknown, deps: StageDeps): Promise<StageResult> {
+  const caller = callerFrom(context as Record<string, any>);
+  const replayId = input?.replayId;
+  if (typeof replayId !== 'string' || !REPLAY_ID.test(replayId)) throw new AuthzError();
+  await deps.prepare?.();
+  const replay = await deps.repo.getReplay(replayId);
+  if (!replay || !replay.createdBy || replay.createdBy !== caller.accountId) throw new AuthzError();
+  const policy = await deps.repo.getPolicy(replay.policyId);
+  if (!policy) throw new AuthzError();
+  const o = await ownedPolicy({ pageId: policy.pageId }, context, deps); // page editor, then project admin, now
+  if (o.policy.id !== replay.policyId) throw new AuthzError();
+
+  const now = deps.now();
+  if (Date.parse(replay.createdAt) < now.getTime() - DEFAULT_REPLAY_RETENTION_DAYS * 86_400_000) {
+    throw new EditorInputError(PREVIEW_EXPIRED, 'PREVIEW_EXPIRED');
+  }
+  if (replay.status !== 'done') throw new EditorInputError(STAGE_NOT_DONE, 'PREVIEW_NOT_DONE');
+  const ri = (replay.input ?? {}) as Partial<ReplayInput>;
+  if (!Array.isArray(ri.draftSentences) || !Array.isArray(ri.newRules) || !Array.isArray(ri.oldRules)) {
+    throw new EditorInputError(STAGE_OLD_PREVIEW, 'PREVIEW_AGAIN');
+  }
+  const active = (await deps.repo.listRules(o.policy.id, 'active')).map(stripMeta);
+  if (ruleHash(active) !== ruleHash(ri.oldRules)) throw new EditorInputError(STAGE_RULES_CHANGED, 'PREVIEW_AGAIN');
+  const activeVersion = active.length ? Math.max(...active.map((r) => r.version)) : null;
+
+  // The previewed text, and how its sentences map from the version in force (for rules carried over unchanged).
+  const draft = asSentences(ri.draftSentences);
+  const draftIds = new Set(draft.map((s) => s.id));
+  const base = activeVersion ? asSentences((await deps.repo.getVersion(o.policy.id, activeVersion))?.sentences ?? []) : [];
+  const renamed = new Map<string, string>();
+  for (const d of matchSentences(base, draft)) if (d.kind === 'changed' && d.prevId && d.nextId) renamed.set(d.prevId, d.nextId);
+
+  const projectKey = o.policy.projectKey;
+  const [fields, transitions, issueTypes, groups] = await Promise.all([
+    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+  ]);
+  const cat: Catalogs = { sentences: new Map(draft.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+  const version = Math.max(o.latest, activeVersion ?? 0) + 1;
+  const rules: Rule[] = [];
+  ri.newRules.forEach((r, i) => {
+    const sentenceIds = r.sentenceIds.map((id) => (draftIds.has(id) ? id : renamed.get(id) ?? id));
+    const built = buildRule(candidateOf({ ...r, sentenceIds }), i + 1, cat, { policyId: o.policy.id, version, projectKey, id: r.id });
+    if (!built.rule) throw new EditorInputError(STAGE_CATALOG_CHANGED, 'PREVIEW_AGAIN');
+    rules.push(built.rule);
+  });
+  if (rules.length === 0) throw new EditorInputError(STAGE_NOTHING);
+  const oldIds = new Set(ri.oldRules.map((r) => r.id));
+  const changedRuleIds = rules.filter((r) => !oldIds.has(r.id)).map((r) => r.id);
+  const result = replay.result as Partial<StoredReplayResult> | undefined;
+  const openAffected = summarize(Array.isArray(result?.rows) ? result.rows : []).openAffected;
+  const notPreviewed = Array.isArray(ri.notPreviewed) ? ri.notPreviewed : [];
+
+  // The published page as it is now (as the caller): later publishes are compared with this version.
+  const { page, sentences: published } = await readPage(deps, o.pageId);
+  const stagingId = newId();
+  const staged = await deps.guarded<number>({ user: caller.accountId }, 'draft', async () => {
+    await deps.repo.retireStagedRules(o.policy.id); // re-staging replaces an earlier staged set
+    await deps.repo.supersedeStagings(o.policy.id);
+    await deps.repo.saveVersion({
+      id: newId(), policyId: o.policy.id, version, pageVersion: 0, sentences: draft, publishedAt: now.toISOString(),
+      needsHuman: notPreviewed.map((n) => `${n.text}: ${n.reason}.`),
+    });
+    await deps.repo.saveRules(rules, { createdBy: caller.accountId });
+    const n = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
+    await deps.repo.createStaging({
+      id: stagingId, policyId: o.policy.id, version, replayId, stagedBy: caller.accountId, stagedAt: now.toISOString(),
+      basePageVersion: page.version.number, expected: draft.map((s) => s.id), openAffected, changedRuleIds, notPreviewed, status: 'staged',
+    });
+    return n;
+  });
+  if (typeof staged !== 'number') throw new EditorInputError(STAGE_NOTHING); // never REFUSED here; keeps the type honest
+
+  const out: StageResult = { version, staged, notPreviewed: notPreviewed.length, openAffected: openAffected.length };
+  // The page may already say exactly this (published before previewing): then it goes live now.
+  if (published.length === draft.length && published.every((s, i) => s.id === draft[i].id)) {
+    const settled = await settlePublished(o.policy, { version: page.version.number, title: page.title, sentences: published }, {
+      repo: deps.repo, check: deps.check, postComment: deps.postComment, addLabel: deps.addLabel, now: deps.now,
+    }, { atStage: true });
+    if (settled.kind === 'activated') out.activated = { flagged: settled.flags.flagged.length };
+  }
+  return out;
+}

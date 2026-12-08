@@ -7,7 +7,8 @@ import {
 import { canUserReadPage, canViewPage, getPageStorage } from './platform/confluence';
 import {
   bulkChangelogs, countIssues, getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory,
-  getUserDisplayNames, getUserGroups, postApprovalRequest, recentApprovalRequests, searchIssuesPage, visibleIssueKeys,
+  addIssueLabel, getUserDisplayNames, getUserGroups, postApprovalRequest, postNeedsActionComment, recentApprovalRequests, searchIssuesPage,
+  visibleIssueKeys,
 } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
@@ -20,6 +21,9 @@ import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps 
 import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsumer';
 import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
 import { feedbackPrompt, feedbackResolver, saveFeedback, type FeedbackDeps } from './resolvers/feedback';
+import { stageChange, type StageDeps } from './resolvers/stage';
+import { onPageUpdated, type PageUpdatedDeps } from './triggers/pageUpdated';
+import { dailyPurge } from './triggers/purge';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom, isSiteAdmin } from './security/authz';
@@ -144,6 +148,13 @@ const replayDeps = (): ReplayDeps => ({
 resolver.define('startReplay', editorResolver(startReplay, replayDeps));
 resolver.define('getReplay', editorResolver(getReplay, replayDeps));
 
+/**
+ * "Stage change" (src/resolvers/stage.ts): checks and catalogs as the caller; when the published page already has the
+ * previewed text it activates at once, and the open requests are flagged as the app (comment + label).
+ */
+const stageDeps = (): StageDeps => ({ ...editorDeps(), postComment: postNeedsActionComment, addLabel: addIssueLabel });
+resolver.define('stageChange', editorResolver(stageChange, stageDeps));
+
 /** The impact preview's one-question feedback prompt (src/resolvers/feedback.ts): once per user, limited. */
 const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, guarded, now: () => new Date() });
 resolver.define('feedbackPrompt', feedbackResolver(feedbackPrompt, feedbackDeps));
@@ -205,3 +216,41 @@ export const replayConsumer = consumer.getDefinitions();
 export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);
 export const rovoSaveDraftRules = rovoAction(saveDraftRules, rovoDeps);
 export const rovoCheckPolicy = rovoAction(checkPolicy, rovoDeps);
+
+/**
+ * Confluence `avi:confluence:updated:page` trigger (manifest `trigger` rulebook-page-updated): a publish with exactly
+ * the staged text activates the staged rules and flags the preview's open requests (src/triggers/pageUpdated.ts).
+ * Everything runs as the app; an event carries no user token. Never throws to the platform: a failure is logged.
+ */
+const pageUpdatedDeps = (): PageUpdatedDeps => ({
+  repo: new SqlRepo(),
+  prepare: ensureSchema,
+  getPublishedPage: (pageId) => getPageStorage(pageId, { as: 'app' }),
+  check: {
+    getIssue: (key, fields) => getIssue(key, 'app', fields),
+    getTransitionsHistory,
+    getApprovals,
+    getUserGroups,
+    getRequestTypeFieldId: getRequestTypeFieldIdCached,
+  },
+  postComment: postNeedsActionComment,
+  addLabel: addIssueLabel,
+  now: () => new Date(),
+});
+export const pageUpdated = async (event: unknown): Promise<void> => {
+  try {
+    const out = await onPageUpdated(event, pageUpdatedDeps());
+    if (out.kind === 'activated') {
+      const f = out.flags;
+      console.log(`page published: v${out.version} active (${out.activated} rules, ${out.retired} retired); flagged ${f.flagged.length}, skipped ${f.skipped.length}, already ${f.already.length}, failed ${f.failed.length}, unchecked ${f.unchecked.length}`);
+    } else if (out.kind === 'differs') console.log(`page published: v${out.version} stays staged (published text differs)`);
+  } catch (e) {
+    console.error(`page updated trigger failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+  }
+};
+
+/** Daily scheduled trigger (manifest `scheduledTrigger` rulebook-daily-purge): old replays and limiter counters. */
+export const purgeDaily = async (): Promise<void> => {
+  const out = await dailyPurge({ repo: new SqlRepo(), prepare: ensureSchema });
+  console.log(`daily purge: ${out.replays} replays, ${out.limits} limit counters`);
+};
