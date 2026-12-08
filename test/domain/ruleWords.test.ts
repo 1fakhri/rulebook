@@ -62,11 +62,11 @@ describe('activation notice wording (Task 14)', () => {
     expect(nowPhrase([])).toBe('every request');
   });
   it('builds the brief\'s sentence from data', () => {
-    expect(needsActionNotice('Refund Policy', 2, 3, rule([amount]))).toBe(
-      'Refund Policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund',
+    expect(needsActionNotice(2, 3, rule([amount]))).toBe(
+      'A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund.',
     );
-    expect(needsActionNotice('Refund Policy', 4, null, rule([amount], 2))).toBe(
-      'Refund Policy changed to v4 (now over $300): this request needs 2 Finance approvals before Pay refund',
+    expect(needsActionNotice(4, null, rule([amount], 2))).toBe(
+      'A Rulebook policy changed to v4 (now over $300): this request needs 2 Finance approvals before Pay refund.',
     );
   });
 });

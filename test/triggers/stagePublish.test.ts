@@ -5,7 +5,7 @@ import { splitSentences } from '../../src/domain/sentences';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { PageStorage } from '../../src/platform/confluence';
 import type { StoredReplayResult } from '../../src/queue/replayConsumer';
-import { editorResolver, fallbackCandidates, getPolicyState } from '../../src/resolvers/editor';
+import { editorResolver, fallbackCandidates, getDraftStatus, getPolicyState } from '../../src/resolvers/editor';
 import { PREVIEW_EXPIRED, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
 import type { ReplayRowView } from '../../src/resolvers/replayTypes';
 import { STAGE_NOT_DONE, STAGE_RULES_CHANGED, stageChange, type StageDeps } from '../../src/resolvers/stage';
@@ -193,6 +193,8 @@ describe('stage and activate on publish', () => {
     expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'staged', publishedDiffers: 4 });
     const differs = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     expect(differs.staging).toMatchObject({ version: 2, state: 'staged', publishedDiffers: 4 });
+    // The editor's cheap poll sees the same state (it reloads when it turns active).
+    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'staged', publishedDiffers: 4 });
     expect(t.site.comments).toEqual([]);
 
     // Published with exactly the previewed text: v2 goes live, v1 retires, the stager stays the approver.
@@ -206,6 +208,7 @@ describe('stage and activate on publish', () => {
     const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     expect(state.staging).toMatchObject({ version: 2, state: 'active', flagged: 2 });
     expect(state.staging).not.toHaveProperty('publishedDiffers');
+    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'active', flagged: 2 });
     expect(state.policy?.activeVersion).toBe(2);
     expect(state.pageChanged).toBe(false);
   });
@@ -218,9 +221,11 @@ describe('stage and activate on publish', () => {
     expect(out.kind === 'activated' && out.flags.flagged).toEqual(['RFS-1', 'RFS-2']);
     expect(t.site.comments.map((c) => c.key)).toEqual(['RFS-1', 'RFS-2']);
     expect(t.site.labels).toEqual([{ key: 'RFS-1', label: 'rulebook-needs-action' }, { key: 'RFS-2', label: 'rulebook-needs-action' }]);
-    // The copy is built from data: page title, version, the cited sentence's number and the rule's own wording.
+    // The copy is built from data (version, the cited sentence's number, the rule's own wording); the policy is never
+    // named, since everyone who can see the request reads the comment.
     const n = splitSentences(EDITED).findIndex((s) => s.text.includes('$300')) + 1;
-    expect(t.site.comments[0].text).toBe(`Refund Policy changed to v2 (§${n} now over $300): this request needs Finance approval before Pay refund`);
+    expect(t.site.comments[0].text).toBe(`A Rulebook policy changed to v2 (§${n} now over $300): this request needs Finance approval before Pay refund.`);
+    expect(t.site.comments.some((c) => c.text.includes('Refund Policy'))).toBe(false);
     expect(t.site.comments[0].mark).toEqual({ policyId: 'pol1', version: 2 });
   });
 

@@ -500,10 +500,10 @@ describe('fix round 1', () => {
 describe('getDraftStatus', () => {
   it('returns the latest version and source for a viewer, without catalogs or admin checks', async () => {
     const { deps, seed, order } = setup();
-    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 0 });
+    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 0, staging: null });
     await seed();
     const spies = [vi.spyOn(deps, 'getFields'), vi.spyOn(deps, 'getTransitions'), vi.spyOn(deps, 'getIssueTypes'), vi.spyOn(deps, 'getGroups'), vi.spyOn(deps, 'getPage')];
-    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 1, source: 'rovo' });
+    expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 1, source: 'rovo', staging: null });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(order).toEqual([]); // no editPage / projectAdmin / limiter
   });

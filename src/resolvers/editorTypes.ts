@@ -117,5 +117,5 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fiel
 /** `staged`: rules approved by this call; `activated`: of those, live now (0 when they wait for the page publish). */
 export type ApproveResult = { staged: number; activated: number; activatesOnPublish: boolean };
 /** The editor's cheap drafting poll. */
-export type DraftStatus = { latestVersion: number; source?: 'rovo' | 'fallback' };
+export type DraftStatus = { latestVersion: number; source?: 'rovo' | 'fallback'; staging?: StagingView | null };
 export type DraftResult = { saved: number; needsHuman: number; policyVersion?: number; message: string };

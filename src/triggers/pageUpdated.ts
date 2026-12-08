@@ -189,7 +189,7 @@ export async function flagOpenAffected(policy: Policy, staging: Staging, page: P
         continue;
       }
       const n = staging.expected.indexOf(blocking.sentenceIds[0]);
-      const text = needsActionNotice(page.title, staging.version, n >= 0 ? n + 1 : null, blocking);
+      const text = needsActionNotice(staging.version, n >= 0 ? n + 1 : null, blocking);
       try {
         await deps.postComment(key, text, { policyId: policy.id, version: staging.version });
       } catch (e) {

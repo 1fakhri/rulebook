@@ -217,12 +217,20 @@ export async function postApprovalRequest(key: string, text: string, ruleId: str
 export const NEEDS_ACTION_PROPERTY = 'rulebook-needs-action';
 export const NEEDS_ACTION_LABEL = 'rulebook-needs-action';
 
-/** Posts a plain-text comment AS THE APP, marked with the policy and version it is about. */
-export async function postNeedsActionComment(key: string, text: string, mark: { policyId: string; version: number }): Promise<void> {
-  const res = await jiraPost('app', route`/rest/api/3/issue/${key}/comment`, {
+/** JSM: an internal comment (agents only), never shown to the customer. Ignored on other project types. */
+export const INTERNAL_COMMENT_PROPERTY = { key: 'sd.public.comment', value: { internal: true } };
+
+/** The comment body: plain text, internal on service projects, marked with the policy and version it is about. */
+export function needsActionCommentBody(text: string, mark: { policyId: string; version: number }) {
+  return {
     body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
-    properties: [{ key: NEEDS_ACTION_PROPERTY, value: mark }],
-  });
+    properties: [INTERNAL_COMMENT_PROPERTY, { key: NEEDS_ACTION_PROPERTY, value: mark }],
+  };
+}
+
+/** Posts the needs-action comment AS THE APP (see needsActionCommentBody). */
+export async function postNeedsActionComment(key: string, text: string, mark: { policyId: string; version: number }): Promise<void> {
+  const res = await jiraPost('app', route`/rest/api/3/issue/${key}/comment`, needsActionCommentBody(text, mark));
   if (!res.ok) throw new PlatformError(res.status, 'postNeedsActionComment');
 }
 

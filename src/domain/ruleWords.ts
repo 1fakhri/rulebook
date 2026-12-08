@@ -141,12 +141,15 @@ export function nowPhrase(conditions: CondWords[]): string {
 }
 
 /**
- * The comment Rulebook leaves on an open request a newly active version now stops (Task 14):
- * "Refund Policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund"
+ * The comment Rulebook leaves on an open request a newly active version now stops (Task 14). The policy is never named
+ * (the comment is read by everyone who can see the request, who may not be able to read the page); the condition
+ * phrase is kept, since it is what the owner must act on and the validator's refusal shows it anyway:
+ * "A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund."
  */
-export function needsActionNotice(title: string, version: number, sentenceNumber: number | null, rule: Pick<RuleShape, 'conditions' | 'requirement' | 'scope'>): string {
+export const NEUTRAL_POLICY = 'A Rulebook policy';
+export function needsActionNotice(version: number, sentenceNumber: number | null, rule: Pick<RuleShape, 'conditions' | 'requirement' | 'scope'>): string {
   const n = rule.requirement.minCount;
   const what = `${n === 1 ? '' : `${n} `}${rule.requirement.group} approval${n === 1 ? '' : 's'}`;
   const where = sentenceNumber ? `§${sentenceNumber} now ${nowPhrase(rule.conditions)}` : `now ${nowPhrase(rule.conditions)}`;
-  return `${title} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}`;
+  return `${NEUTRAL_POLICY} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}.`;
 }

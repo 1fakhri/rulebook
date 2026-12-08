@@ -11,7 +11,8 @@ vi.mock('@forge/api', () => {
 });
 
 import {
-  APPROVAL_REQUEST_PROPERTY, getMyDisplayName, getUserDisplayNames, postApprovalRequest, recentApprovalRequests, visibleIssueKeys,
+  APPROVAL_REQUEST_PROPERTY, NEEDS_ACTION_PROPERTY, addIssueLabel, getMyDisplayName, getUserDisplayNames, postApprovalRequest, postNeedsActionComment,
+  recentApprovalRequests, visibleIssueKeys,
 } from '../../src/platform/jira';
 import { PlatformError } from '../../src/platform/http';
 
@@ -116,5 +117,33 @@ describe('names', () => {
     expect(asUser.requestJira).not.toHaveBeenCalled();
     asUser.requestJira.mockResolvedValueOnce(ok({ displayName: 'Lee Lead' }));
     expect(await getMyDisplayName()).toBe('Lee Lead');
+  });
+});
+
+describe('needs-action comment and label (Task 14)', () => {
+  it('posts AS THE APP an internal comment (JSM: never shown to the customer), marked with the policy and version', async () => {
+    asApp.requestJira.mockResolvedValueOnce(ok({ id: '1' }, 201));
+    const text = 'A Rulebook policy changed to v2 (§2 now over $300): this request needs Finance approval before Pay refund.';
+    await postNeedsActionComment('RFS-1', text, { policyId: 'p1', version: 2 });
+    expect(asUser.requestJira).not.toHaveBeenCalled();
+    const [path, init] = asApp.requestJira.mock.calls[0];
+    expect(path).toBe('/rest/api/3/issue/RFS-1/comment');
+    expect(JSON.parse(init.body)).toEqual({
+      body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+      properties: [{ key: 'sd.public.comment', value: { internal: true } }, { key: NEEDS_ACTION_PROPERTY, value: { policyId: 'p1', version: 2 } }],
+    });
+    asApp.requestJira.mockResolvedValueOnce(ok({}, 400));
+    await expect(postNeedsActionComment('RFS-1', text, { policyId: 'p1', version: 2 })).rejects.toBeInstanceOf(PlatformError);
+  });
+
+  it('adds the label with one PUT update AS THE APP', async () => {
+    asApp.requestJira.mockResolvedValueOnce(ok(null, 204));
+    await addIssueLabel('RFS-1', 'rulebook-needs-action');
+    const [path, init] = asApp.requestJira.mock.calls[0];
+    expect(path).toBe('/rest/api/3/issue/RFS-1');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body)).toEqual({ update: { labels: [{ add: 'rulebook-needs-action' }] } });
+    asApp.requestJira.mockResolvedValueOnce(ok({}, 400));
+    await expect(addIssueLabel('RFS-1', 'x')).rejects.toBeInstanceOf(PlatformError);
   });
 });

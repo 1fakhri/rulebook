@@ -225,8 +225,9 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
 // getDraftStatus
 
 /**
- * The cheap poll the editor runs while Rovo drafts: can the caller view the page (as the caller), and the policy's
- * latest version and its source. No catalogs, no admin check, no sentences.
+ * The cheap poll the editor runs while Rovo drafts or a staged change waits for the publish: can the caller view the
+ * page (as the caller), and the policy's latest version, its source and the staging state. No catalogs, no admin
+ * check, no sentences.
  */
 export async function getDraftStatus(input: Input, context: unknown, deps: EditorDeps): Promise<DraftStatus> {
   callerFrom(context as Record<string, any>);
@@ -234,10 +235,15 @@ export async function getDraftStatus(input: Input, context: unknown, deps: Edito
   if (!(await deps.canViewPage(pageId))) throw new AuthzError();
   await deps.prepare?.();
   const policy = await deps.repo.getPolicyByPage(pageId);
-  if (!policy) return { latestVersion: 0 };
+  if (!policy) return { latestVersion: 0, staging: null };
   const latestVersion = await deps.repo.latestVersion(policy.id);
   const version = latestVersion ? await deps.repo.getVersion(policy.id, latestVersion) : null;
-  return { latestVersion, ...(version?.source ? { source: version.source } : {}) };
+  const staging = await deps.repo.latestStaging(policy.id);
+  // The version in force only matters for an active staging (is it still the one in force?).
+  const activeVersion = staging?.status === 'active'
+    ? Math.max(0, ...(await deps.repo.listRules(policy.id, 'active')).map((r) => r.version)) || null
+    : null;
+  return { latestVersion, ...(version?.source ? { source: version.source } : {}), staging: stagingView(staging, activeVersion) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
