@@ -260,6 +260,12 @@ describe('stage and activate on publish', () => {
     expect(t.site.comments.map((c) => c.key)).toEqual(['RFS-1', 'RFS-2']);
     expect(await t.versions()).toEqual({ active: [2], staged: [] });
     expect((await t.repo.latestStaging('pol1'))?.flagged).toBe(2);
+    // A later edit of the page (nothing staged) doesn't even read the page.
+    let reads = 0;
+    const counting = { ...t.trigger, getPublishedPage: async (id: string) => { reads++; return t.trigger.getPublishedPage(id); } };
+    t.site.published = { ...t.site.published, version: 6 };
+    expect(await onPageUpdated(t.event(), counting)).toEqual({ kind: 'nothing-staged' });
+    expect(reads).toBe(0);
   });
 
   it('a draft save does not activate', async () => {

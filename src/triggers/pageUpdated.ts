@@ -208,7 +208,7 @@ export async function flagOpenAffected(policy: Policy, staging: Staging, page: P
 
 /** The Forge `avi:confluence:updated:page` trigger. Ignores anything that isn't a current page Rulebook governs. */
 export async function onPageUpdated(event: unknown, deps: PageUpdatedDeps): Promise<PublishOutcome> {
-  const content = (event as { content?: { id?: unknown; type?: unknown; status?: unknown } } | null)?.content;
+  const content = (event as { content?: { id?: unknown; type?: unknown; status?: unknown; version?: { number?: unknown } } } | null)?.content;
   const pageId = content?.id === undefined || content?.id === null ? '' : String(content.id);
   if (!PAGE_ID.test(pageId)) return { kind: 'ignored' };
   if (content?.type !== undefined && content.type !== 'page') return { kind: 'ignored' };
@@ -219,7 +219,12 @@ export async function onPageUpdated(event: unknown, deps: PageUpdatedDeps): Prom
   // Cheap gate before reading the page: something staged, or an activation a redelivery may need to finish.
   const staging = await deps.repo.latestStaging(policy.id);
   const staged = await deps.repo.listRules(policy.id, 'staged');
-  if (staged.length === 0 && staging?.status !== 'active') return { kind: 'nothing-staged' };
+  if (staged.length === 0) {
+    // Only a redelivery of the publish that activated the latest staging has anything left to do.
+    const eventVersion = Number(content?.version?.number);
+    if (staging?.status !== 'active') return { kind: 'nothing-staged' };
+    if (Number.isFinite(eventVersion) && eventVersion !== staging.activatedPageVersion) return { kind: 'nothing-staged' };
+  }
   const page = await deps.getPublishedPage(pageId); // never the draft
   return settlePublished(policy, { version: page.version.number, title: page.title, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps);
 }

@@ -113,6 +113,8 @@ function reusedResult(prior: Replay, now: number): StartReplayResult | null {
   const fresh = prior.status === 'done' && last >= now - REUSE_DONE_MS;
   const i = prior.input as Partial<ReplayInput> | undefined;
   if (!(live || fresh) || !i || typeof i.windowDays !== 'number') return null;
+  // A replay from before Task 14 can't be staged (no previewed text): start a new one instead of reusing it.
+  if (!Array.isArray(i.draftSentences)) return null;
   return {
     replayId: prior.id, expected: i.expected ?? 0, windowDays: i.windowDays, windowStart: prior.windowStart, windowEnd: prior.windowEnd,
     sentences: i.sentences ?? [], notPreviewed: i.notPreviewed ?? [], notes: i.notes ?? [], reused: true,

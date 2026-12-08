@@ -203,6 +203,17 @@ describe('startReplay', () => {
     const at = (ms: number) => () => new Date(Date.parse(NOW) + ms);
     const probe = (repo: MemoryRepo) => repo.reserveLimit(`replay:user:${LEAD}`, '2026-12-07T10:00:00.000Z');
 
+    it('a replay stored before Task 14 (no previewed text) is never reused: it could not be staged', async () => {
+      const { repo, deps } = await setup();
+      const first = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
+      const stored = (await repo.getReplay(first.replayId))!;
+      const { draftSentences: _d, ...oldInput } = stored.input as Record<string, unknown>;
+      await repo.createReplay({ ...stored, id: 'old-replay', input: oldInput, createdAt: '2026-12-07T10:00:01.000Z' });
+      const again = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, { ...deps, now: at(60_000) });
+      expect(again.reused).toBeUndefined();
+      expect(again.replayId).not.toBe('old-replay');
+    });
+
     it('reopening the same preview returns the running replay: no count, no limiter point, no push', async () => {
       const { repo, deps, order, pushed } = await setup();
       const first = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
