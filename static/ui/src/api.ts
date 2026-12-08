@@ -1,8 +1,9 @@
 import { invoke } from '@forge/bridge';
 import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 import type {
-  AdminProject, ApproveResult, DecisionPage, DecisionResultView, DraftResult, DraftStatus, HomeHealth, IssueGovernance, PolicyList,
-  PolicyRules, PolicyState, RequestApprovalResult, Result, RulePatch, RuleView, SampleStatusResult, SampleView,
+  AdminProject, ApproveResult, DecisionPage, DecisionResultView, DraftResult, DraftStatus, FeedbackAnswerView, FeedbackPromptView,
+  FeedbackSavedView, HomeHealth, IssueGovernance, PolicyList, PolicyRules, PolicyState, ReplayView, RequestApprovalResult, Result, RulePatch,
+  RuleView, SampleStatusResult, SampleView, StartReplayResult,
 } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
@@ -59,13 +60,29 @@ export const api = {
   listPolicies: (focusRuleId?: string) => call<PolicyList>('listPolicies', focusRuleId ? { focusRuleId } : {}),
   getPolicyRules: (policyId: string) => call<PolicyRules>('getPolicyRules', { policyId }),
   listDecisions: (filter: DecisionFilterInput = {}) => call<DecisionPage>('listDecisions', { ...filter }),
+  /** Impact preview: the page draft (`draft`), or a proposed text, against the rules in force over a window of days. */
+  startReplay: (input: { pageId: string; windowDays: number; draft?: boolean; proposedText?: string }) =>
+    call<StartReplayResult>('startReplay', { ...input }),
+  getReplay: (replayId: string) => call<ReplayView>('getReplay', { replayId }),
+  feedbackPrompt: () => call<FeedbackPromptView>('feedbackPrompt'),
+  saveFeedback: (input: { answer: FeedbackAnswerView | 'dismissed'; comment?: string; mayQuote?: boolean }) =>
+    call<FeedbackSavedView>('saveFeedback', { ...input }),
   /** The health resolver answers `{ok, rulesActive, appVersion}` without a `data` wrapper (only `{ok}` to non-admins). */
   health: async (): Promise<Result<HomeHealth>> => {
     const r = (await call<unknown>('health')) as Record<string, unknown>;
     if (r.ok !== true) return { ok: false, error: typeof r.error === 'string' ? r.error : GENERIC_ERROR };
     const version = typeof r.appVersion === 'string' ? r.appVersion : undefined;
     const environment = typeof r.environment === 'string' ? r.environment : undefined;
-    return { ok: true, data: { ok: true, rulesActive: typeof r.rulesActive === 'number' ? r.rulesActive : undefined, appVersion: version, environment } };
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        rulesActive: typeof r.rulesActive === 'number' ? r.rulesActive : undefined,
+        feedbackAnswers: typeof r.feedbackAnswers === 'number' ? r.feedbackAnswers : undefined,
+        appVersion: version,
+        environment,
+      },
+    };
   },
 };
 

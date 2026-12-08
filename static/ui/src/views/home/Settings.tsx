@@ -62,6 +62,12 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
         ) : (
           <dd className="rb-num">{plural(health.rulesActive, 'rule')} across this site</dd>
         )}
+        {health.feedbackAnswers !== undefined && (
+          <>
+            <dt>Preview feedback</dt>
+            <dd className="rb-num">{plural(health.feedbackAnswers, 'answer')} to “Did this preview change what you'd publish?”</dd>
+          </>
+        )}
         <dt>Sample data</dt>
         <dd>
           {s ? (

@@ -195,7 +195,7 @@ const SAMPLE_READY: SampleStatusResult = {
     counts: { past: 140, open: 5, blockedAt500: 9, blockedAt300: 21, newlyBlocked: 12, openAffected: 3 },
   },
 };
-const HEALTH = { ok: true, rulesActive: 5, appVersion: '7.1.0', environment: 'PRODUCTION' } as unknown as Result<unknown>;
+const HEALTH = { ok: true, rulesActive: 5, feedbackAnswers: 3, appVersion: '7.1.0', environment: 'PRODUCTION' } as unknown as Result<unknown>;
 
 // ---- interaction helpers
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
