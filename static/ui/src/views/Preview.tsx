@@ -333,7 +333,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
 
   if (!canPreview) {
     return (
-      <main className="rb-editor rb-preview">
+      <main className="rb-editor rb-impact">
         {header}
         <div className="rb-shell-body">
           <SectionMessage
@@ -602,7 +602,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
   }
 
   return (
-    <main className="rb-editor rb-preview">
+    <main className="rb-editor rb-impact">
       {header}
       <div className="rb-preview-body rb-stack-300">
         {editing && editBox}

@@ -36,7 +36,7 @@ export function sampleRows(from = 500, to = 300, pastCount = 140, openCount = 9,
   const rows: ReplayRowView[] = [];
   for (let i = 0; i < pastCount + openCount; i++) {
     const open = i >= pastCount;
-    const seed = (i * 7919) % 1000;
+    const seed = (Math.imul(i + 17, 2654435761) >>> 8) % 1000;
     const amount = open ? 180 + ((i * 131) % 520) : [45, 80, 120, 160, 210, 260, 320, 340, 380, 420, 450, 480, 560, 640, 720, 890, 1240, 1900, 3200, 6400][seed % 20];
     const plan = PLANS[(i * 3) % PLANS.length];
     const approved = open ? i % 5 === 0 : amount > from ? seed % 10 < 8 : seed % 10 < 2;
