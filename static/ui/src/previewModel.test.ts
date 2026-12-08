@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FEEDBACK_MAX, commentCounter, runKey, windowChange,
   TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf,
   progressText,
 } from './previewModel';
@@ -55,6 +56,10 @@ describe('impact preview model', () => {
     expect(expectOpen).toBeGreaterThan(0);
     // newest first
     expect(g.newlyBlocked.map((r) => r.date)).toEqual([...g.newlyBlocked.map((r) => r.date)].sort().reverse());
+    // Unchanged lists the requests blocked under both rules first, then the passing ones
+    const firstPassing = g.unchanged.findIndex((r) => outcomeOf(r) === 'unchanged');
+    expect(firstPassing).toBe(expectBoth);
+    expect(g.unchanged.slice(0, expectBoth).every((r) => outcomeOf(r) === 'blocked')).toBe(true);
     expect(outcomeCounts(rows)).toEqual({ unchanged: 140 - expectNewly - expectBoth, blocked: expectBoth, newly_blocked: expectNewly, newly_allowed: 0 });
   });
 
@@ -69,7 +74,7 @@ describe('impact preview model', () => {
     const f = headlineFigures(view(rows), 30, 'Finance')!;
     expect(f).toEqual({ newlyBlocked: expectNewly, pastTotal: 140, openAffected: expectOpen, newlyAllowed: 0, windowDays: 30, group: 'Finance' });
     expect(headlineText(f)).toBe(
-      `${expectNewly} of the last 30 days' 140 requests would have been blocked under the edit. ${expectOpen} open requests now need Finance approval.`,
+      `${expectNewly} of the last 30 days' 140 requests would have been newly blocked by the edit. ${expectOpen} open requests now need Finance approval.`,
     );
   });
 
@@ -77,10 +82,10 @@ describe('impact preview model', () => {
     const loosened = rows.map((r) => ({ ...r, before: r.after, after: r.before }));
     const f = headlineFigures(view(loosened), 7)!;
     const allowed = past.filter((r) => r._amount > 300 && r._amount <= 500 && !r._approved).length;
-    expect(headlineText(f)).toBe(`None of the last 7 days' 140 requests would have been blocked under the edit. No open requests need new approval. ${allowed} would no longer be blocked.`);
+    expect(headlineText(f)).toBe(`None of the last 7 days' 140 requests would have been newly blocked by the edit. No open requests need new approval. ${allowed} would no longer be blocked.`);
     const one = [{ ...rows[0], open: false, before: 'pass' as const, after: 'block' as const }, { ...rows[1], open: true, before: 'pass' as const, after: 'block' as const }];
     expect(headlineText(headlineFigures(view(one), 30, 'Finance')!)).toBe(
-      "1 of the last 30 days' 1 request would have been blocked under the edit. 1 open request now needs Finance approval.",
+      "1 of the last 30 days' 1 request would have been newly blocked by the edit. 1 open request now needs Finance approval.",
     );
     expect(headlineText(headlineFigures(view([]), 7)!)).toBe('No requests went through in the last 7 days. No open requests need new approval.');
   });
@@ -149,5 +154,20 @@ describe('impact preview model', () => {
   it('reads progress against the approximate count', () => {
     expect(progressText(62, 140, 'running')).toBe('Replaying 87 of about 140 requests…');
     expect(progressText(0, 1, 'queued')).toBe('Waiting to start · about 1 request in the window');
+  });
+
+  it('re-runs the last source on a window change, also a proposed edit while its box is open; caches per source and window', () => {
+    const proposed = { kind: 'proposed' as const, text: 'Refunds over $300 require Finance approval before Pay refund.' };
+    expect(windowChange('42', proposed, 7)).toEqual({ rerun: true, payload: { pageId: '42', windowDays: 7, proposedText: proposed.text } });
+    expect(windowChange('42', { kind: 'draft' }, 90)).toEqual({ rerun: true, payload: { pageId: '42', windowDays: 90, draft: true } });
+    expect(windowChange('42', null, 7)).toEqual({ rerun: false });
+    expect(runKey(proposed, 7)).not.toBe(runKey(proposed, 30));
+    expect(runKey({ kind: 'draft' }, 30)).not.toBe(runKey(proposed, 30));
+    expect(runKey(proposed, 30)).toBe(runKey({ ...proposed }, 30));
+  });
+
+  it('never cuts the feedback comment: over 500 the counter is an error', () => {
+    expect(commentCounter(FEEDBACK_MAX)).toEqual({ over: false, text: '500 of 500 characters' });
+    expect(commentCounter(612)).toEqual({ over: true, text: '612 of 500 characters: shorten it to send' });
   });
 });

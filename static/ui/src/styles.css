@@ -1677,3 +1677,8 @@ html[data-color-mode='dark'] .rb-strip {
     row-gap: var(--ds-space-050);
   }
 }
+/* The strip's focus ring survives forced colours: a transparent outline is drawn in the system colour there */
+.rb-strip-plot:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}

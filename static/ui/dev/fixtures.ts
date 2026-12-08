@@ -457,11 +457,37 @@ function previewScenarios(): Scenario[] {
     },
     {
       ...base, name: 'preview-expired', title: 'Preview: expired', note: 'getReplay refuses a preview older than 14 days.',
-      responses: draft({ ok: false, error: 'This preview has expired. Run it again.' }),
+      responses: draft({ ok: false, error: 'This preview has expired. Run it again.', code: 'PREVIEW_EXPIRED' }),
     },
     {
       ...base, name: 'preview-refused-window', title: 'Preview: window too large', note: 'startReplay refused over 1,000 requests.',
-      responses: draft(done(), { startReplay: { ok: false, error: 'Narrow the window (limit 1,000 requests).' } }),
+      responses: draft(done(), { startReplay: { ok: false, error: 'Narrow the window (limit 1,000 requests).', code: 'NARROW_WINDOW' } }),
+    },
+    {
+      ...base, name: 'preview-proposed-refused', title: 'Preview: proposed edit, window too large', note: 'Proposed path refused; "Try the last 7 days" re-runs the same edit (the 7-day run succeeds).',
+      responses: {
+        getPolicyState: ok(S.active), feedbackPrompt: noPrompt, getReplay: done(),
+        startReplay: (p) => (Number(p.windowDays) > 7 ? { ok: false, error: 'Narrow the window (limit 1,000 requests).', code: 'NARROW_WINDOW' } : P.startFor()(p)),
+      },
+      after: async (root) => {
+        await editAmount(root);
+        await click(root, 'Preview this edit');
+        await wait(400);
+      },
+    },
+    {
+      ...base, name: 'preview-proposed-refused-retried', title: 'Preview: proposed edit, retried at 7 days', note: 'After "Try the last 7 days" on the refusal: the same edit over 7 days.',
+      responses: {
+        getPolicyState: ok(S.active), feedbackPrompt: noPrompt, getReplay: done(),
+        startReplay: (p) => (Number(p.windowDays) > 7 ? { ok: false, error: 'Narrow the window (limit 1,000 requests).', code: 'NARROW_WINDOW' } : P.startFor()(p)),
+      },
+      after: async (root) => {
+        await editAmount(root);
+        await click(root, 'Preview this edit');
+        await wait(400);
+        await click(root, 'Try the last 7 days');
+        await wait(1600);
+      },
     },
     {
       ...base, name: 'preview-limited', title: 'Preview: too many tries', note: 'The limiter refused a start.',
@@ -470,6 +496,29 @@ function previewScenarios(): Scenario[] {
     {
       ...base, name: 'preview-feedback', title: 'Preview: feedback prompt', note: 'First completed preview: the one-question prompt below the results.',
       responses: draft(done(), { feedbackPrompt: ok({ show: true }) }),
+    },
+    {
+      ...base, name: 'preview-feedback-over', title: 'Preview: feedback comment too long', note: '612 characters: the counter is an error and Send is off (nothing is cut).',
+      responses: draft(done(), { feedbackPrompt: ok({ show: true }) }),
+      after: async (root) => {
+        await wait(1600);
+        await click(root, 'Yes');
+        const area = await waitFor(() => root.querySelector<HTMLTextAreaElement>('#rb-feedback-comment'));
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+        setter.call(area, 'The $300 line would have stopped refunds we approve by phone. '.repeat(10).slice(0, 612));
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(150);
+      },
+    },
+    {
+      ...base, name: 'preview-feedback-already', title: 'Preview: feedback already given', note: 'The server had an answer already (saved: false).',
+      responses: draft(done(), { feedbackPrompt: ok({ show: true }), saveFeedback: ok({ saved: false }) }),
+      after: async (root) => {
+        await wait(1600);
+        await click(root, 'No');
+        await click(root, 'Send answer');
+        await wait(300);
+      },
     },
     {
       ...base, name: 'preview-read-only', title: 'Preview: read-only user', note: 'No edit access: no replay is started.',

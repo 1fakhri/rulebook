@@ -15,7 +15,8 @@ import { SkeletonLine } from '../components/Skeleton';
 import { RESULT_APPEARANCE, RESULT_LABEL, plural, shortDate } from '../format';
 import type { Host } from '../host';
 import {
-  editGroup, groupRows, headlineFigures, headlineParts, headlineText, progressText, type HeadlinePart,
+  editGroup, groupRows, headlineFigures, headlineParts, headlineText, outcomeOf, progressText, runKey, windowChange,
+  type HeadlinePart, type PreviewSource,
 } from '../previewModel';
 import type { PolicyState, ReplayRowView, ReplayView, Result, StartReplayResult } from '../types';
 
@@ -32,11 +33,10 @@ const POLL_MS = 2000;
 const FIRST_POLL_MS = 1000;
 const WINDOWS = [7, 30, 90] as const;
 const PAGE_ROWS = 10;
-const EXPIRED = /has expired/i;
-const NARROW = /narrow the window/i;
 
 type Safe = <T>(p: Promise<Result<T>>) => Promise<Result<T>>;
-type Source = { kind: 'draft' } | { kind: 'proposed'; text: string };
+type Source = PreviewSource;
+type StartError = { error: string; code?: string };
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -140,13 +140,20 @@ function Rows({ rows, host, open, planField }: { rows: ReplayRowView[]; host: Ho
                   </td>
                   <td data-label="Outcome and reason">
                     <span className="rb-stack-050">
-                      <span className="rb-row rb-row--tight">
-                        <span className="rb-visually-hidden">{open ? 'Now: ' : 'Under the rules in force: '}</span>
-                        <Lozenge appearance={RESULT_APPEARANCE[r.before]}>{RESULT_LABEL[r.before]}</Lozenge>
-                        <span aria-hidden="true" className="rb-subtle">→</span>
-                        <span className="rb-visually-hidden">under the edit: </span>
-                        <Lozenge appearance={RESULT_APPEARANCE[r.after]}>{RESULT_LABEL[r.after]}</Lozenge>
-                      </span>
+                      {!open && outcomeOf(r) === 'blocked' ? (
+                        <span className="rb-row rb-row--tight">
+                          <Lozenge appearance="danger">Blocked now</Lozenge>
+                          <span className="rb-meta-inline">and under the edit</span>
+                        </span>
+                      ) : (
+                        <span className="rb-row rb-row--tight">
+                          <span className="rb-visually-hidden">{open ? 'Now: ' : 'Under the rules in force: '}</span>
+                          <Lozenge appearance={RESULT_APPEARANCE[r.before]}>{RESULT_LABEL[r.before]}</Lozenge>
+                          <span aria-hidden="true" className="rb-subtle">→</span>
+                          <span className="rb-visually-hidden">under the edit: </span>
+                          <Lozenge appearance={RESULT_APPEARANCE[r.after]}>{RESULT_LABEL[r.after]}</Lozenge>
+                        </span>
+                      )}
                       <span className="rb-reason-text">{r.reason}</span>
                     </span>
                   </td>
@@ -212,32 +219,42 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
   const [start, setStart] = useState<StartReplayResult | null>(null);
   const [view, setView] = useState<ReplayView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<StartError | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [expired, setExpired] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<boolean>(false);
   const runId = useRef(0);
   const asked = useRef(false);
+  /** Started replays per source and window: switching back to a window shows its replay without starting another. */
+  const cache = useRef(new Map<string, StartReplayResult>());
 
   const run = useCallback(
-    async (src: Source, days: number) => {
+    async (src: Source, days: number, fresh = false) => {
       const id = ++runId.current;
+      const key = runKey(src, days);
       setSource(src);
+      setWindowDays(days);
       setStart(null);
       setView(null);
       setStartError(null);
       setPollError(null);
       setExpired(null);
+      if (fresh) cache.current.delete(key);
+      const cached = cache.current.get(key);
+      if (cached) {
+        setStart(cached);
+        setEditing(false);
+        return;
+      }
       setBusy(true);
-      const res = await safe(
-        api.startReplay({ pageId, windowDays: days, ...(src.kind === 'draft' ? { draft: true } : { proposedText: src.text }) }),
-      );
+      const res = await safe(api.startReplay(windowChange(pageId, src, days).payload!));
       if (id !== runId.current) return;
       setBusy(false);
       if (res.ok) {
+        cache.current.set(key, res.data);
         setStart(res.data);
         setEditing(false);
-      } else setStartError(res.error);
+      } else setStartError({ error: res.error, code: res.code });
     },
     [pageId, safe],
   );
@@ -266,7 +283,8 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
         setPollError(null);
         setView(res.data);
         if (res.data.status === 'done' || res.data.status === 'failed') return;
-      } else if (EXPIRED.test(res.error)) {
+      } else if (res.code === 'PREVIEW_EXPIRED') {
+        cache.current.delete(runKey(source ?? { kind: 'draft' }, start.windowDays));
         setExpired(res.error);
         return;
       } else if (++errors >= 3) {
@@ -293,12 +311,15 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
     });
   }, [view?.status, safe]);
 
+  /** "Run it again" after a failure or expiry: always a new start (the server may still reuse a running one). */
   const rerun = (days = windowDays) => {
-    if (source) void run(source, days);
+    if (source) void run(source, days, true);
   };
+  /** A window change re-runs the last source (also while the edit box is open); with nothing run yet it only selects. */
   const changeWindow = (days: number) => {
-    setWindowDays(days);
-    if (source && !editing) void run(source, days);
+    const next = windowChange(pageId, source, days);
+    if (next.rerun && source) void run(source, days);
+    else setWindowDays(days);
   };
 
   const activeVersion = s.policy?.activeVersion ?? null;
@@ -430,13 +451,14 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
     </SectionMessage>
   );
 
-  // ---- window control (one row above the strip)
+  // ---- window control (one row above the strip); off while a replay is starting, queued or running
+  const replaying = busy || (!!start && !view?.result && view?.status !== 'failed' && !expired && !pollError);
   const windowRow = (
     <div className="rb-spread rb-spread--wrap rb-window-row">
       <div className="rb-row" role="group" aria-label="Requests from">
         <span className="rb-meta-inline">Requests from</span>
         {WINDOWS.map((d) => (
-          <Button key={d} spacing="compact" isSelected={windowDays === d} aria-pressed={windowDays === d} isDisabled={busy} onClick={() => changeWindow(d)}>
+          <Button key={d} spacing="compact" isSelected={windowDays === d} aria-pressed={windowDays === d} isDisabled={replaying} onClick={() => changeWindow(d)}>
             {`Last ${d} days`}
           </Button>
         ))}
@@ -454,22 +476,30 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
   let resultsShown = false;
   const nextWider = WINDOWS.find((d) => d > (start?.windowDays ?? windowDays));
   if (startError) {
-    const narrow = NARROW.test(startError);
+    const narrow = startError.code === 'NARROW_WINDOW';
+    const tooManyOpen = startError.code === 'TOO_MANY_OPEN';
+    const src = source;
     results = (
       <SectionMessage
         appearance="warning"
-        title={narrow ? 'Too many requests in this window' : "The preview didn't start"}
+        title={narrow ? 'Too many requests in this window' : tooManyOpen ? 'Too many open requests to preview' : "The preview didn't start"}
         actions={
-          narrow
+          narrow && src
             ? WINDOWS.filter((d) => d < windowDays).map((d) => (
-              <SectionMessageAction key={d} onClick={() => changeWindow(d)}>{`Try the last ${d} days`}</SectionMessageAction>
+              <SectionMessageAction key={d} onClick={() => void run(src, d)}>{`Try the last ${d} days`}</SectionMessageAction>
             ))
-            : source
-              ? [<SectionMessageAction key="again" onClick={() => rerun()}>Try again</SectionMessageAction>]
+            : src && !tooManyOpen
+              ? [<SectionMessageAction key="again" onClick={() => void run(src, windowDays, true)}>Try again</SectionMessageAction>]
               : undefined
         }
       >
-        <p className="rb-p">{narrow ? `${startError} Pick a shorter window: the preview replays every request in it.` : startError}</p>
+        <p className="rb-p">
+          {narrow
+            ? `${startError.error} Pick a shorter window: the preview replays every request in it.`
+            : tooManyOpen
+              ? `${startError.error} Close or resolve older open requests in the project, then try again.`
+              : startError.error}
+        </p>
       </SectionMessage>
     );
   } else if (expired) {

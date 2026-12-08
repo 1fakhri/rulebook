@@ -44,7 +44,10 @@ export function groupRows(rows: ReplayRowView[]): PreviewGroups {
     past,
     newlyBlocked: past.filter((r) => outcomeOf(r) === 'newly_blocked').sort(byDateDesc),
     newlyAllowed: past.filter((r) => outcomeOf(r) === 'newly_allowed').sort(byDateDesc),
-    unchanged: past.filter((r) => outcomeOf(r) === 'unchanged' || outcomeOf(r) === 'blocked').sort(byDateDesc),
+    // blocked under both rules first (they still need approval), then the ones that pass either way
+    unchanged: past
+      .filter((r) => outcomeOf(r) === 'unchanged' || outcomeOf(r) === 'blocked')
+      .sort((a, b) => Number(outcomeOf(b) === 'blocked') - Number(outcomeOf(a) === 'blocked') || byDateDesc(a, b)),
     openAffected: open.filter((r) => outcomeOf(r) === 'newly_blocked').sort(byDateDesc),
   };
 }
@@ -81,8 +84,8 @@ export function headlineFigures(view: Pick<ReplayView, 'result'>, windowDays: nu
 const req = (n: number) => (n === 1 ? 'request' : 'requests');
 
 /**
- * "12 of the last 30 days' 140 requests would have been blocked under the edit. 3 open requests now need Finance
- * approval." (+ "2 would no longer be blocked." when the edit loosens anything).
+ * "12 of the last 30 days' 140 requests would have been newly blocked by the edit. 3 open requests now need Finance
+ * approval." ("newly": requests blocked under both rules are not counted here) (+ "2 would no longer be blocked." when the edit loosens anything).
  */
 export function headlineParts(f: HeadlineFigures): HeadlinePart[] {
   const parts: HeadlinePart[] = [];
@@ -91,7 +94,7 @@ export function headlineParts(f: HeadlineFigures): HeadlinePart[] {
   } else {
     if (f.newlyBlocked === 0) parts.push('None');
     else parts.push({ figure: f.newlyBlocked });
-    parts.push(` of the last ${f.windowDays} days' `, { figure: f.pastTotal }, ` ${req(f.pastTotal)} would have been blocked under the edit.`);
+    parts.push(` of the last ${f.windowDays} days' `, { figure: f.pastTotal }, ` ${req(f.pastTotal)} would have been newly blocked by the edit.`);
   }
   const approval = f.group ? `${f.group} approval` : 'approval';
   if (f.openAffected > 0) {
@@ -274,4 +277,36 @@ export function progressText(progress: number, expected: number, status: ReplayV
   if (status === 'queued') return `Waiting to start · about ${expected.toLocaleString('en-US')} ${req(expected)} in the window`;
   const done = Math.min(expected, Math.round((Math.max(0, Math.min(100, progress)) / 100) * expected));
   return `Replaying ${done.toLocaleString('en-US')} of about ${expected.toLocaleString('en-US')} ${req(expected)}…`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Runs and the feedback comment
+
+/** What a preview replays: the page draft, or a proposed text. */
+export type PreviewSource = { kind: 'draft' } | { kind: 'proposed'; text: string };
+
+/** One cache key per source and window: switching back to a window reuses its replay. */
+export const runKey = (src: PreviewSource, days: number) => `${src.kind === 'draft' ? 'draft' : `proposed:${src.text}`}|${days}`;
+
+/** The startReplay payload for a source and a window. */
+export const startPayload = (pageId: string, src: PreviewSource, days: number) => ({
+  pageId,
+  windowDays: days,
+  ...(src.kind === 'draft' ? { draft: true } : { proposedText: src.text }),
+});
+
+/**
+ * A window change (the control, or a refusal's "Try the last 7 days"): re-run the last source with the new window,
+ * also while the edit box is open; with nothing run yet, only the selection changes.
+ */
+export function windowChange(pageId: string, source: PreviewSource | null, days: number) {
+  return source ? { rerun: true as const, payload: startPayload(pageId, source, days) } : { rerun: false as const };
+}
+
+export const FEEDBACK_MAX = 500;
+/** The comment counter: over the cap it is an error and Send is off (the text is never cut). */
+export function commentCounter(length: number): { over: boolean; text: string } {
+  return length > FEEDBACK_MAX
+    ? { over: true, text: `${length} of ${FEEDBACK_MAX} characters: shorten it to send` }
+    : { over: false, text: `${length} of ${FEEDBACK_MAX} characters` };
 }

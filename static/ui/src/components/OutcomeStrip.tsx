@@ -215,8 +215,9 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label }: { rows: Re
       <p id={hintId} className="rb-visually-hidden">
         One mark per request, by request date. Use the left and right arrow keys to read each request. The tabs below list them all.
       </p>
+      {/* read out for keyboard moves only; hovering is visual (the tooltip) and would flood a screen reader */}
       <p className="rb-visually-hidden" aria-live="polite">
-        {tick ? tickSummary(tick.row) : ''}
+        {tick && keyboard ? tickSummary(tick.row) : ''}
       </p>
       <StripLegend rows={rows} />
     </div>

@@ -2,15 +2,15 @@ import { useState } from 'react';
 import Button from '@atlaskit/button/new';
 import { Checkbox } from '@atlaskit/checkbox';
 import TextArea from '@atlaskit/textarea';
+import { commentCounter } from '../previewModel';
 import type { FeedbackAnswerView, Result } from '../types';
 
 /**
  * The one-question prompt under the first completed preview (build/traction.md). Inline, never an overlay; shown once
- * per user (the server decides); dismissible. The comment is capped at 500 characters in the field and on the server
- * (a longer one is refused there, never cut).
+ * per user (the server decides); dismissible. The comment is never cut: over 500 characters the counter turns into an
+ * error and Send is off (the server refuses a longer one too).
  */
 
-export const FEEDBACK_MAX = 500;
 const ANSWERS: { value: FeedbackAnswerView; label: string }[] = [
   { value: 'yes', label: 'Yes' },
   { value: 'no', label: 'No' },
@@ -25,9 +25,17 @@ export function FeedbackPrompt({ onSave, initial }: { onSave: Save; initial?: { 
   const [mayQuote, setMayQuote] = useState(false);
   const [busy, setBusy] = useState<'send' | 'dismiss' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [state, setState] = useState<'open' | 'sent' | 'dismissed'>(initial?.done ? 'sent' : 'open');
+  const [state, setState] = useState<'open' | 'sent' | 'already' | 'dismissed'>(initial?.done ? 'sent' : 'open');
+  const counter = commentCounter(comment.length);
 
   if (state === 'dismissed') return null;
+  if (state === 'already') {
+    return (
+      <section className="rb-feedback" aria-live="polite">
+        <p className="rb-p">You've already answered. Thanks.</p>
+      </section>
+    );
+  }
   if (state === 'sent') {
     return (
       <section className="rb-feedback" aria-live="polite">
@@ -37,12 +45,12 @@ export function FeedbackPrompt({ onSave, initial }: { onSave: Save; initial?: { 
   }
 
   const send = async () => {
-    if (!answer) return;
+    if (!answer || counter.over) return;
     setBusy('send');
     setError(null);
     const res = await onSave({ answer, ...(comment.trim() ? { comment } : {}), mayQuote });
     setBusy(null);
-    if (res.ok) setState('sent');
+    if (res.ok) setState(res.data.saved ? 'sent' : 'already');
     else setError(res.error);
   };
   const dismiss = async () => {
@@ -80,14 +88,14 @@ export function FeedbackPrompt({ onSave, initial }: { onSave: Save; initial?: { 
         <TextArea
           id="rb-feedback-comment"
           value={comment}
-          maxLength={FEEDBACK_MAX}
+          isInvalid={counter.over}
           minimumRows={2}
           resize="vertical"
           onChange={(e) => setComment(e.currentTarget.value)}
           aria-describedby="rb-feedback-count"
         />
-        <p id="rb-feedback-count" className="rb-meta">
-          {comment.length} of {FEEDBACK_MAX} characters
+        <p id="rb-feedback-count" className={counter.over ? 'rb-field-error' : 'rb-meta'} aria-live={counter.over ? 'polite' : undefined}>
+          {counter.text}
         </p>
       </div>
       <Checkbox isChecked={mayQuote} onChange={(e) => setMayQuote(e.currentTarget.checked)} label="You may quote this, with my role" />
@@ -97,7 +105,7 @@ export function FeedbackPrompt({ onSave, initial }: { onSave: Save; initial?: { 
         </p>
       )}
       <div>
-        <Button isDisabled={!answer} isLoading={busy === 'send'} onClick={() => void send()}>
+        <Button isDisabled={!answer || counter.over} isLoading={busy === 'send'} onClick={() => void send()}>
           Send answer
         </Button>
       </div>
