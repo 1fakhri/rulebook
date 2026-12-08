@@ -1670,3 +1670,10 @@ html[data-color-mode='dark'] .rb-strip {
     padding: var(--ds-space-150);
   }
 }
+/* Narrow: the preview's tabs wrap onto two rows instead of clipping their counts */
+@media (max-width: 599px) {
+  .rb-impact [role='tablist'] {
+    flex-wrap: wrap;
+    row-gap: var(--ds-space-050);
+  }
+}

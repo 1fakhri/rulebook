@@ -417,7 +417,8 @@ function previewScenarios(): Scenario[] {
       after: async (root) => {
         const plot = await waitFor(() => root.querySelector<HTMLElement>('.rb-strip-plot'));
         plot.focus();
-        plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        // keyboard focus lands on the first newly blocked request and shows its tooltip
+        plot.focus();
         await wait(150);
       },
     },

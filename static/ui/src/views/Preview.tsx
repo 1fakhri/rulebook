@@ -394,22 +394,20 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
 
   const diffBlock = start && (
     <section className="rb-stack-100" aria-labelledby="rb-diff-title">
-      <div className="rb-spread rb-spread--wrap">
-        <h2 className="rb-section-title" id="rb-diff-title">
-          {`${diffLabel} against ${activeVersion ? `v${activeVersion} in force` : 'no rules'}`}
-        </h2>
-        {!editing && (
-          <Button appearance="subtle" spacing="compact" onClick={() => setEditing(true)}>
-            {source?.kind === 'draft' ? 'Try a different edit' : 'Change the edit'}
-          </Button>
-        )}
-      </div>
+      <h2 className="rb-section-title" id="rb-diff-title">
+        {`${diffLabel} against ${activeVersion ? `v${activeVersion} in force` : 'no rules'}`}
+      </h2>
       {start.sentences.length ? (
         <SentenceDiff sentences={start.sentences} page={s.sentences} label={diffLabel} />
       ) : (
         <p className="rb-p rb-subtle">
           No sentence differs from the version in force, so every request keeps its outcome. Try a different edit to see one.
         </p>
+      )}
+      {!editing && (
+        <button type="button" className="rb-linkish" onClick={() => setEditing(true)}>
+          {source?.kind === 'draft' ? 'Try a different edit' : 'Change the edit'}
+        </button>
       )}
     </section>
   );
