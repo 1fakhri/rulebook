@@ -366,7 +366,9 @@ function previewScenarios(): Scenario[] {
   const done = (o: Parameters<typeof P.replayView>[0] = {}): Responder => (p) => {
     const days = Number(/-(\d+)$/.exec(String(p.replayId ?? ''))?.[1] ?? 30);
     const { windowStart: _s, windowEnd: _e, ...keep } = o.start ?? P.started();
-    return ok(P.replayView({ ...o, start: P.started({ ...keep, windowDays: days, replayId: `sample-replay-${days}` }) }));
+    // sample rows for that window (the 30-day sample scaled), unless the state gives its own
+    const rows = o.rows ?? (days === 30 ? undefined : P.sampleRows(500, 300, Math.round((140 * days) / 30), 9, days));
+    return ok(P.replayView({ ...o, ...(rows ? { rows } : {}), start: P.started({ ...keep, windowDays: days, replayId: `sample-replay-${days}` }) }));
   };
   const draft = (getReplay: Responder, extra: Record<string, Responder> = {}): Record<string, Responder> => ({
     getPolicyState: ok(S.pending), startReplay: P.startFor(), getReplay, feedbackPrompt: noPrompt, saveFeedback: ok({ saved: true }), ...extra,
