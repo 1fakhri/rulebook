@@ -369,7 +369,7 @@ export function Preview({ host, state, safe, onBack }: { host: Host; state: Poli
       <TextArea
         aria-labelledby="rb-edit-title"
         value={draftText}
-        minimumRows={6}
+        minimumRows={Math.min(14, Math.max(4, s.sentences.length + 1))}
         resize="vertical"
         onChange={(e) => setDraftText(e.currentTarget.value)}
       />
