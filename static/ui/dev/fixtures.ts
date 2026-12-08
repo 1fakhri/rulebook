@@ -362,7 +362,12 @@ function previewScenarios(): Scenario[] {
   const ext = editor(`?pageId=${SAMPLE_PAGE_ID}&view=preview`);
   const base = { view: 'editor' as const, extension: ext, storage: COACH_DISMISSED };
   const noPrompt = ok({ show: false });
-  const done = (o: Parameters<typeof P.replayView>[0] = {}) => ok(P.replayView(o));
+  // getReplay answers for the window the replay was started with (the fixture replay id carries it)
+  const done = (o: Parameters<typeof P.replayView>[0] = {}): Responder => (p) => {
+    const days = Number(/-(\d+)$/.exec(String(p.replayId ?? ''))?.[1] ?? 30);
+    const { windowStart: _s, windowEnd: _e, ...keep } = o.start ?? P.started();
+    return ok(P.replayView({ ...o, start: P.started({ ...keep, windowDays: days, replayId: `sample-replay-${days}` }) }));
+  };
   const draft = (getReplay: Responder, extra: Record<string, Responder> = {}): Record<string, Responder> => ({
     getPolicyState: ok(S.pending), startReplay: P.startFor(), getReplay, feedbackPrompt: noPrompt, saveFeedback: ok({ saved: true }), ...extra,
   });

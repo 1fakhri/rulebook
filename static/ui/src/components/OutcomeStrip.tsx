@@ -157,7 +157,8 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label }: { rows: Re
   };
 
   const tipLeft = tick && layout ? Math.max(0, Math.min(width - 300, tick.x - 150)) : 0;
-  const tipTop = tick ? tick.line * LINE_H + BASE + 8 : 0;
+  // below the whole plot, so the tooltip never covers other ticks (it may sit over the legend while it shows)
+  const tipTop = layout ? layout.lines.length * LINE_H + 4 : 0;
   // fade in left to right by date: ≤ 600 ms of stagger + 200 ms fade
   const delay = (t: StripTick) => (layout && layout.days > 1 ? Math.round((t.day / (layout.days - 1)) * 600) : 0);
 

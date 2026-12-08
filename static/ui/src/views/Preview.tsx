@@ -31,7 +31,7 @@ import type { PolicyState, ReplayRowView, ReplayView, Result, StartReplayResult 
 const POLL_MS = 2000;
 const FIRST_POLL_MS = 1000;
 const WINDOWS = [7, 30, 90] as const;
-const PAGE_ROWS = 50;
+const PAGE_ROWS = 10;
 const EXPIRED = /has expired/i;
 const NARROW = /narrow the window/i;
 

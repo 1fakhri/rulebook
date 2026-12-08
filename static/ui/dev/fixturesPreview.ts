@@ -106,7 +106,7 @@ export const DIFF_NOTES: ReplaySentenceView[] = [
 export function started(o: Partial<StartReplayResult> = {}): StartReplayResult {
   const windowDays = o.windowDays ?? 30;
   return {
-    replayId: 'sample-replay-1', expected: 149, windowDays, windowStart: iso(NOW - windowDays * DAY), windowEnd: iso(NOW),
+    replayId: `sample-replay-${windowDays}`, expected: 149, windowDays, windowStart: iso(NOW - windowDays * DAY), windowEnd: iso(NOW),
     sentences: DIFF_300, notPreviewed: [], notes: [], ...o,
   };
 }
