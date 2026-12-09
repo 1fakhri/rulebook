@@ -502,7 +502,12 @@ export function Editor({ host }: { host: Host }) {
             {approveBar}
           </div>
         )}
-        {ruleGroup(`Staged · v${latest}`, 'Goes live when the page is published', s.rules.staged, drafts.length === 0)}
+        {ruleGroup(
+          `Staged · v${latest}`,
+          s.staging?.state === 'staged' && s.staging.expired ? "Expired: won't go live" : 'Goes live when the page is published',
+          s.rules.staged,
+          drafts.length === 0,
+        )}
         {ruleGroup(
           `In force${activeVersion ? ` · v${activeVersion}` : ''}`,
           s.policy?.activeSince ? `Since ${shortDate(s.policy.activeSince)}` : '',
