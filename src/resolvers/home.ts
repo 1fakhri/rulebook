@@ -2,19 +2,20 @@ import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM } from 
 import type { Condition, Rule } from '../domain/rules';
 import { PlatformError } from '../platform/http';
 import type { ApprovalRequestMark } from '../platform/jira';
+import type { Outcome } from '../validator/governedTransition';
 import {
   HIDDEN_POLICY, ISSUE_KEY, RovoInputError, governingOutcomes, issueKeyOf, issueProjectOf, policyCiter, type Citation, type Input,
   type RovoDeps,
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
-import { LimitError } from '../security/limits';
+import { LimitError, REFUSED } from '../security/limits';
 import {
   MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type StoredDecision, type StoredRule,
 } from '../store/repo';
 import type { Result } from './editorTypes';
 import type {
   ApprovalView, CheckView, CitationView, DecisionPage, DecisionResultView, DecisionView, FieldValueView, GovernedRuleView, IssueGovernance,
-  PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus, RuleWordsView,
+  PrecheckView, PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus, RuleWordsView,
 } from './homeTypes';
 
 /**
@@ -137,6 +138,40 @@ export function outcomeClause(d: Pick<StoredDecision, 'result' | 'reason' | 'evi
 }
 
 /**
+ * The issue panel's pre-check, from the dry run (the validator's own matching and evaluation, nothing written):
+ * "would be blocked: no Finance approval yet", "would pass: Finance approval found". Null for a rule the dry run
+ * couldn't place (not checked).
+ */
+export function precheckClause(o: Pick<Outcome, 'result' | 'reason'>, rule: { requirement: { group: string; minCount: number } }): PrecheckView | null {
+  const { group, minCount } = rule.requirement;
+  const reason = (o.reason ?? '').trim().replace(/[.\s]+$/, '');
+  if (o.result === 'block') {
+    const parsed = /only (\d+) valid approval/.exec(reason);
+    const valid = parsed ? Number(parsed[1]) : 0;
+    return {
+      verdict: 'block',
+      text: valid === 0 ? `would be blocked: no ${group} approval yet` : `would be blocked: only ${valid} of ${minCount} ${group} approvals so far`,
+    };
+  }
+  if (o.result === 'indeterminate') {
+    // Field names keep their case: "Amount is empty", "Amount has a value Rulebook can't read".
+    const why = reason.replace(/^Can't be checked: /i, '') || "Rulebook can't read a value the rule needs";
+    return { verdict: 'block', text: `would be blocked: ${why}` };
+  }
+  if (o.result === 'pass') {
+    return { verdict: 'pass', text: minCount === 1 ? `would pass: ${group} approval found` : `would pass: ${minCount} ${group} approvals found` };
+  }
+  if (o.result === 'not_applicable') {
+    const cond = /condition "(.+)" is not met/.exec(reason);
+    if (cond) return { verdict: 'pass', text: `would pass: the rule doesn't apply (“${cond[1]}” isn't true)` };
+    const exc = /exception "(.+)"/.exec(reason);
+    if (exc) return { verdict: 'pass', text: `would pass: the rule doesn't apply (the exception “${exc[1]}” matches)` };
+    return { verdict: 'pass', text: "would pass: the rule doesn't apply" };
+  }
+  return null;
+}
+
+/**
  * Decision rows as the caller may see them: citations page-gated, reasons neutral when the page is hidden, approvals
  * (name, group, time) and the field values used. Rules are read from the store (any status: old decisions cite
  * retired versions); names come from the evidence, else one user lookup as the caller.
@@ -244,19 +279,34 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
     deps.repo.listActiveRulesForProject(projectKey),
     deps.repo.listDecisions({ issueKey, limit: HISTORY_LIMIT }),
   ]);
-  const { outcomes, unchecked } = await governingOutcomes(deps, issueKey, projectKey, listed.rules, deps.now().toISOString());
+  // The dry run reads the issue, its history, approvals and groups as the app: one 'read' point per panel load. Over
+  // the limit the panel still answers from the store (every project rule listed, no pre-check).
+  let dry: Awaited<ReturnType<typeof governingOutcomes>>;
+  try {
+    const out = await deps.guarded({ user: caller.accountId }, 'read', () =>
+      governingOutcomes(deps, issueKey, projectKey, listed.rules, deps.now().toISOString()),
+    );
+    dry = out === REFUSED ? { outcomes: [], failed: 0, unchecked: listed.rules } : out;
+  } catch (e) {
+    if (!(e instanceof LimitError)) throw e;
+    dry = { outcomes: [], failed: 0, unchecked: listed.rules };
+  }
+  const { outcomes, unchecked } = dry;
   const citer = policyCiter(deps);
 
-  const governing = [...outcomes.map((o) => o.rule!), ...unchecked];
+  const governing: { rule: StoredRule; outcome?: Outcome }[] = [...outcomes.map((o) => ({ rule: o.rule!, outcome: o })), ...unchecked.map((rule) => ({ rule }))];
   const governedBy: GovernedRuleView[] = [];
-  for (const rule of governing) {
+  for (const { rule, outcome } of governing) {
     const c = await citer.cite(rule);
     const p = await citer.policy(rule.policyId);
+    // The pre-check names the group and transition, so it is shown only with the rule (a page the caller can view).
+    const pre = c.visible && outcome ? precheckClause(outcome, rule) : null;
     governedBy.push({
       ruleId: rule.id,
       cite: citationView(rule, c, p.pageId),
       minCount: rule.requirement.minCount,
       ...(c.visible ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, rule: ruleWordsOf(rule) } : {}),
+      ...(pre ? { precheck: pre } : {}),
     });
   }
 

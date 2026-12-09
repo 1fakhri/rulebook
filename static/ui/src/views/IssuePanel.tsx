@@ -56,7 +56,10 @@ function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleV
             <PolicyCite host={host} cite={g.cite} />
             {g.cite.visible && <PolicyQuote items={citedItems(g.cite.ns, g.cite.sentences, g.ruleId)} label="Cited sentences" />}
             {g.rule ? (
-              <RuleSentence rule={g.rule} />
+              <>
+                <RuleSentence rule={g.rule} />
+                {g.precheck && g.transitionName && <Precheck transitionName={g.transitionName} precheck={g.precheck} />}
+              </>
             ) : (
               <p className="rb-meta">The policy page isn't shared with you, so Rulebook shows only its section number. Ask the policy owner to see the rule.</p>
             )}
@@ -65,6 +68,17 @@ function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleV
       </ul>
       {uncertain && <p className="rb-meta">Jira didn't answer for every rule just now, so this list may include rules that don't apply to this request type.</p>}
     </section>
+  );
+}
+
+/** "If moved to Pay refund now: would be blocked: no Finance approval yet" (the dry run; nothing is recorded). */
+function Precheck({ transitionName, precheck }: { transitionName: string; precheck: NonNullable<GovernedRuleView['precheck']> }) {
+  const [verdict, ...rest] = precheck.text.split(': ');
+  return (
+    <p className="rb-precheck">
+      If moved to {transitionName} now: <span className="rb-strong">{verdict}</span>
+      {rest.length ? `: ${rest.join(': ')}` : ''}.
+    </p>
   );
 }
 

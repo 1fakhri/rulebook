@@ -15,7 +15,7 @@ export const ROVO_AGENT = { key: 'rulebook-agent', name: 'Rulebook' };
 export type Host = {
   extensionType: string;
   pageId?: string;
-  /** `?view=` on the editor URL ('preview' for the impact preview placeholder). */
+  /** `?view=` on the editor URL ('preview' opens the impact preview). */
   viewParam?: string;
   localId?: string;
   siteUrl?: string;

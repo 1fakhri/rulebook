@@ -5,10 +5,11 @@ import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import {
   ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, outcomeClause, DECISION_PAGE, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
-  getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
+  getIssueGovernance, getPolicyRules, homeResolver, precheckClause, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from '../../src/resolvers/home';
 import { HIDDEN_POLICY } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
+import { LimitError } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
 import { NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
@@ -192,6 +193,43 @@ describe('getIssueGovernance', () => {
     expect(JSON.stringify(hidden)).not.toMatch(/Legal|Approve/);
     expect(JSON.stringify(out)).not.toContain('Secret vendor policy');
     expect(JSON.stringify(out)).not.toContain(EXEMPT.text);
+  });
+
+  it('pre-checks each visible rule with the dry run ("If moved to Pay refund now"), never for a hidden page', async () => {
+    const { deps } = await setup();
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    const visible = out.governedBy.find((g) => g.ruleId === R1.id)!;
+    expect(visible.precheck).toEqual({ verdict: 'block', text: 'would be blocked: no Finance approval yet' });
+    expect(out.governedBy.find((g) => g.ruleId === R2.id)!.precheck).toBeUndefined();
+  });
+
+  it('the dry run runs under the read limiter; over the limit the panel still answers, with no pre-check', async () => {
+    const { deps } = await setup();
+    const kinds: string[] = [];
+    deps.guarded = async (_k, kind, run) => {
+      kinds.push(kind);
+      return run();
+    };
+    await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(kinds).toEqual(['read']);
+    deps.guarded = async () => {
+      throw new LimitError();
+    };
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.governedBy.map((g) => g.ruleId).sort()).toEqual([R1.id, R2.id].sort());
+    expect(out.scopeUncertain).toBe(true);
+    expect(out.governedBy.every((g) => g.precheck === undefined)).toBe(true);
+  });
+
+  it('precheckClause words every verdict plainly', () => {
+    const rule = { requirement: { group: 'Finance', minCount: 2 } };
+    expect(precheckClause({ result: 'block', reason: 'x, but only 1 valid approval was found.' }, rule)!.text).toBe('would be blocked: only 1 of 2 Finance approvals so far');
+    expect(precheckClause({ result: 'pass', reason: '' }, rule)!.text).toBe('would pass: 2 Finance approvals found');
+    expect(precheckClause({ result: 'not_applicable', reason: 'The rule does not apply because the condition "Amount is over $500" is not met.' }, rule)!.text).toBe(
+      'would pass: the rule doesn\'t apply (“Amount is over $500” isn\'t true)',
+    );
+    expect(precheckClause({ result: 'indeterminate', reason: 'Amount is empty' }, rule)!.text).toBe('would be blocked: Amount is empty');
+    expect(precheckClause({ result: 'not_checked', reason: 'x' }, rule)).toBeNull();
   });
 
   it('takes the project from the stored issue, not the key prefix', async () => {

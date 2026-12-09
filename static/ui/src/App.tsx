@@ -8,10 +8,7 @@ const Byline = lazy(() => import('./views/Byline').then((m) => ({ default: m.Byl
 const Editor = lazy(() => import('./views/Editor').then((m) => ({ default: m.Editor })));
 const Home = lazy(() => import('./views/Home').then((m) => ({ default: m.Home })));
 const IssuePanel = lazy(() => import('./views/IssuePanel').then((m) => ({ default: m.IssuePanel })));
-
-const PLACEHOLDERS: Record<string, { title: string; line: string }> = {
-  'jira:adminPage': { title: 'Rulebook', line: 'Settings: configure Rulebook for this site.' },
-};
+const AdminSettings = lazy(() => import('./views/AdminSettings').then((m) => ({ default: m.AdminSettings })));
 
 const fallback = (
   <div style={{ padding: 'var(--ds-space-200)' }}>
@@ -48,6 +45,13 @@ export function App({ host }: { host: Host }) {
       </Suspense>
     );
   }
-  const v = PLACEHOLDERS[host.extensionType] ?? { title: 'Rulebook', line: 'This view is not available here.' };
-  return <Placeholder title={v.title} line={v.line} />;
+  if (host.extensionType === 'jira:adminPage') {
+    return (
+      <Suspense fallback={fallback}>
+        <AdminSettings host={host} />
+      </Suspense>
+    );
+  }
+  // Only a module this app doesn't declare lands here.
+  return <Placeholder title="Rulebook" line="Rulebook doesn't show anything in this part of the product. Open Apps → Rulebook in Jira." />;
 }

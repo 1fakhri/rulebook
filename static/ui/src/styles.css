@@ -1803,3 +1803,22 @@ html[data-color-mode='dark'] .rb-strip {
     justify-self: start;
   }
 }
+
+/* Jira admin page (Apps → Rulebook settings) */
+.rb-admin-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-200);
+  flex-wrap: wrap;
+}
+.rb-admin-main {
+  max-width: 760px;
+}
+
+/* Issue panel pre-check: "If moved to Pay refund now: would be blocked: ..." (the dry run) */
+.rb-precheck {
+  margin: 0;
+  font: var(--ds-font-body);
+  color: var(--ds-text);
+}

@@ -78,7 +78,11 @@ export type GovernedRuleView = {
   transitionName?: string;
   group?: string;
   rule?: RuleWordsView;
+  /** "If moved to <transition> now": the dry run's verdict, only with the rule (visible page) and when it ran. */
+  precheck?: PrecheckView;
 };
+
+export type PrecheckView = { verdict: 'block' | 'pass'; text: string };
 
 export type IssueGovernance = {
   issueKey: string;

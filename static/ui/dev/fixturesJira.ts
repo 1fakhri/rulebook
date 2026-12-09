@@ -43,9 +43,11 @@ const cite = (n: number, visible = true): CitationView => {
   };
 };
 
-const governed = (visible = true): GovernedRuleView[] => [
+const WOULD_PASS = { verdict: 'pass' as const, text: 'would pass: Finance approval found' };
+const WOULD_BLOCK = { verdict: 'block' as const, text: 'would be blocked: no Finance approval yet' };
+const governed = (visible = true, precheck: GovernedRuleView['precheck'] = WOULD_PASS): GovernedRuleView[] => [
   visible
-    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, rule: RULE_500 }
+    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: 'Finance', minCount: 1, rule: RULE_500, precheck }
     : { ruleId: 'r-refund-500-v2', cite: cite(2, visible), minCount: 1 },
 ];
 
@@ -109,7 +111,7 @@ const panel = (over: Partial<IssueGovernance> = {}): IssueGovernance => ({
   canRequestApproval: false,
   ...over,
 });
-const BLOCKED_PANEL = panel({ lastCheck: blockedCheck, history: [earlierBlock], canRequestApproval: true, request: { group: 'Finance', transitionName: 'Pay refund' } });
+const BLOCKED_PANEL = panel({ governedBy: governed(true, WOULD_BLOCK), lastCheck: blockedCheck, history: [earlierBlock], canRequestApproval: true, request: { group: 'Finance', transitionName: 'Pay refund' } });
 const HIDDEN_PANEL = panel({
   governedBy: governed(false),
   lastCheck: {
@@ -328,8 +330,8 @@ export const JIRA_SCENARIOS: Scenario[] = [
     extension: issuePanel, responses: { getIssueGovernance: ok(panel({ governedBy: [], lastCheck: null, history: [] })) },
   },
   {
-    ...base, view: 'panel', name: 'no-decision', title: 'Governed, no decision yet', note: 'Governed, nothing checked yet.',
-    extension: issuePanel, responses: { getIssueGovernance: ok(panel({ lastCheck: null, history: [] })) },
+    ...base, view: 'panel', name: 'no-decision', title: 'Governed, no decision yet', note: 'Governed, nothing checked yet: the pre-check says what moving it now would do.',
+    extension: issuePanel, responses: { getIssueGovernance: ok(panel({ governedBy: governed(true, WOULD_BLOCK), lastCheck: null, history: [] })) },
   },
   {
     ...base, view: 'panel', name: 'error', title: 'Error', note: 'Inline error with retry.',
@@ -500,6 +502,24 @@ export const JIRA_SCENARIOS: Scenario[] = [
     ...base, view: 'home', name: 'settings', title: 'Settings', note: 'Health, sample status, app version. Read-only.',
     extension: home(), responses: homeResponses(),
     after: (root) => click(root, 'Settings'),
+  },
+  {
+    ...base, view: 'home', name: 'settings-loading', title: 'Settings: loading', note: 'Status skeleton while health loads.',
+    extension: home(), responses: homeResponses({ health: 'pending' }),
+    after: (root) => click(root, 'Settings'),
+  },
+  {
+    ...base, view: 'home', name: 'settings-error', title: 'Settings: error', note: "Rulebook's status didn't load: plain error with retry.",
+    extension: home(), responses: homeResponses({ health: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } }),
+    after: (root) => click(root, 'Settings'),
+  },
+  {
+    ...base, view: 'home', name: 'admin-settings', title: 'Jira admin page: Rulebook settings', note: 'Apps → Rulebook settings: the same read-only status, plus Open Rulebook.',
+    extension: { type: 'jira:adminPage' }, responses: homeResponses(),
+  },
+  {
+    ...base, view: 'home', name: 'admin-needs-access', title: 'Jira admin page: needs access', note: "Forge's NEEDS_AUTHENTICATION on the admin page.",
+    extension: { type: 'jira:adminPage' }, responses: homeResponses({ health: 'consent', sampleStatus: 'consent' }),
   },
   {
     ...base, view: 'home', name: 'error', title: 'Error', note: 'SectionMessage with retry.',
