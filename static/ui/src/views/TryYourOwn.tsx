@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
@@ -59,6 +59,8 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
   const [pickedByHand, setPickedByHand] = useState(false);
   const [result, setResult] = useState<Result>({ state: 'idle' });
   const [rovoNote, setRovoNote] = useState<RovoNote>(null);
+  /** Creatable spaces per project, for this visit: listing them asks Confluence once per space, so once is enough. */
+  const spacesCache = useRef(new Map<string, TrySpaces>());
   const ids = { text: useId(), count: useId(), hint: useId(), project: useId(), transition: useId(), space: useId() };
 
   useEffect(() => {
@@ -95,7 +97,7 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
   }, [projectKey, safe]);
 
   // Until a transition is picked by hand, follow the one the sentence names ("... before Pay refund").
-  const transitionList = transitions?.state === 'ready' ? transitions.data.transitions : [];
+  const transitionList = useMemo(() => (transitions?.state === 'ready' ? transitions.data.transitions : []), [transitions]);
   useEffect(() => {
     if (pickedByHand || transitionList.length === 0) return;
     const named = namedTransition(text, transitionList);
@@ -265,6 +267,7 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
             transitionId={transitionId}
             safe={safe}
             spaceLabelId={ids.space}
+            spacesCache={spacesCache.current}
           />
         )}
         {result.state === 'done' && result.draft.needsHuman !== undefined && (
@@ -314,19 +317,23 @@ function RuleResult(props: {
   transitionId: string;
   safe: Safe;
   spaceLabelId: string;
+  spacesCache: Map<string, TrySpaces>;
 }) {
-  const { host, draft, text, project, transitionId, safe, spaceLabelId } = props;
-  const [spaces, setSpaces] = useState<Load<TrySpaces>>({ state: 'loading' });
-  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const { host, draft, text, project, transitionId, safe, spaceLabelId, spacesCache } = props;
+  const cached = spacesCache.get(project.key);
+  const [spaces, setSpaces] = useState<Load<TrySpaces>>(cached ? { state: 'ready', data: cached } : { state: 'loading' });
+  const [spaceId, setSpaceId] = useState<string | null>(cached?.defaultSpaceId ?? null);
   const [created, setCreated] = useState<Created>({ state: 'idle' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (spacesCache.has(project.key)) return;
     let live = true;
     setSpaces({ state: 'loading' });
     void safe(api.listCreatableSpaces(project.key)).then((res) => {
       if (!live) return;
       if (res.ok) {
+        spacesCache.set(project.key, res.data);
         setSpaces({ state: 'ready', data: res.data });
         setSpaceId(res.data.defaultSpaceId);
       } else setSpaces({ state: 'error', error: res.error });
@@ -334,7 +341,7 @@ function RuleResult(props: {
     return () => {
       live = false;
     };
-  }, [safe, project.key, attempt]);
+  }, [safe, project.key, attempt, spacesCache]);
 
   if (!draft.rule) return null;
   const create = async () => {
