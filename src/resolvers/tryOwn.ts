@@ -7,7 +7,7 @@ import {
 import { TitleTakenError } from '../platform/confluence';
 import { buildRule, candidateOf, quote, type Catalogs } from '../rules/builder';
 import { PROJECT_KEY, saveDraftVersion, type DraftCandidates, type Input } from '../rovo/actions';
-import { callerFrom, type Caller } from '../security/authz';
+import { AuthzError, callerFrom, type Caller } from '../security/authz';
 import { REFUSED, type GuardResult } from '../security/limits';
 import { EditorInputError, type EditorDeps } from './editor';
 import { ruleWordsOf } from './home';
@@ -197,6 +197,17 @@ export async function draftFromSentence(input: Input, context: unknown, deps: Tr
 // ---------------------------------------------------------------------------------------------------------------
 // listCreatableSpaces
 
+/** assertProjectAdmin as a yes/no: a refusal is "no"; Forge's consent error still reaches the platform. */
+async function isProjectAdmin(deps: TryDeps, caller: Caller, projectKey: string): Promise<boolean> {
+  try {
+    await deps.assertProjectAdmin(caller.accountId, projectKey);
+    return true;
+  } catch (e) {
+    if (e instanceof AuthzError) return false;
+    throw e;
+  }
+}
+
 const CONCURRENCY = 10;
 
 /** Spaces the caller can create pages in (each space's permitted operations, as the caller), at most 50. */
@@ -211,9 +222,10 @@ export async function listCreatableSpaces(input: Input, context: unknown, deps: 
       allowed.push(...(await Promise.all(all.slice(i, i + CONCURRENCY).map((s) => deps.canCreatePageIn(s.id).catch(() => false)))));
     }
     const spaces = all.filter((_, i) => allowed[i]);
-    // Default: the space of a policy already linked to this project (only among the caller's own creatable spaces).
+    // Default: the space of a policy already linked to this project, only for an admin of that project (as the
+    // caller) and only among the caller's own creatable spaces. Anyone else gets the list without that default.
     let defaultSpaceId = spaces[0]?.id ?? null;
-    if (projectKey && spaces.length) {
+    if (projectKey && spaces.length && (await isProjectAdmin(deps, caller, projectKey))) {
       const linked = (await deps.repo.listPolicies(50)).find((p) => p.projectKey === projectKey && p.spaceKey);
       const hit = linked && spaces.find((s) => s.key === linked.spaceKey);
       if (hit) defaultSpaceId = hit.id;

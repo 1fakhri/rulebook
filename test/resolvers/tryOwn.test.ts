@@ -219,6 +219,24 @@ describe('listCreatableSpaces', () => {
     await repo.upsertPolicy({ id: 'p1', pageId: '1', spaceKey: 'OPS', title: 'Refunds', currentVersion: 0, ownerAccountId: LEAD, createdAt: NOW, projectKey: 'PAY' });
     expect((await listCreatableSpaces({ projectKey: 'PAY' }, CONTEXT, deps)).defaultSpaceId).toBe('200');
   });
+  it("a non-admin of the project gets the creatable spaces but no default from that project's policy", async () => {
+    const { deps, repo, order } = setup({ admin: false });
+    deps.listSpaces = async () => [
+      { id: '200', key: 'OPS', name: 'Operations' },
+      { id: '300', key: 'FIN', name: 'Finance' },
+    ];
+    deps.canCreatePageIn = async () => true;
+    await repo.upsertPolicy({ id: 'p1', pageId: '1', spaceKey: 'FIN', title: 'Refunds', currentVersion: 0, ownerAccountId: LEAD, createdAt: NOW, projectKey: 'PAY' });
+    const out = await listCreatableSpaces({ projectKey: 'PAY' }, CONTEXT, deps);
+    expect(out.defaultSpaceId).toBe('200'); // the first space, not the policy's (FIN)
+    expect(order).toContain('projectAdmin');
+    // An admin of PAY gets the policy's space as the default.
+    const admin = setup();
+    admin.deps.listSpaces = deps.listSpaces;
+    admin.deps.canCreatePageIn = async () => true;
+    await admin.repo.upsertPolicy({ id: 'p1', pageId: '1', spaceKey: 'FIN', title: 'Refunds', currentVersion: 0, ownerAccountId: LEAD, createdAt: NOW, projectKey: 'PAY' });
+    expect((await listCreatableSpaces({ projectKey: 'PAY' }, CONTEXT, admin.deps)).defaultSpaceId).toBe('300');
+  });
   it('no space: an empty list', async () => {
     const { deps } = setup({ canCreate: false });
     expect(await listCreatableSpaces({}, CONTEXT, deps)).toEqual({ spaces: [], defaultSpaceId: null });
