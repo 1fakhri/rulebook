@@ -64,6 +64,8 @@ describe('sample setup', () => {
     const planCtx = site.contexts.find((x) => !x.isGlobalContext)!;
     expect(planCtx.options).toEqual(['Free', 'Pro', 'Enterprise']);
     expect(site.screens[0].fields).toEqual(expect.arrayContaining(site.fields.map((f) => f.id)));
+    // Labels too, for the activation notices' rulebook-needs-action label (Task 14 fix round 1)
+    expect(site.screens[0].fields).toContain('labels');
     expect(site.groups).toEqual([{ groupId: expect.any(String), name: SAMPLE_GROUP, members: [JUDGE] }]);
     expect(site.pages).toEqual([expect.objectContaining({ title: POLICY_TITLE, id: out.pageId })]);
 

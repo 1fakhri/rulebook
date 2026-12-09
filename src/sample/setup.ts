@@ -450,7 +450,7 @@ async function stepPlanContext(c: Ctx): Promise<boolean> {
   return true;
 }
 
-/** Adds the three fields to the project's own screens (the template names them "<KEY>: ..."), never to shared ones. */
+/** Adds the three fields and Labels to the project's own screens (the template names them "<KEY>: ..."), never to shared ones. */
 async function stepScreens(c: Ctx): Promise<boolean> {
   const pid = c.d.created.projectId!;
   const key = c.setup.projectKey;
@@ -467,7 +467,8 @@ async function stepScreens(c: Ctx): Promise<boolean> {
     const ss = await jira<{ values?: { screens?: Record<string, number | string> }[] }>(c, 'GET', route`/rest/api/3/screenscheme?id=${ssId}`, 'getScreens');
     for (const sid of Object.values(ss.values?.[0]?.screens ?? {})) screenIds.add(String(sid));
   }
-  const fieldIds = FIELD_SPECS.map((s) => c.d.created.fields![s.key]!);
+  // Labels too: activation notices (Task 14) label the open requests they flag (rulebook-needs-action).
+  const fieldIds = [...FIELD_SPECS.map((s) => c.d.created.fields![s.key]!), 'labels'];
   const done: string[] = [];
   for (const sid of screenIds) {
     const sc = await jira<{ values?: { name?: string }[] }>(c, 'GET', route`/rest/api/3/screens?id=${sid}`, 'getScreen');
