@@ -157,12 +157,12 @@ modules:
     - key: replay-consumer
       handler: index.replayConsumer
       timeoutSeconds: 900
+    # Product triggers can't set a timeout: the page trigger only activates and pushes the flagging to rulebook-flags.
     - key: page-updated
       handler: index.pageUpdated
-      # Flagging stops 90 s after entry (src/triggers/pageUpdated.ts FLAG_BUDGET_MS).
-      timeoutSeconds: 120
     - key: flag-consumer
       handler: index.flagConsumer
+      # Flagging stops 90 s after entry (src/triggers/pageUpdated.ts FLAG_BUDGET_MS).
       timeoutSeconds: 120
     - key: daily-purge
       handler: index.purgeDaily

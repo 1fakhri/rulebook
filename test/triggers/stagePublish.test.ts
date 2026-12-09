@@ -503,6 +503,25 @@ describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
     expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', activatedPageVersion: 4, flagged: 2 });
   });
 
+  it('in production the page trigger only activates: the flagging goes to the flag queue', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const queued = { ...t.trigger, pushFlags: async (stagingId: string, pageVersion: number) => { t.flagQueue.push({ stagingId, pageVersion }); } };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    expect(await onPageUpdated(t.event(), queued)).toMatchObject({ kind: 'activated', version: 2, flags: null });
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    expect(t.site.comments).toEqual([]);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', unchecked: 2 });
+    const [report] = await t.deliverFlags();
+    expect(report?.flagged).toEqual(['RFS-1', 'RFS-2']);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ flagged: 2, unchecked: 0 });
+    // A redelivered page event queues the flags again; the consumer finds nothing left to do.
+    expect(await onPageUpdated(t.event(), queued)).toMatchObject({ kind: 'activated', flags: null });
+    const [again] = await t.deliverFlags();
+    expect(again).toMatchObject({ flagged: [], already: ['RFS-1', 'RFS-2'] });
+    expect(t.site.comments).toHaveLength(2);
+  });
+
   it('a staging older than 14 days never activates', async () => {
     const t = await setup();
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);

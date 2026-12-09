@@ -152,13 +152,15 @@ resolver.define('getReplay', editorResolver(getReplay, replayDeps));
  * "Stage change" (src/resolvers/stage.ts): checks and catalogs as the caller; when the published page already has the
  * previewed text it activates at once, and the open requests are flagged as the app (comment + label).
  */
+/** Flagging after an activation runs in the flag consumer (120 s), never in a resolver call or the page trigger. */
+const pushFlags = async (stagingId: string, pageVersion: number) => {
+  await new Queue({ key: FLAG_QUEUE }).push({ body: { stagingId, pageVersion } });
+};
 const stageDeps = (): StageDeps => ({
   ...editorDeps(),
   postComment: postNeedsActionComment,
   addLabel: addIssueLabel,
-  pushFlags: async (stagingId, pageVersion) => {
-    await new Queue({ key: FLAG_QUEUE }).push({ body: { stagingId, pageVersion } });
-  },
+  pushFlags: (stagingId, pageVersion) => pushFlags(stagingId, pageVersion),
 });
 resolver.define('stageChange', editorResolver(stageChange, stageDeps));
 resolver.define('unstageChange', editorResolver(unstageChange, stageDeps));
@@ -249,11 +251,12 @@ const pageUpdatedDeps = (startedAt: number): PageUpdatedDeps => ({
   ...activationDeps(startedAt),
   prepare: ensureSchema,
   getPublishedPage: (pageId) => getPageStorage(pageId, { as: 'app' }),
+  pushFlags, // the trigger has the default timeout: flagging runs in the flag consumer
 });
 const flagSummary = (f: { flagged: string[]; skipped: string[]; already: string[]; failed: string[]; unchecked: string[] } | null) =>
   f ? `flagged ${f.flagged.length}, skipped ${f.skipped.length}, already ${f.already.length}, failed ${f.failed.length}, unchecked ${f.unchecked.length}` : 'flags queued';
 export const pageUpdated = async (event: unknown): Promise<void> => {
-  const startedAt = Date.now(); // the flagging budget counts from function entry (timeout 120 s)
+  const startedAt = Date.now();
   try {
     const out = await onPageUpdated(event, pageUpdatedDeps(startedAt));
     if (out.kind === 'activated') {

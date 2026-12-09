@@ -28,8 +28,9 @@ import { checkIssueAgainstRules, type CheckDeps } from '../validator/governedTra
  */
 
 /**
- * Flagging stops this long after the FUNCTION started (the page trigger and the flag consumer run with a 120 s timeout),
- * leaving time to record what wasn't checked.
+ * Flagging stops this long after the FUNCTION started (the flag consumer runs with a 120 s timeout), leaving time to
+ * record what wasn't checked. The page trigger itself can't have a custom timeout, so in production it only activates
+ * and pushes the flagging to the flag queue (PageUpdatedDeps.pushFlags).
  */
 export const FLAG_BUDGET_MS = 90_000;
 export const FLAG_QUEUE = 'rulebook-flags';
@@ -57,6 +58,11 @@ export type PageUpdatedDeps = ActivationDeps & {
   prepare?: () => Promise<void>;
   /** The published page with its storage body, as the app. */
   getPublishedPage(pageId: string): Promise<PageStorage>;
+  /**
+   * Pushes `{stagingId, pageVersion}` to the flag queue: production always sets it (the trigger has the default
+   * timeout). Without it the trigger flags inline (tests of the flag pass itself).
+   */
+  pushFlags?: (stagingId: string, pageVersion: number) => Promise<void>;
 };
 
 export type PublishedPage = { version: number; sentences: Sentence[] | null };
@@ -290,5 +296,6 @@ export async function onPageUpdated(event: unknown, deps: PageUpdatedDeps): Prom
     } else if (staging?.status !== 'staged') return { kind: 'nothing-staged' };
   }
   const page = await deps.getPublishedPage(pageId); // never the draft
-  return settlePublished(policy, { version: page.version.number, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps);
+  return settlePublished(policy, { version: page.version.number, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps,
+    deps.pushFlags ? { deferFlags: deps.pushFlags } : {});
 }
