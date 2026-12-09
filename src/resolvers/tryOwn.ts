@@ -147,6 +147,15 @@ export function draftSentence(
 
 const problemsText = (problems: { message: string }[]) => problems.map((p) => p.message).join('; ');
 
+/** These runs never refuse before their costly step (no refund case), so REFUSED can't come back from the limiter. */
+function settled<T>(out: GuardResult<T>): T {
+  if (out === REFUSED) throw new Error('unexpected limiter refusal');
+  return out;
+}
+
+/** Forge's consent prompt must reach the UI ("Allow access"), never be read as a plain "no". */
+const isConsent = (e: unknown) => (e as { name?: unknown } | null)?.name === 'NEEDS_AUTHENTICATION_ERR';
+
 // ---------------------------------------------------------------------------------------------------------------
 // listTryTransitions
 
@@ -156,12 +165,12 @@ export async function listTryTransitions(input: Input, context: unknown, deps: T
   const projectKey = projectOf(input);
   await deps.assertProjectAdmin(caller.accountId, projectKey);
   await deps.prepare?.();
-  const out = await deps.guarded({ user: caller.accountId }, 'read', async () => {
-    const transitions = governable(await deps.getTransitions(projectKey));
-    return { projectKey, transitions: transitions.map((t) => ({ id: t.id, name: t.name })) };
-  });
-  if (out === REFUSED) throw new EditorInputError(NOT_IN_WORKFLOW(projectKey));
-  return out;
+  return settled(
+    await deps.guarded({ user: caller.accountId }, 'read', async () => {
+      const transitions = governable(await deps.getTransitions(projectKey));
+      return { projectKey, transitions: transitions.map((t) => ({ id: t.id, name: t.name })) };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -192,8 +201,7 @@ export async function draftFromSentence(input: Input, context: unknown, deps: Tr
     const words = ruleWordsOf(built.rule);
     return { rule: words, ruleText: ruleSentence(words), sentence: draft.sentence.text, completed: draft.completed };
   });
-  if (out === REFUSED) throw new EditorInputError(NOT_IN_WORKFLOW(c.projectKey));
-  return out;
+  return settled(out);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -215,13 +223,19 @@ const CONCURRENCY = 10;
 /** Spaces the caller can create pages in (each space's permitted operations, as the caller), at most 50. */
 export async function listCreatableSpaces(input: Input, context: unknown, deps: TryDeps): Promise<TrySpaces> {
   const caller = callerFrom(context as Record<string, any>);
-  const projectKey = typeof input?.projectKey === 'string' && PROJECT_KEY.test(input.projectKey) ? input.projectKey : undefined;
+  const key = typeof input?.projectKey === 'string' ? input.projectKey.trim().toUpperCase() : '';
+  const projectKey = PROJECT_KEY.test(key) ? key : undefined;
   await deps.prepare?.();
+  const canCreate = (spaceId: string) =>
+    deps.canCreatePageIn(spaceId).catch((e) => {
+      if (isConsent(e)) throw e;
+      return false;
+    });
   const out = await deps.guarded({ user: caller.accountId }, 'read', async () => {
     const all = (await deps.listSpaces()).slice(0, 50);
     const allowed: boolean[] = [];
     for (let i = 0; i < all.length; i += CONCURRENCY) {
-      allowed.push(...(await Promise.all(all.slice(i, i + CONCURRENCY).map((s) => deps.canCreatePageIn(s.id).catch(() => false)))));
+      allowed.push(...(await Promise.all(all.slice(i, i + CONCURRENCY).map((s) => canCreate(s.id)))));
     }
     const spaces = all.filter((_, i) => allowed[i]);
     // Default: the space of a policy already linked to this project, only for an admin of that project (as the
@@ -234,18 +248,30 @@ export async function listCreatableSpaces(input: Input, context: unknown, deps: 
     }
     return { spaces, defaultSpaceId };
   });
-  if (out === REFUSED) return { spaces: [], defaultSpaceId: null };
-  return out;
+  return settled(out);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // createPolicyFromSentence
 
+/**
+ * The visible-title pre-check. When it fails, the title counts as free: Confluence still refuses a taken title on create
+ * (TitleTakenError, then the next number), so a failed lookup never stops the page.
+ */
+async function titleTaken(deps: TryDeps, spaceId: string, title: string): Promise<boolean> {
+  try {
+    return await deps.pageTitleTaken(spaceId, title);
+  } catch (e) {
+    if (isConsent(e)) throw e;
+    return false;
+  }
+}
+
 /** The first free "Policy: <project> (Rulebook)[ n]" title, creating the page as the caller. */
 async function createTitled(deps: TryDeps, spaceId: string, projectName: string, storage: string): Promise<{ id: string; title: string }> {
   for (let n = 1; n <= MAX_TITLE_TRIES; n++) {
     const title = policyTitle(projectName, n);
-    if (await deps.pageTitleTaken(spaceId, title)) continue;
+    if (await titleTaken(deps, spaceId, title)) continue;
     try {
       const page = await deps.createPage(spaceId, title, storage);
       return { id: page.id, title };
@@ -289,7 +315,7 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
       await deps.assertCanEditPage(c.caller.accountId, page.id);
       saved = await saveDraftVersion(deps, c.caller, page.id, c.projectKey, 'fallback', fromPage);
     } catch (e) {
-      if ((e as { name?: unknown } | null)?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+      if (isConsent(e)) throw e;
       console.error(`try your own: page created, draft not saved (${e instanceof Error ? e.name : 'UnknownError'})`);
       throw new EditorInputError(
         `Rulebook created the page “${page.title}” but couldn't save its rule. Open the page and choose Rulebook in its byline, then Turn into rules.`,
@@ -297,6 +323,5 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
     }
     return { pageId: page.id, title: page.title, spaceKey, saved: saved.saved, ...(saved.policyVersion ? { policyVersion: saved.policyVersion } : {}), message: saved.message };
   });
-  if (out === REFUSED) throw new EditorInputError(NOT_IN_WORKFLOW(c.projectKey));
-  return out;
+  return settled(out);
 }

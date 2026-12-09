@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldCatalog, TransitionCatalog } from '../../src/domain/parseFallback';
 import { splitSentences } from '../../src/domain/sentences';
-import { MAX_TRY_CHARS, TRY_EXAMPLE, policyTitle, sentenceStorage, tryTooLongMessage, withTransition } from '../../src/domain/trySentence';
+import { MAX_TRY_CHARS, TRY_EXAMPLE, plainSentence, policyTitle, sentenceStorage, tryTooLongMessage, withTransition } from '../../src/domain/trySentence';
 import type { PageStorage } from '../../src/platform/confluence';
 import { TitleTakenError } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
@@ -242,6 +242,24 @@ describe('listCreatableSpaces', () => {
     const { deps } = setup({ canCreate: false });
     expect(await listCreatableSpaces({}, CONTEXT, deps)).toEqual({ spaces: [], defaultSpaceId: null });
   });
+  it("Forge's consent prompt on a space check reaches the caller (not read as no space)", async () => {
+    const { deps } = setup();
+    deps.canCreatePageIn = async () => {
+      throw Object.assign(new Error('consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    };
+    await expect(listCreatableSpaces({}, CONTEXT, deps)).rejects.toMatchObject({ name: 'NEEDS_AUTHENTICATION_ERR' });
+    // Any other failure is still "can't create there".
+    deps.canCreatePageIn = async () => {
+      throw new PlatformError(500, 'operations');
+    };
+    expect(await listCreatableSpaces({}, CONTEXT, deps)).toEqual({ spaces: [], defaultSpaceId: null });
+  });
+  it('reads the project key as Jira does (trimmed, upper case) for the default space', async () => {
+    const { deps, repo } = setup();
+    deps.canCreatePageIn = async () => true;
+    await repo.upsertPolicy({ id: 'p1', pageId: '1', spaceKey: 'OPS', title: 'Refunds', currentVersion: 0, ownerAccountId: LEAD, createdAt: NOW, projectKey: 'PAY' });
+    expect((await listCreatableSpaces({ projectKey: ' pay ' }, CONTEXT, deps)).defaultSpaceId).toBe('200');
+  });
 });
 
 describe('createPolicyFromSentence', () => {
@@ -283,6 +301,16 @@ describe('createPolicyFromSentence', () => {
     expect(created.map((c) => c.title)).toEqual(['Policy: Payments (Rulebook) 3']);
   });
 
+  it('a failed title pre-check counts as free: the page is still created (Confluence refuses a taken title itself)', async () => {
+    const { deps, created } = setup({ hiddenTaken: [policyTitle('Payments')] });
+    deps.pageTitleTaken = async () => {
+      throw new PlatformError(500, 'findPageByTitle');
+    };
+    const out = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
+    expect(out.title).toBe('Policy: Payments (Rulebook) 2');
+    expect(created).toHaveLength(1);
+  });
+
   it('refuses before the limiter: non-admin, bad space id; never creates a page for a sentence that needs a human', async () => {
     const a = setup({ admin: false });
     await expect(createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, a.deps)).rejects.toThrow(AuthzError);
@@ -314,6 +342,12 @@ describe('createPolicyFromSentence', () => {
     const { deps } = setup({ failSave: true });
     await expect(createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps)).rejects.toThrow(
       /created the page “Policy: Payments \(Rulebook\)” but couldn't save its rule/,
+    );
+  });
+
+  it('drops lone surrogate halves and U+FFFE / U+FFFF from the sentence', () => {
+    expect(plainSentence('Refunds\uD800 over $500\uFFFE require\uDC00 Finance approval\uFFFF. 😀')).toBe(
+      'Refunds over $500 require Finance approval. 😀',
     );
   });
 

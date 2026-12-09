@@ -85,10 +85,15 @@ export const MAX_SPACES = 50;
 
 /** Current spaces the caller can see (`GET /wiki/api/v2/spaces`, read:space:confluence), by name, at most 50. */
 export async function listSpaces(as: As = 'user'): Promise<SpaceSummary[]> {
-  const body = await okJson<{ results?: { id?: unknown; key?: unknown; name?: unknown }[] }>(
-    await confluence(as, route`/wiki/api/v2/spaces?status=current&sort=name&limit=${String(MAX_SPACES)}`),
-    'listSpaces',
-  );
+  // Team (global) spaces first: on a big site, 50 personal spaces sorted by name could hide every team space. A site
+  // with no team space the caller can see (a fresh developer site) falls back to every current space, personal included.
+  const global = await spacesPage(as, route`/wiki/api/v2/spaces?type=global&status=current&sort=name&limit=${String(MAX_SPACES)}`);
+  if (global.length) return global;
+  return spacesPage(as, route`/wiki/api/v2/spaces?status=current&sort=name&limit=${String(MAX_SPACES)}`);
+}
+
+async function spacesPage(as: As, path: ReturnType<typeof route>): Promise<SpaceSummary[]> {
+  const body = await okJson<{ results?: { id?: unknown; key?: unknown; name?: unknown }[] }>(await confluence(as, path), 'listSpaces');
   return (body.results ?? [])
     .filter((s) => (typeof s.id === 'string' || typeof s.id === 'number') && typeof s.key === 'string' && typeof s.name === 'string')
     .map((s) => ({ id: String(s.id), key: s.key as string, name: s.name as string }))

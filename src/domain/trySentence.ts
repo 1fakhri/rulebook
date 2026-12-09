@@ -21,11 +21,15 @@ export const TRY_TIP = `Try: ${TRY_EXAMPLE}`;
 /** "Policy: <project name> (Rulebook)", then " 2", " 3" when that title is taken in the space. */
 export const policyTitle = (projectName: string, n = 1) => `Policy: ${projectName} (Rulebook)${n > 1 ? ` ${n}` : ''}`;
 
-/** One paragraph of plain text: line breaks and tabs become spaces, control characters go. */
+/**
+ * One paragraph of plain text: line breaks and tabs become spaces; control characters, lone surrogate halves and the
+ * noncharacters U+FFFE / U+FFFF go (Confluence storage and the Jira refusal can't carry them).
+ */
 export const plainSentence = (text: string): string =>
   text
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFE\uFFFF]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 

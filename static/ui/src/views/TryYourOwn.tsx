@@ -5,7 +5,7 @@ import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message'
 import Select from '@atlaskit/select';
 import TextArea from '@atlaskit/textarea';
 import { router } from '@forge/bridge';
-import { TRY_EXAMPLE, TRY_TIP, policyTitle } from '../../../../src/domain/trySentence';
+import { TRY_EXAMPLE, TRY_TIP, plainSentence, policyTitle } from '../../../../src/domain/trySentence';
 import { api, consentSafe } from '../api';
 import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
@@ -61,6 +61,11 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
   const [rovoNote, setRovoNote] = useState<RovoNote>(null);
   /** Creatable spaces per project, for this visit: listing them asks Confluence once per space, so once is enough. */
   const spacesCache = useRef(new Map<string, TrySpaces>());
+  /**
+   * Pages created on this visit, per (project, transition, sentence): drafting the same sentence again shows the page
+   * already made instead of offering Create policy page a second time (no duplicate "Policy: … 2" pages).
+   */
+  const createdPages = useRef(new Map<string, TryCreated>());
   const ids = { text: useId(), count: useId(), hint: useId(), project: useId(), transition: useId(), space: useId() };
 
   useEffect(() => {
@@ -268,6 +273,7 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
             safe={safe}
             spaceLabelId={ids.space}
             spacesCache={spacesCache.current}
+            createdPages={createdPages.current}
           />
         )}
         {result.state === 'done' && result.draft.needsHuman !== undefined && (
@@ -318,16 +324,19 @@ function RuleResult(props: {
   safe: Safe;
   spaceLabelId: string;
   spacesCache: Map<string, TrySpaces>;
+  createdPages: Map<string, TryCreated>;
 }) {
-  const { host, draft, text, project, transitionId, safe, spaceLabelId, spacesCache } = props;
+  const { host, draft, text, project, transitionId, safe, spaceLabelId, spacesCache, createdPages } = props;
+  const createdKey = `${project.key}|${transitionId}|${plainSentence(text)}`;
   const cached = spacesCache.get(project.key);
   const [spaces, setSpaces] = useState<Load<TrySpaces>>(cached ? { state: 'ready', data: cached } : { state: 'loading' });
   const [spaceId, setSpaceId] = useState<string | null>(cached?.defaultSpaceId ?? null);
-  const [created, setCreated] = useState<Created>({ state: 'idle' });
+  const madeBefore = createdPages.get(createdKey);
+  const [created, setCreated] = useState<Created>(madeBefore ? { state: 'done', page: madeBefore } : { state: 'idle' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (spacesCache.has(project.key)) return;
+    if (spacesCache.has(project.key) || createdPages.has(createdKey)) return;
     let live = true;
     setSpaces({ state: 'loading' });
     void safe(api.listCreatableSpaces(project.key)).then((res) => {
@@ -341,13 +350,15 @@ function RuleResult(props: {
     return () => {
       live = false;
     };
-  }, [safe, project.key, attempt, spacesCache]);
+  }, [safe, project.key, attempt, spacesCache, createdPages, createdKey]);
 
   if (!draft.rule) return null;
   const create = async () => {
-    if (!spaceId) return;
+    if (!spaceId || created.state === 'busy') return;
     setCreated({ state: 'busy' });
     const res = await safe(api.createPolicyFromSentence({ text, projectKey: project.key, transitionId, spaceId }));
+    // Kept even if this card was replaced while the page was being made, so the next draft shows it.
+    if (res.ok) createdPages.set(createdKey, res.data);
     setCreated(res.ok ? { state: 'done', page: res.data } : { state: 'error', error: res.error });
   };
   const open = (pageId: string) => {
@@ -410,8 +421,11 @@ function RuleResult(props: {
         ) : spaces.state === 'error' ? (
           <LoadError error={spaces.error} what="your Confluence spaces" where="Confluence" onRetry={() => setAttempt((n) => n + 1)} />
         ) : spaces.data.spaces.length === 0 ? (
-          <SectionMessage appearance="information" title="No space you can create pages in">
-            <p className="rb-p">Ask a Confluence admin for a space where you can add pages, or put the sentence on a policy page yourself and turn it into rules from its byline.</p>
+          <SectionMessage appearance="information" title="No Confluence space to add the page to">
+            <p className="rb-p">
+              You can't add pages in any space Rulebook can see. Ask a Confluence admin for a space you can add pages to, or paste the sentence on
+              a page you can edit, choose Rulebook in its byline, then Turn into rules.
+            </p>
           </SectionMessage>
         ) : (
           <div className="rb-try-create">

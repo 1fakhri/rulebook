@@ -12,7 +12,7 @@ import {
   getIssue, getIssueProjectKey, getRequestTypeFieldId, getRequestTypeFieldIdCached, getTransitionsHistory, getUserGroups, resetRequestTypeFieldIdCache,
 } from '../../src/platform/jira';
 import { getApprovals } from '../../src/platform/jsm';
-import { canUserReadPage, canViewPage, getPageStorage, getPageVersions } from '../../src/platform/confluence';
+import { canUserReadPage, canViewPage, getPageStorage, getPageVersions, listSpaces } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
 import {
   MAX_FIELDS, ProjectLookupError, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
@@ -276,6 +276,18 @@ describe('fail-closed caps and timestamps', () => {
 });
 
 describe('confluence wrappers', () => {
+  it('listSpaces asks for team spaces first and falls back to every current space only when there are none', async () => {
+    requestConfluence.mockResolvedValueOnce(ok({ results: [{ id: 7, key: 'OPS', name: 'Operations' }] }));
+    expect(await listSpaces('user')).toEqual([{ id: '7', key: 'OPS', name: 'Operations' }]);
+    expect(urlOf(requestConfluence)).toContain('type=global');
+    expect(requestConfluence).toHaveBeenCalledTimes(1);
+    requestConfluence.mockReset();
+    requestConfluence.mockResolvedValueOnce(ok({ results: [] }));
+    requestConfluence.mockResolvedValueOnce(ok({ results: [{ id: '9', key: '~me', name: 'Dana' }] }));
+    expect(await listSpaces('user')).toEqual([{ id: '9', key: '~me', name: 'Dana' }]);
+    expect(urlOf(requestConfluence, 1)).not.toContain('type=');
+  });
+
   it('getPageStorage adds get-draft and throws on non-2xx', async () => {
     requestConfluence.mockResolvedValueOnce(ok({ id: '9' }));
     await getPageStorage('9', { draft: true, as: 'user' });
