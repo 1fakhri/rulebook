@@ -340,21 +340,53 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(await repo.markStagingActive('st1', 5, 'now')).toBe(true);
     expect(executed[1].query).toContain("SET status = 'active'");
     expect(executed[1].query).toContain("AND status = 'staged'");
-    await repo.supersedeStagings('p1');
-    expect(executed[3].query).toBe("UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged'");
-    await repo.retireStagedRules('p1');
-    expect(executed[4].query).toBe("UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged'");
+    await repo.supersedeStagings('p1', 'st9');
+    expect(executed[3].query).toBe("UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged' AND id <> ?");
+    expect(executed[3].params).toEqual(['p1', 'st9']);
+    await repo.retireStagedRules('p1', 3);
+    expect(executed[4].query).toBe("UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged' AND version <> ?");
+    expect(executed[4].params).toEqual(['p1', 3]);
+    await repo.incrementStagingFlagged('st1');
+    expect(executed[5].query).toBe('UPDATE stagings SET flagged = COALESCE(flagged, 0) + 1 WHERE id = ?');
+    await repo.withdrawStaging('st1');
+    expect(executed[6].query).toBe("UPDATE stagings SET status = 'withdrawn' WHERE id = ? AND status = 'staged'");
   });
 
-  it('claimNotice is INSERT IGNORE on the primary key: true only when a row went in', async () => {
+  it('claimNotice is INSERT IGNORE on the primary key, else takes over a stale claim that has no comment', async () => {
     const repo = new SqlRepo(() => new Date('2026-12-07T10:00:00.000Z'));
-    expect(await repo.claimNotice('p1', 2, 'RFS-1')).toBe(true);
+    const stale = '2026-12-07T09:50:00.000Z';
+    expect(await repo.claimNotice('p1', 2, 'RFS-1', stale)).toBe(true);
     expect(executed[0].query).toContain('INSERT IGNORE INTO notices');
     expect(executed[0].params).toEqual(['p1', 2, 'RFS-1', '2026-12-07T10:00:00.000Z']);
+    expect(executed).toHaveLength(1); // inserted: no take-over attempt
     affected = 0;
-    expect(await repo.claimNotice('p1', 2, 'RFS-1')).toBe(false);
+    expect(await repo.claimNotice('p1', 2, 'RFS-1', stale)).toBe(false);
+    expect(executed[2].query).toContain('commented_at IS NULL AND created_at < ?');
+    expect(executed[2].params).toEqual(['2026-12-07T10:00:00.000Z', 'p1', 2, 'RFS-1', stale]);
+    await repo.markNoticeCommented('p1', 2, 'RFS-1');
+    expect(executed[3].query).toBe('UPDATE notices SET commented_at = ? WHERE policy_id = ? AND version = ? AND issue_key = ?');
     await repo.releaseNotice('p1', 2, 'RFS-1');
-    expect(executed[2].query).toBe('DELETE FROM notices WHERE policy_id = ? AND version = ? AND issue_key = ?');
+    expect(executed[4].query).toBe('DELETE FROM notices WHERE policy_id = ? AND version = ? AND issue_key = ?');
+  });
+
+  it('createVersion is a plain INSERT; a failure on an existing version reads as DUPLICATE', async () => {
+    const repo = new SqlRepo();
+    const v = { id: 'v2', policyId: 'p1', version: 2, pageVersion: 0, sentences: [], publishedAt: 'now' };
+    await repo.createVersion(v);
+    expect(executed[0].query).not.toContain('ON DUPLICATE KEY');
+    executed.length = 0;
+    const real = executed.push.bind(executed);
+    let first = true;
+    executed.push = (...e: { query: string; params: unknown[] }[]) => {
+      if (first && e[0].query.includes('INSERT INTO policy_versions')) {
+        first = false;
+        throw new Error('Duplicate entry');
+      }
+      return real(...e);
+    };
+    selectRows = [{ id: 'v2' }];
+    await expect(repo.createVersion(v)).rejects.toMatchObject({ code: 'DUPLICATE' });
+    executed.push = real;
   });
 
   it('purgeLimits deletes counters whose window started before the cutoff', async () => {

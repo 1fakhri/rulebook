@@ -191,4 +191,14 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   PRIMARY KEY (policy_id, version, issue_key)
 )`,
   },
+  {
+    // When the notice's comment was posted: a claim with no comment for 10 minutes (a killed run) may be claimed again.
+    name: 'v018_notice_commented_at',
+    statement: 'ALTER TABLE notices ADD COLUMN commented_at VARCHAR(32) NULL',
+  },
+  {
+    // Open requests the last flag pass couldn't check (time budget, read failures): "<u> not checked".
+    name: 'v019_staging_unchecked',
+    statement: 'ALTER TABLE stagings ADD COLUMN unchecked INT NULL',
+  },
 ];

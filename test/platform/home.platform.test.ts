@@ -136,14 +136,26 @@ describe('needs-action comment and label (Task 14)', () => {
     await expect(postNeedsActionComment('RFS-1', text, { policyId: 'p1', version: 2 })).rejects.toBeInstanceOf(PlatformError);
   });
 
-  it('adds the label with one PUT update AS THE APP', async () => {
+  it('adds the label AS THE APP without notifications; when Jira refuses that flag, once more with them', async () => {
     asApp.requestJira.mockResolvedValueOnce(ok(null, 204));
     await addIssueLabel('RFS-1', 'rulebook-needs-action');
     const [path, init] = asApp.requestJira.mock.calls[0];
-    expect(path).toBe('/rest/api/3/issue/RFS-1');
+    expect(path).toBe('/rest/api/3/issue/RFS-1?notifyUsers=false');
     expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual({ update: { labels: [{ add: 'rulebook-needs-action' }] } });
-    asApp.requestJira.mockResolvedValueOnce(ok({}, 400));
+    expect(asApp.requestJira).toHaveBeenCalledTimes(1);
+    // notifyUsers=false needs Administer Jira: refused, the same edit goes once more with notifications
+    asApp.requestJira.mockReset();
+    asApp.requestJira.mockResolvedValueOnce(ok({}, 403)).mockResolvedValueOnce(ok(null, 204));
+    await addIssueLabel('RFS-1', 'rulebook-needs-action');
+    expect(asApp.requestJira.mock.calls.map((c) => c[0])).toEqual(['/rest/api/3/issue/RFS-1?notifyUsers=false', '/rest/api/3/issue/RFS-1']);
+    // both refused: a PlatformError; a 404 is not retried
+    asApp.requestJira.mockReset();
+    asApp.requestJira.mockResolvedValueOnce(ok({}, 400)).mockResolvedValueOnce(ok({}, 400));
     await expect(addIssueLabel('RFS-1', 'x')).rejects.toBeInstanceOf(PlatformError);
+    asApp.requestJira.mockReset();
+    asApp.requestJira.mockResolvedValueOnce(ok({}, 404));
+    await expect(addIssueLabel('RFS-1', 'x')).rejects.toBeInstanceOf(PlatformError);
+    expect(asApp.requestJira).toHaveBeenCalledTimes(1);
   });
 });

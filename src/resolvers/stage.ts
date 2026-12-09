@@ -5,7 +5,7 @@ import type { ReplayInput, StoredReplayResult } from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { buildRule, candidateOf, type Catalogs } from '../rules/builder';
 import { AuthzError, callerFrom } from '../security/authz';
-import { DEFAULT_REPLAY_RETENTION_DAYS, newId } from '../store/repo';
+import { DEFAULT_REPLAY_RETENTION_DAYS, StoreError, newId } from '../store/repo';
 import { settlePublished, type ActivationDeps } from '../triggers/pageUpdated';
 import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
 import type { StageResult } from './editorTypes';
@@ -27,13 +27,19 @@ import { PREVIEW_EXPIRED, ruleHash } from './replay';
  * is listed as not previewed. Re-staging replaces an earlier staged set of the policy.
  */
 
-export type StageDeps = EditorDeps & Omit<ActivationDeps, 'repo' | 'now' | 'check'>;
+export type StageDeps = EditorDeps & Omit<ActivationDeps, 'repo' | 'now' | 'check'> & {
+  /** Pushes `{stagingId, pageVersion}` to the flag queue (the consumer flags the open requests). */
+  pushFlags(stagingId: string, pageVersion: number): Promise<void>;
+};
 
 export const STAGE_NOT_DONE = 'Wait for the preview to finish, then stage it.';
 export const STAGE_OLD_PREVIEW = 'This preview was made before staging existed. Preview again, then stage it.';
 export const STAGE_RULES_CHANGED = 'The rules in force changed since this preview. Preview again, then stage it.';
 export const STAGE_CATALOG_CHANGED = "The project's fields, workflow or groups changed since this preview. Preview again, then stage it.";
 export const STAGE_NOTHING = 'This edit leaves no rules to stage. Keep at least one rule, or retire the policy instead.';
+export const STAGE_RACED = 'Another change was staged for this policy just now. Reload, then preview again.';
+export const STAGE_ALREADY = (v: number) => `This preview is already staged as v${v}. Publish the page, or preview a different edit.`;
+export const UNSTAGE_NOTHING = 'There is no staged change to unstage. Reload to see the current rules.';
 const REPLAY_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 export async function stageChange(input: Input, context: unknown, deps: StageDeps): Promise<StageResult> {
@@ -53,6 +59,8 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     throw new EditorInputError(PREVIEW_EXPIRED, 'PREVIEW_EXPIRED');
   }
   if (replay.status !== 'done') throw new EditorInputError(STAGE_NOT_DONE, 'PREVIEW_NOT_DONE');
+  const current = await deps.repo.latestStaging(o.policy.id);
+  if (current?.status === 'staged' && current.replayId === replayId) throw new EditorInputError(STAGE_ALREADY(current.version));
   const ri = (replay.input ?? {}) as Partial<ReplayInput>;
   if (!Array.isArray(ri.draftSentences) || !Array.isArray(ri.newRules) || !Array.isArray(ri.oldRules)) {
     throw new EditorInputError(STAGE_OLD_PREVIEW, 'PREVIEW_AGAIN');
@@ -92,29 +100,64 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
   const { page, sentences: published } = await readPage(deps, o.pageId);
   const stagingId = newId();
   const staged = await deps.guarded<number>({ user: caller.accountId }, 'draft', async () => {
-    await deps.repo.retireStagedRules(o.policy.id); // re-staging replaces an earlier staged set
-    await deps.repo.supersedeStagings(o.policy.id);
-    await deps.repo.saveVersion({
-      id: newId(), policyId: o.policy.id, version, pageVersion: 0, sentences: draft, publishedAt: now.toISOString(),
-      needsHuman: notPreviewed.map((n) => `${n.text}: ${n.reason}.`),
-    });
-    await deps.repo.saveRules(rules, { createdBy: caller.accountId });
-    const n = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
-    await deps.repo.createStaging({
-      id: stagingId, policyId: o.policy.id, version, replayId, stagedBy: caller.accountId, stagedAt: now.toISOString(),
-      basePageVersion: page.version.number, expected: draft.map((s) => s.id), openAffected, changedRuleIds, notPreviewed, status: 'staged',
-    });
+    // Additive writes first. createVersion is a plain insert, so a second staging racing for the same version number
+    // fails here, before anything destructive; an earlier staged set is retired only once the new one is complete.
+    try {
+      await deps.repo.createVersion({
+        id: newId(), policyId: o.policy.id, version, pageVersion: 0, sentences: draft, publishedAt: now.toISOString(),
+        needsHuman: notPreviewed.map((n) => `${n.text}: ${n.reason}.`),
+      });
+    } catch (e) {
+      if (e instanceof StoreError && e.code === 'DUPLICATE') throw new EditorInputError(STAGE_RACED, 'PREVIEW_AGAIN');
+      throw e;
+    }
+    let n = 0;
+    try {
+      await deps.repo.saveRules(rules, { createdBy: caller.accountId });
+      n = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
+      await deps.repo.createStaging({
+        id: stagingId, policyId: o.policy.id, version, replayId, stagedBy: caller.accountId, stagedAt: now.toISOString(),
+        basePageVersion: page.version.number, expected: draft.map((s) => s.id), openAffected, changedRuleIds, notPreviewed, status: 'staged',
+      });
+    } catch (e) {
+      // Roll the half-written version back; the earlier staged set was never touched.
+      await rollback(deps, o.policy.id, version, rules);
+      throw e;
+    }
+    // Re-staging replaces an earlier staged set (everything but the new one).
+    await deps.repo.retireStagedRules(o.policy.id, version);
+    await deps.repo.supersedeStagings(o.policy.id, stagingId);
     return n;
   });
   if (typeof staged !== 'number') throw new EditorInputError(STAGE_NOTHING); // never REFUSED here; keeps the type honest
 
   const out: StageResult = { version, staged, notPreviewed: notPreviewed.length, openAffected: openAffected.length };
-  // The page may already say exactly this (published before previewing): then it goes live now.
+  // The page may already say exactly this (published before previewing): it goes live now, and the open requests are
+  // flagged by the flag consumer (never inside this call).
   if (published.length === draft.length && published.every((s, i) => s.id === draft[i].id)) {
-    const settled = await settlePublished(o.policy, { version: page.version.number, title: page.title, sentences: published }, {
+    const settled = await settlePublished(o.policy, { version: page.version.number, sentences: published }, {
       repo: deps.repo, check: deps.check, postComment: deps.postComment, addLabel: deps.addLabel, now: deps.now,
-    }, { atStage: true });
-    if (settled.kind === 'activated') out.activated = { flagged: settled.flags.flagged.length };
+    }, { atStage: true, deferFlags: deps.pushFlags });
+    if (settled.kind === 'activated') out.activated = { checking: new Set(openAffected).size };
   }
   return out;
+}
+
+/** Undoes a staging that failed half-way: its own rules retired, its version row deleted. Best-effort. */
+async function rollback(deps: StageDeps, policyId: string, version: number, rules: Rule[]) {
+  await deps.repo.saveRules(rules.map((r) => ({ ...r, status: 'retired' as const })), {}).catch(() => {});
+  await deps.repo.deleteVersion(policyId, version).catch(() => {});
+}
+
+/**
+ * "Unstage": the staged change is withdrawn and its rules retired. Nothing is restored (the rules in force never
+ * changed). Same checks as stageChange's: page editor and admin of the linked project, now.
+ */
+export async function unstageChange(input: Input, context: unknown, deps: StageDeps): Promise<{ version: number }> {
+  const o = await ownedPolicy(input, context, deps);
+  const staging = await deps.repo.latestStaging(o.policy.id);
+  if (!staging || staging.status !== 'staged') throw new EditorInputError(UNSTAGE_NOTHING);
+  if (!(await deps.repo.withdrawStaging(staging.id))) throw new EditorInputError(UNSTAGE_NOTHING);
+  await deps.repo.retireStagedRules(o.policy.id);
+  return { version: staging.version };
 }

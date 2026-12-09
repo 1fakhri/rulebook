@@ -21,8 +21,8 @@ import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps 
 import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsumer';
 import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
 import { feedbackPrompt, feedbackResolver, saveFeedback, type FeedbackDeps } from './resolvers/feedback';
-import { stageChange, type StageDeps } from './resolvers/stage';
-import { onPageUpdated, type PageUpdatedDeps } from './triggers/pageUpdated';
+import { stageChange, unstageChange, type StageDeps } from './resolvers/stage';
+import { FLAG_QUEUE, onPageUpdated, runFlags, type ActivationDeps, type PageUpdatedDeps } from './triggers/pageUpdated';
 import { dailyPurge } from './triggers/purge';
 import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
@@ -152,8 +152,16 @@ resolver.define('getReplay', editorResolver(getReplay, replayDeps));
  * "Stage change" (src/resolvers/stage.ts): checks and catalogs as the caller; when the published page already has the
  * previewed text it activates at once, and the open requests are flagged as the app (comment + label).
  */
-const stageDeps = (): StageDeps => ({ ...editorDeps(), postComment: postNeedsActionComment, addLabel: addIssueLabel });
+const stageDeps = (): StageDeps => ({
+  ...editorDeps(),
+  postComment: postNeedsActionComment,
+  addLabel: addIssueLabel,
+  pushFlags: async (stagingId, pageVersion) => {
+    await new Queue({ key: FLAG_QUEUE }).push({ body: { stagingId, pageVersion } });
+  },
+});
 resolver.define('stageChange', editorResolver(stageChange, stageDeps));
+resolver.define('unstageChange', editorResolver(unstageChange, stageDeps));
 
 /** The impact preview's one-question feedback prompt (src/resolvers/feedback.ts): once per user, limited. */
 const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, guarded, now: () => new Date() });
@@ -222,10 +230,9 @@ export const rovoCheckPolicy = rovoAction(checkPolicy, rovoDeps);
  * the staged text activates the staged rules and flags the preview's open requests (src/triggers/pageUpdated.ts).
  * Everything runs as the app; an event carries no user token. Never throws to the platform: a failure is logged.
  */
-const pageUpdatedDeps = (): PageUpdatedDeps => ({
+/** Issue reads, comments and labels as the app (an event carries no user token). */
+const activationDeps = (startedAt: number): ActivationDeps => ({
   repo: new SqlRepo(),
-  prepare: ensureSchema,
-  getPublishedPage: (pageId) => getPageStorage(pageId, { as: 'app' }),
   check: {
     getIssue: (key, fields) => getIssue(key, 'app', fields),
     getTransitionsHistory,
@@ -236,18 +243,40 @@ const pageUpdatedDeps = (): PageUpdatedDeps => ({
   postComment: postNeedsActionComment,
   addLabel: addIssueLabel,
   now: () => new Date(),
+  startedAt,
 });
+const pageUpdatedDeps = (startedAt: number): PageUpdatedDeps => ({
+  ...activationDeps(startedAt),
+  prepare: ensureSchema,
+  getPublishedPage: (pageId) => getPageStorage(pageId, { as: 'app' }),
+});
+const flagSummary = (f: { flagged: string[]; skipped: string[]; already: string[]; failed: string[]; unchecked: string[] } | null) =>
+  f ? `flagged ${f.flagged.length}, skipped ${f.skipped.length}, already ${f.already.length}, failed ${f.failed.length}, unchecked ${f.unchecked.length}` : 'flags queued';
 export const pageUpdated = async (event: unknown): Promise<void> => {
+  const startedAt = Date.now(); // the flagging budget counts from function entry (timeout 120 s)
   try {
-    const out = await onPageUpdated(event, pageUpdatedDeps());
+    const out = await onPageUpdated(event, pageUpdatedDeps(startedAt));
     if (out.kind === 'activated') {
-      const f = out.flags;
-      console.log(`page published: v${out.version} active (${out.activated} rules, ${out.retired} retired); flagged ${f.flagged.length}, skipped ${f.skipped.length}, already ${f.already.length}, failed ${f.failed.length}, unchecked ${f.unchecked.length}`);
+      console.log(`page published: v${out.version} active (${out.activated} rules, ${out.retired} retired); ${flagSummary(out.flags)}`);
     } else if (out.kind === 'differs') console.log(`page published: v${out.version} stays staged (published text differs)`);
+    else if (out.kind === 'expired') console.log(`page published: v${out.version} not activated (staged more than 14 days ago)`);
   } catch (e) {
     console.error(`page updated trigger failed (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 };
+
+/** Flag consumer (manifest `consumer` on queue rulebook-flags; function flag-consumer, 120 s): stageChange's activations. */
+const flags = new Resolver();
+flags.define('flag-listener', async (req) => {
+  const startedAt = Date.now();
+  const p = (req?.payload ?? {}) as { stagingId?: unknown; pageVersion?: unknown; body?: { stagingId?: unknown; pageVersion?: unknown } };
+  const stagingId = p.stagingId ?? p.body?.stagingId;
+  const pageVersion = Number(p.pageVersion ?? p.body?.pageVersion);
+  if (typeof stagingId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(stagingId) || !Number.isInteger(pageVersion) || pageVersion < 1) return;
+  const out = await runFlags(stagingId, pageVersion, { ...activationDeps(startedAt), prepare: ensureSchema });
+  console.log(`flag consumer: ${flagSummary(out)}`);
+});
+export const flagConsumer = flags.getDefinitions();
 
 /** Daily scheduled trigger (manifest `scheduledTrigger` rulebook-daily-purge): old replays and limiter counters. */
 export const purgeDaily = async (): Promise<void> => {

@@ -126,6 +126,12 @@ modules:
       resolver:
         function: replay-consumer
         method: replay-listener
+    # Flags the open requests of an activation "Stage change" made (src/triggers/pageUpdated.ts runFlags).
+    - key: rulebook-flag-consumer
+      queue: rulebook-flags
+      resolver:
+        function: flag-consumer
+        method: flag-listener
   trigger:
     # Stage -> publish (src/triggers/pageUpdated.ts): a publish with exactly the staged text activates the staged rules.
     - key: rulebook-page-updated
@@ -153,6 +159,11 @@ modules:
       timeoutSeconds: 900
     - key: page-updated
       handler: index.pageUpdated
+      # Flagging stops 90 s after entry (src/triggers/pageUpdated.ts FLAG_BUDGET_MS).
+      timeoutSeconds: 120
+    - key: flag-consumer
+      handler: index.flagConsumer
+      timeoutSeconds: 120
     - key: daily-purge
       handler: index.purgeDaily
 resources:

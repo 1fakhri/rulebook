@@ -104,6 +104,7 @@ function toStaging(r: Row): Staging {
     ...(r.activated_page_version != null ? { activatedPageVersion: Number(r.activated_page_version) } : {}),
     ...(r.activated_at != null ? { activatedAt: String(r.activated_at) } : {}),
     ...(r.flagged != null ? { flagged: Number(r.flagged) } : {}),
+    ...(r.unchecked != null ? { unchecked: Number(r.unchecked) } : {}),
   };
 }
 
@@ -177,6 +178,26 @@ export class SqlRepo implements Repo {
       v.id, v.policyId, v.version, v.pageVersion, JSON.stringify(v.sentences), v.publishedAt,
       v.needsHuman === undefined ? null : JSON.stringify(v.needsHuman), nn(v.source),
     );
+  }
+
+  /** Plain INSERT (no upsert): a second version with the same number fails, read back as DUPLICATE. */
+  async createVersion(v: PolicyVersion) {
+    try {
+      await q(
+        `INSERT INTO policy_versions (id, policy_id, version, page_version, sentences_json, published_at, needs_human_json, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        v.id, v.policyId, v.version, v.pageVersion, JSON.stringify(v.sentences), v.publishedAt,
+        v.needsHuman === undefined ? null : JSON.stringify(v.needsHuman), nn(v.source),
+      );
+    } catch (e) {
+      const exists = await q('SELECT id FROM policy_versions WHERE policy_id = ? AND version = ? LIMIT 1', v.policyId, v.version);
+      if (exists[0]) throw new StoreError('DUPLICATE', `Policy ${v.policyId} already has version ${v.version}`);
+      throw e;
+    }
+  }
+
+  async deleteVersion(policyId: string, version: number) {
+    await exec('DELETE FROM policy_versions WHERE policy_id = ? AND version = ?', policyId, version);
   }
 
   async latestVersion(policyId: string) {
@@ -520,8 +541,20 @@ export class SqlRepo implements Repo {
     return rows[0] ? toStaging(rows[0]) : null;
   }
 
-  async supersedeStagings(policyId: string) {
-    return exec("UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged'", policyId);
+  async getStaging(id: string) {
+    const rows = await q('SELECT * FROM stagings WHERE id = ? LIMIT 1', id);
+    return rows[0] ? toStaging(rows[0]) : null;
+  }
+
+  async withdrawStaging(id: string) {
+    return (await exec("UPDATE stagings SET status = 'withdrawn' WHERE id = ? AND status = 'staged'", id)) > 0;
+  }
+
+  async supersedeStagings(policyId: string, exceptId?: string) {
+    return exec(
+      "UPDATE stagings SET status = 'superseded' WHERE policy_id = ? AND status = 'staged' AND id <> ?",
+      policyId, exceptId ?? '',
+    );
   }
 
   async markPublishedDiffers(id: string, pageVersion: number) {
@@ -536,21 +569,44 @@ export class SqlRepo implements Repo {
     return n > 0;
   }
 
-  async setStagingFlagged(id: string, flagged: number) {
-    await exec('UPDATE stagings SET flagged = ? WHERE id = ?', flagged, id);
+  async incrementStagingFlagged(id: string) {
+    await exec('UPDATE stagings SET flagged = COALESCE(flagged, 0) + 1 WHERE id = ?', id);
   }
 
-  async retireStagedRules(policyId: string) {
-    return exec("UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged'", policyId);
+  async setStagingUnchecked(id: string, unchecked: number) {
+    await exec('UPDATE stagings SET unchecked = ? WHERE id = ?', unchecked, id);
   }
 
-  /** INSERT IGNORE on the (policy, version, issue) primary key: only the first claim inserts a row. */
-  async claimNotice(policyId: string, version: number, issueKey: string) {
+  async retireStagedRules(policyId: string, exceptVersion?: number) {
+    return exec(
+      "UPDATE rules SET status = 'retired' WHERE policy_id = ? AND status = 'staged' AND version <> ?",
+      policyId, exceptVersion ?? -1,
+    );
+  }
+
+  /**
+   * INSERT IGNORE on the (policy, version, issue) primary key: only the first claim inserts a row. Otherwise one
+   * conditional UPDATE takes over a claim that never got its comment and is older than `staleBefore`.
+   */
+  async claimNotice(policyId: string, version: number, issueKey: string, staleBefore: string) {
+    const at = this.now().toISOString();
     const n = await exec(
       'INSERT IGNORE INTO notices (policy_id, version, issue_key, created_at) VALUES (?, ?, ?, ?)',
-      policyId, version, issueKey, this.now().toISOString(),
+      policyId, version, issueKey, at,
     );
-    return n > 0;
+    if (n > 0) return true;
+    const taken = await exec(
+      'UPDATE notices SET created_at = ? WHERE policy_id = ? AND version = ? AND issue_key = ? AND commented_at IS NULL AND created_at < ?',
+      at, policyId, version, issueKey, staleBefore,
+    );
+    return taken > 0;
+  }
+
+  async markNoticeCommented(policyId: string, version: number, issueKey: string) {
+    await exec(
+      'UPDATE notices SET commented_at = ? WHERE policy_id = ? AND version = ? AND issue_key = ?',
+      this.now().toISOString(), policyId, version, issueKey,
+    );
   }
 
   async releaseNotice(policyId: string, version: number, issueKey: string) {

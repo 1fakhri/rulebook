@@ -19,7 +19,7 @@ export class MemoryRepo implements Repo {
   private limits = new Map<string, number>();
   private feedback: Feedback[] = [];
   private stagings: Staging[] = [];
-  private notices = new Set<string>();
+  private notices = new Map<string, { createdAt: string; commentedAt?: string }>();
   constructor(private now: Clock = () => new Date()) {}
 
   async upsertPolicy(p: Policy) {
@@ -56,6 +56,15 @@ export class MemoryRepo implements Repo {
     const i = this.versions.findIndex((x) => x.policyId === v.policyId && x.version === v.version);
     if (i >= 0) this.versions[i] = clone({ ...v, id: this.versions[i].id });
     else this.versions.push(clone(v));
+  }
+  async createVersion(v: PolicyVersion) {
+    if (this.versions.some((x) => x.policyId === v.policyId && x.version === v.version)) {
+      throw new StoreError('DUPLICATE', `Policy ${v.policyId} already has version ${v.version}`);
+    }
+    this.versions.push(clone(v));
+  }
+  async deleteVersion(policyId: string, version: number) {
+    this.versions = this.versions.filter((x) => !(x.policyId === policyId && x.version === version));
   }
   async latestVersion(policyId: string) {
     return this.versions.filter((x) => x.policyId === policyId).reduce((m, x) => Math.max(m, x.version), 0);
@@ -347,10 +356,20 @@ export class MemoryRepo implements Repo {
     mine.sort((a, b) => (a.stagedAt < b.stagedAt ? 1 : a.stagedAt > b.stagedAt ? -1 : b.version - a.version));
     return mine[0] ? clone(mine[0]) : null;
   }
-  async supersedeStagings(policyId: string) {
+  async getStaging(id: string) {
+    const x = this.stagings.find((y) => y.id === id);
+    return x ? clone(x) : null;
+  }
+  async withdrawStaging(id: string) {
+    const x = this.stagings.find((y) => y.id === id && y.status === 'staged');
+    if (!x) return false;
+    x.status = 'withdrawn';
+    return true;
+  }
+  async supersedeStagings(policyId: string, exceptId?: string) {
     let n = 0;
     for (const x of this.stagings) {
-      if (x.policyId === policyId && x.status === 'staged') {
+      if (x.policyId === policyId && x.status === 'staged' && x.id !== exceptId) {
         x.status = 'superseded';
         n++;
       }
@@ -367,24 +386,39 @@ export class MemoryRepo implements Repo {
     Object.assign(x, { status: 'active', activatedPageVersion: pageVersion, activatedAt: at });
     return true;
   }
-  async setStagingFlagged(id: string, flagged: number) {
+  async incrementStagingFlagged(id: string) {
     const x = this.stagings.find((y) => y.id === id);
-    if (x) x.flagged = flagged;
+    if (x) x.flagged = (x.flagged ?? 0) + 1;
   }
-  async retireStagedRules(policyId: string) {
+  async setStagingUnchecked(id: string, unchecked: number) {
+    const x = this.stagings.find((y) => y.id === id);
+    if (x) x.unchecked = unchecked;
+  }
+  async retireStagedRules(policyId: string, exceptVersion?: number) {
     let n = 0;
     for (const x of this.entriesOf(policyId)) {
-      if (x.r.status !== 'staged') continue;
+      if (x.r.status !== 'staged' || x.r.version === exceptVersion) continue;
       this.rules.set(x.k, { ...x.e, json: JSON.stringify({ ...x.r, status: 'retired' }) });
       n++;
     }
     return n;
   }
-  async claimNotice(policyId: string, version: number, issueKey: string) {
+  async claimNotice(policyId: string, version: number, issueKey: string, staleBefore: string) {
     const k = `${policyId}|${version}|${issueKey}`;
-    if (this.notices.has(k)) return false;
-    this.notices.add(k);
+    const at = this.now().toISOString();
+    const cur = this.notices.get(k);
+    if (!cur) {
+      this.notices.set(k, { createdAt: at });
+      return true;
+    }
+    if (cur.commentedAt || cur.createdAt >= staleBefore) return false;
+    this.notices.set(k, { createdAt: at }); // a killed run's claim: taken over
     return true;
+  }
+  async markNoticeCommented(policyId: string, version: number, issueKey: string) {
+    const k = `${policyId}|${version}|${issueKey}`;
+    const cur = this.notices.get(k);
+    if (cur) cur.commentedAt = this.now().toISOString();
   }
   async releaseNotice(policyId: string, version: number, issueKey: string) {
     this.notices.delete(`${policyId}|${version}|${issueKey}`);

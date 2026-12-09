@@ -239,7 +239,11 @@ describe('migrations', () => {
     const alters = MIGRATIONS.slice(7, 13);
     expect(alters.map((m) => m.name)).toEqual(['v008_policy_project', 'v009_version_needs_human', 'v010_version_source', 'v011_replay_created_by', 'v012_replay_input', 'v013_replay_updated_at']);
     // Task 13: a new table, appended as its own migration.
-    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual(['v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices']);
+    expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual([
+      'v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices', 'v018_notice_commented_at', 'v019_staging_unchecked',
+    ]);
+    expect(MIGRATIONS[17].statement).toBe('ALTER TABLE notices ADD COLUMN commented_at VARCHAR(32) NULL');
+    expect(MIGRATIONS[18].statement).toBe('ALTER TABLE stagings ADD COLUMN unchecked INT NULL');
     // Task 14: one notice per (policy, version, issue) is the primary key, so a redelivered event can't comment twice.
     expect(MIGRATIONS[16].statement).toContain('PRIMARY KEY (policy_id, version, issue_key)');
     expect(MIGRATIONS[13].statement).toContain('UNIQUE KEY uq_feedback_account (account_id)');

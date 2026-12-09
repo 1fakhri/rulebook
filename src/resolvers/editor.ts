@@ -8,7 +8,7 @@ import {
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError } from '../security/limits';
-import { StoreError, type Policy, type Staging, type StoredRule } from '../store/repo';
+import { StoreError, stagingExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
   RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView, StagingView,
 } from './editorTypes';
@@ -104,14 +104,15 @@ export function coverageText(mapped: number, total: number, needsHuman: number):
 }
 
 /** The latest staging while it matters: still staged, or active and still the version in force. */
-export function stagingView(st: Staging | null, activeVersion: number | null): StagingView | null {
+export function stagingView(st: Staging | null, activeVersion: number | null, now: Date): StagingView | null {
   if (!st) return null;
   if (st.status === 'staged' || (st.status === 'active' && st.version === activeVersion)) {
     return {
       version: st.version, state: st.status, stagedAt: st.stagedAt, notPreviewed: st.notPreviewed.length, openAffected: st.openAffected.length,
       ...(st.status === 'staged' && st.publishedDiffers !== undefined ? { publishedDiffers: st.publishedDiffers } : {}),
       ...(st.activatedAt ? { activatedAt: st.activatedAt } : {}),
-      ...(st.status === 'active' ? { flagged: st.flagged ?? 0 } : {}),
+      ...(st.status === 'active' ? { flagged: st.flagged ?? 0, unchecked: st.unchecked ?? 0 } : {}),
+      ...(stagingExpired(st, now) ? { expired: true } : {}),
     };
   }
   return null;
@@ -192,7 +193,7 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
   }
 
   return {
-    staging: stagingView(await deps.repo.latestStaging(policy.id), activeVersion),
+    staging: stagingView(await deps.repo.latestStaging(policy.id), activeVersion, deps.now()),
     pageId,
     title: page.title,
     pageVersion: page.version.number,
@@ -243,7 +244,7 @@ export async function getDraftStatus(input: Input, context: unknown, deps: Edito
   const activeVersion = staging?.status === 'active'
     ? Math.max(0, ...(await deps.repo.listRules(policy.id, 'active')).map((r) => r.version)) || null
     : null;
-  return { latestVersion, ...(version?.source ? { source: version.source } : {}), staging: stagingView(staging, activeVersion) };
+  return { latestVersion, ...(version?.source ? { source: version.source } : {}), staging: stagingView(staging, activeVersion, deps.now()) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -95,10 +95,17 @@ export type StagingView = {
   activatedAt?: string;
   /** Open requests flagged with a comment and the rulebook-needs-action label after the activation. */
   flagged?: number;
+  /** Open requests the last flag pass couldn't check (or not checked yet). */
+  unchecked?: number;
+  /** Still staged after 14 days: it will never activate ("Staged change expired. Preview again."). */
+  expired?: boolean;
 };
 
-/** stageChange: the staged version; `activated` when the published page already had the previewed text. */
-export type StageResult = { version: number; staged: number; notPreviewed: number; openAffected: number; activated?: { flagged: number } };
+/**
+ * stageChange: the staged version; `activated` when the published page already had the previewed text (it went live
+ * at once; `checking` open requests are being checked and flagged in the background).
+ */
+export type StageResult = { version: number; staged: number; notPreviewed: number; openAffected: number; activated?: { checking: number } };
 
 export type AdminProject = { key: string; name: string };
 

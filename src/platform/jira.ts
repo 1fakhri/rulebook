@@ -234,9 +234,17 @@ export async function postNeedsActionComment(key: string, text: string, mark: { 
   if (!res.ok) throw new PlatformError(res.status, 'postNeedsActionComment');
 }
 
-/** Adds one label AS THE APP (an existing label is left as it is). */
+/**
+ * Adds one label AS THE APP (an existing label is left as it is), without a second notification on top of the
+ * comment's (`notifyUsers=false`). Jira allows that flag only to callers with Administer Jira; when it is refused
+ * (403/400), the same edit is sent once more with notifications on.
+ */
 export async function addIssueLabel(key: string, label: string): Promise<void> {
-  const res = await request('app', 'jira', 'PUT', route`/rest/api/3/issue/${key}`, { update: { labels: [{ add: label }] } });
+  const body = { update: { labels: [{ add: label }] } };
+  const quiet = await request('app', 'jira', 'PUT', route`/rest/api/3/issue/${key}?notifyUsers=false`, body);
+  if (quiet.ok) return;
+  if (quiet.status !== 403 && quiet.status !== 400) throw new PlatformError(quiet.status, 'addIssueLabel');
+  const res = await request('app', 'jira', 'PUT', route`/rest/api/3/issue/${key}`, body);
   if (!res.ok) throw new PlatformError(res.status, 'addIssueLabel');
 }
 

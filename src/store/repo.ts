@@ -129,9 +129,10 @@ export type Feedback = {
 };
 /**
  * One "Stage change" (Task 14). `staged` waits for the page to be published with exactly `expected` (the previewed
- * text's ordered sentence ids); `active` once it went live; `superseded` when a later staging replaced it.
+ * text's ordered sentence ids); `active` once it went live; `superseded` when a later staging replaced it;
+ * `withdrawn` when someone unstaged it.
  */
-export type StagingStatus = 'staged' | 'active' | 'superseded';
+export type StagingStatus = 'staged' | 'active' | 'superseded' | 'withdrawn';
 export type Staging = {
   id: string;
   policyId: string;
@@ -156,9 +157,18 @@ export type Staging = {
   publishedDiffers?: number;
   activatedPageVersion?: number;
   activatedAt?: string;
-  /** Open requests flagged (comment + label) after the activation. */
+  /** Open requests flagged (comment + label) after the activation; incremented per comment, never overwritten. */
   flagged?: number;
+  /** Open requests the last flag pass couldn't check (time budget or read failures). */
+  unchecked?: number;
 };
+/** Stagings wait this long for the publish; after that the activation is refused ("Preview again"). */
+export const STAGING_TTL_DAYS = 14;
+/** A staging still waiting after STAGING_TTL_DAYS never activates (the page trigger and the editor's state agree). */
+export const stagingExpired = (st: Staging, now: Date) =>
+  st.status === 'staged' && Date.parse(st.stagedAt) < now.getTime() - STAGING_TTL_DAYS * 86_400_000;
+/** A notice claimed this long ago without a comment (a killed run) may be claimed again. */
+export const NOTICE_RECLAIM_MS = 10 * 60_000;
 
 export type NewReplay = Omit<Replay, 'createdAt' | 'progress' | 'status' | 'updatedAt'> & Partial<Pick<Replay, 'createdAt' | 'progress' | 'status'>>;
 export type ReplayPatch = Partial<Pick<Replay, 'status' | 'progress' | 'result'>>;
@@ -185,6 +195,10 @@ export interface Repo {
   getPolicy(id: string): Promise<Policy | null>;
   getVersion(policyId: string, version: number): Promise<PolicyVersion | null>;
   saveVersion(v: PolicyVersion): Promise<void>;
+  /** Inserts a NEW version; throws StoreError DUPLICATE when (policy, version) exists (two stagings racing). */
+  createVersion(v: PolicyVersion): Promise<void>;
+  /** Deletes one version row (rolling back a staging that failed half-way). */
+  deleteVersion(policyId: string, version: number): Promise<void>;
   /** Highest stored policy version number of the policy, 0 when it has none. */
   latestVersion(policyId: string): Promise<number>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
@@ -260,8 +274,11 @@ export interface Repo {
   createStaging(s: Staging): Promise<void>;
   /** The policy's newest staging (any status), or null. */
   latestStaging(policyId: string): Promise<Staging | null>;
-  /** Every still-staged staging of the policy becomes superseded; returns how many. */
-  supersedeStagings(policyId: string): Promise<number>;
+  getStaging(id: string): Promise<Staging | null>;
+  /** Every still-staged staging of the policy except `exceptId` becomes superseded; returns how many. */
+  supersedeStagings(policyId: string, exceptId?: string): Promise<number>;
+  /** staged -> withdrawn ("Unstage"); false when it wasn't staged. */
+  withdrawStaging(id: string): Promise<boolean>;
   /** Records the published page version whose text differed, only while the staging is still staged. */
   markPublishedDiffers(id: string, pageVersion: number): Promise<void>;
   /**
@@ -269,15 +286,20 @@ export interface Repo {
    * staged any more (a concurrent delivery won).
    */
   markStagingActive(id: string, pageVersion: number, at: string): Promise<boolean>;
-  /** How many open requests were flagged after the activation. */
-  setStagingFlagged(id: string, flagged: number): Promise<void>;
-  /** Every staged rule row of the policy (any version) -> retired; returns how many. Re-staging replaces a staged set. */
-  retireStagedRules(policyId: string): Promise<number>;
+  /** flagged = flagged + 1, in one statement (right after each comment; never overwritten). */
+  incrementStagingFlagged(id: string): Promise<void>;
+  /** The last flag pass's count of open requests it couldn't check. */
+  setStagingUnchecked(id: string, unchecked: number): Promise<void>;
+  /** Staged rule rows of the policy (any version but `exceptVersion`) -> retired; returns how many. */
+  retireStagedRules(policyId: string, exceptVersion?: number): Promise<number>;
   /**
-   * Claims the one notice of (policy, version, issue): INSERT IGNORE on the primary key. True only for the first
-   * claim, so a redelivered event never comments twice.
+   * Claims the one notice of (policy, version, issue): INSERT IGNORE on the primary key, or, when a claim exists with
+   * no comment and was made before `staleBefore` (a run killed between claim and comment), takes it over. True only
+   * for the claimant, so a redelivered event never comments twice.
    */
-  claimNotice(policyId: string, version: number, issueKey: string): Promise<boolean>;
+  claimNotice(policyId: string, version: number, issueKey: string, staleBefore: string): Promise<boolean>;
+  /** Stamps the notice's comment as posted: from then on it can never be claimed again. */
+  markNoticeCommented(policyId: string, version: number, issueKey: string): Promise<void>;
   /** Gives a claim back (the comment was refused, so a later delivery may try again). */
   releaseNotice(policyId: string, version: number, issueKey: string): Promise<void>;
   /** Deletes limiter counters whose window started more than N days ago; returns the number deleted. */

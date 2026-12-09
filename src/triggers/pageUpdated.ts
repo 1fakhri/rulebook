@@ -3,7 +3,7 @@ import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/se
 import type { PageStorage } from '../platform/confluence';
 import { NEEDS_ACTION_LABEL } from '../platform/jira';
 import { asSentences } from '../resolvers/editor';
-import { StoreError, type Policy, type Repo, type Staging, type StoredRule } from '../store/repo';
+import { NOTICE_RECLAIM_MS, StoreError, stagingExpired, type Policy, type Repo, type Staging, type StoredRule } from '../store/repo';
 import { checkIssueAgainstRules, type CheckDeps } from '../validator/governedTransition';
 
 /**
@@ -27,7 +27,12 @@ import { checkIssueAgainstRules, type CheckDeps } from '../validator/governedTra
  * Never throws for one request: its failure is recorded and the others carry on.
  */
 
-export const FLAG_BUDGET_MS = 18_000;
+/**
+ * Flagging stops this long after the FUNCTION started (the page trigger and the flag consumer run with a 120 s timeout),
+ * leaving time to record what wasn't checked.
+ */
+export const FLAG_BUDGET_MS = 90_000;
+export const FLAG_QUEUE = 'rulebook-flags';
 export const MAX_FLAGS = 50;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,9}$/;
 const PAGE_ID = /^\d{1,20}$/;
@@ -40,8 +45,12 @@ export type ActivationDeps = {
   postComment(key: string, text: string, mark: { policyId: string; version: number }): Promise<void>;
   addLabel(key: string, label: string): Promise<void>;
   now(): Date;
+  /** When the function started (ms since epoch); the flagging budget counts from here. Default: when flagging starts. */
+  startedAt?: number;
   /** Test hook: time budget for flagging (default FLAG_BUDGET_MS). */
   budgetMs?: number;
+  /** Test hook: the clock the budget is measured on (default Date.now). */
+  clock?: () => number;
 };
 
 export type PageUpdatedDeps = ActivationDeps & {
@@ -50,7 +59,13 @@ export type PageUpdatedDeps = ActivationDeps & {
   getPublishedPage(pageId: string): Promise<PageStorage>;
 };
 
-export type PublishedPage = { version: number; title: string; sentences: Sentence[] | null };
+export type PublishedPage = { version: number; sentences: Sentence[] | null };
+export type SettleOptions = {
+  /** stageChange: the published page already has the staged text, so its base version itself may activate. */
+  atStage?: boolean;
+  /** stageChange: activate now but flag in the background (never inside a resolver call). */
+  deferFlags?: (stagingId: string, pageVersion: number) => Promise<void>;
+};
 
 export type FlagReport = {
   flagged: string[];
@@ -68,7 +83,12 @@ export type PublishOutcome =
   | { kind: 'nothing-staged' }
   | { kind: 'not-newer'; pageVersion: number }
   | { kind: 'differs'; pageVersion: number; version: number }
-  | { kind: 'activated'; pageVersion: number; version: number; activated: number; retired: number; flags: FlagReport };
+  /** The staging waited longer than 14 days: never activated (preview again). */
+  | { kind: 'expired'; version: number }
+  /** `flags` is null when the flagging was handed to the flag queue (or nothing was staged from a preview). */
+  | { kind: 'activated'; pageVersion: number; version: number; activated: number; retired: number; flags: FlagReport | null };
+
+export { stagingExpired };
 
 const emptyFlags = (): FlagReport => ({ flagged: [], already: [], skipped: [], failed: [], unchecked: [] });
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -96,22 +116,50 @@ async function waiting(repo: Repo, policy: Policy, staging: Staging | null, stag
   return { version, expected: asSentences(v.sentences).map((s) => s.id), base: v.pageVersion, staging: null };
 }
 
+/** Flags now (recording what couldn't be checked), or hands the flagging to the flag queue. */
+async function finish(policy: Policy, staging: Staging, pageVersion: number, deps: ActivationDeps, opts: SettleOptions): Promise<FlagReport | null> {
+  if (opts.deferFlags) {
+    // Until the consumer runs, every open request counts as not checked yet.
+    await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
+    await opts.deferFlags(staging.id, pageVersion).catch((e) => console.error(`activation: flag queue refused (${errName(e)})`));
+    return null;
+  }
+  const flags = await flagOpenAffected(policy, staging, deps);
+  await deps.repo.setStagingUnchecked(staging.id, flags.unchecked.length + flags.failed.length);
+  return flags;
+}
+
 /**
- * Decides what a published page means for the policy's staged set, and acts on it. `atStage`: called by stageChange
- * when the published page already says what was staged (the base version itself may activate).
+ * Decides what a published page means for the policy's staged set, and acts on it (see the module comment).
+ * Recovery: a run killed between activateStaged and markStagingActive left the staging 'staged' with its rules active
+ * and its version stamped with this page version; a redelivery marks it active and finishes the flags.
  */
-export async function settlePublished(policy: Policy, page: PublishedPage, deps: ActivationDeps, opts: { atStage?: boolean } = {}): Promise<PublishOutcome> {
+export async function settlePublished(policy: Policy, page: PublishedPage, deps: ActivationDeps, opts: SettleOptions = {}): Promise<PublishOutcome> {
   const { repo } = deps;
   const staging = await repo.latestStaging(policy.id);
+  const done = (st: Staging, counts: { activated: number; retired: number }, flags: FlagReport | null): PublishOutcome => ({
+    kind: 'activated', pageVersion: page.version, version: st.version, ...counts, flags,
+  });
+  const none = { activated: 0, retired: 0 };
+
+  if (staging?.status === 'staged') {
+    const v = await repo.getVersion(policy.id, staging.version);
+    if (v && v.pageVersion > 0 && v.pageVersion === page.version) {
+      const live = (await repo.listRules(policy.id, 'active')).some((r) => r.version === staging.version);
+      if (live) {
+        await repo.markStagingActive(staging.id, page.version, deps.now().toISOString());
+        return done(staging, none, await finish(policy, staging, page.version, deps, opts));
+      }
+    }
+  }
   // A redelivered event for the publish that already activated this staging: finish the flags (idempotent).
   if (staging?.status === 'active' && staging.activatedPageVersion === page.version) {
-    const flags = await flagOpenAffected(policy, staging, page, deps);
-    if (flags.flagged.length) await repo.setStagingFlagged(staging.id, (staging.flagged ?? 0) + flags.flagged.length);
-    return { kind: 'activated', pageVersion: page.version, version: staging.version, activated: 0, retired: 0, flags };
+    return done(staging, none, await finish(policy, staging, page.version, deps, opts));
   }
   const staged = await repo.listRules(policy.id, 'staged');
   const w = await waiting(repo, policy, staging, staged);
   if (!w) return { kind: 'nothing-staged' };
+  if (w.staging && stagingExpired(w.staging, deps.now())) return { kind: 'expired', version: w.version };
   if (opts.atStage ? page.version < w.base : page.version <= w.base) return { kind: 'not-newer', pageVersion: page.version };
 
   const ids = page.sentences?.map((s) => s.id);
@@ -123,25 +171,35 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
   // Exact match: the version now belongs to this published page version, then staged -> active in one statement.
   const v = await repo.getVersion(policy.id, w.version);
   if (v && v.pageVersion !== page.version) await repo.saveVersion({ ...v, pageVersion: page.version });
-  let counts = { activated: 0, retired: 0 };
+  let counts = none;
   try {
     counts = await repo.activateStaged(policy.id, page.version, undefined); // keeps the approver stamped at staging
   } catch (e) {
     // A concurrent delivery activated it first: carry on to the (idempotent) flags.
     if (!(e instanceof StoreError && e.code === 'NO_STAGED')) throw e;
   }
-  const at = deps.now().toISOString();
-  let flags = emptyFlags();
-  if (w.staging) {
-    await repo.markStagingActive(w.staging.id, page.version, at);
-    flags = await flagOpenAffected(policy, w.staging, page, deps);
-    await repo.setStagingFlagged(w.staging.id, flags.flagged.length);
+  if (!w.staging) return { kind: 'activated', pageVersion: page.version, version: w.version, ...counts, flags: null };
+  await repo.markStagingActive(w.staging.id, page.version, deps.now().toISOString());
+  return done(w.staging, counts, await finish(policy, w.staging, page.version, deps, opts));
+}
+
+/** The flag consumer (queue rulebook-flags): finishes the flags of an activation stageChange made. Never throws. */
+export async function runFlags(stagingId: string, pageVersion: number, deps: ActivationDeps & { prepare?: () => Promise<void> }): Promise<FlagReport | null> {
+  try {
+    await deps.prepare?.();
+    const staging = await deps.repo.getStaging(stagingId);
+    if (!staging || staging.status !== 'active' || staging.activatedPageVersion !== pageVersion) return null;
+    const policy = await deps.repo.getPolicy(staging.policyId);
+    if (!policy) return null;
+    return await finish(policy, staging, pageVersion, deps, {});
+  } catch (e) {
+    console.error(`flag consumer failed (${errName(e)})`);
+    return null;
   }
-  return { kind: 'activated', pageVersion: page.version, version: w.version, ...counts, flags };
 }
 
 /** Flags the preview's open requests that the newly active version still stops (see the module comment). */
-export async function flagOpenAffected(policy: Policy, staging: Staging, page: PublishedPage, deps: ActivationDeps): Promise<FlagReport> {
+export async function flagOpenAffected(policy: Policy, staging: Staging, deps: ActivationDeps): Promise<FlagReport> {
   const out = emptyFlags();
   const projectKey = policy.projectKey;
   if (!projectKey || staging.openAffected.length === 0) return out;
@@ -152,13 +210,13 @@ export async function flagOpenAffected(policy: Policy, staging: Staging, page: P
   const deciding = changed.length ? changed : active;
   const targets = [...new Map(deciding.map((r) => [`${r.scope.toStatusId}|${r.scope.transitionId}`, r.scope])).values()];
   const governed = new Set(active.map((r) => r.scope.toStatusId));
-  const started = Date.now();
-  const budget = deps.budgetMs ?? FLAG_BUDGET_MS;
+  const clock = deps.clock ?? Date.now;
+  const deadline = (deps.startedAt ?? clock()) + (deps.budgetMs ?? FLAG_BUDGET_MS);
   const keys = [...new Set(staging.openAffected)].filter((k) => ISSUE_KEY.test(k));
   out.unchecked.push(...keys.slice(MAX_FLAGS));
 
   for (const [i, key] of keys.slice(0, MAX_FLAGS).entries()) {
-    if (Date.now() - started > budget) {
+    if (clock() > deadline) {
       out.unchecked.push(...keys.slice(i, MAX_FLAGS));
       break;
     }
@@ -184,7 +242,8 @@ export async function flagOpenAffected(policy: Policy, staging: Staging, page: P
         out.skipped.push(key);
         continue;
       }
-      if (!(await deps.repo.claimNotice(policy.id, staging.version, key))) {
+      const staleBefore = new Date(deps.now().getTime() - NOTICE_RECLAIM_MS).toISOString();
+      if (!(await deps.repo.claimNotice(policy.id, staging.version, key, staleBefore))) {
         out.already.push(key);
         continue;
       }
@@ -196,6 +255,9 @@ export async function flagOpenAffected(policy: Policy, staging: Staging, page: P
         await deps.repo.releaseNotice(policy.id, staging.version, key).catch(() => {});
         throw e;
       }
+      // Recorded right after the comment: a run killed later never re-comments, and the count is never overwritten.
+      await deps.repo.markNoticeCommented(policy.id, staging.version, key);
+      await deps.repo.incrementStagingFlagged(staging.id);
       await deps.addLabel(key, NEEDS_ACTION_LABEL).catch((e) => console.warn(`activation: label not added on an issue (${errName(e)})`));
       out.flagged.push(key);
     } catch (e) {
@@ -226,5 +288,5 @@ export async function onPageUpdated(event: unknown, deps: PageUpdatedDeps): Prom
     if (Number.isFinite(eventVersion) && eventVersion !== staging.activatedPageVersion) return { kind: 'nothing-staged' };
   }
   const page = await deps.getPublishedPage(pageId); // never the draft
-  return settlePublished(policy, { version: page.version.number, title: page.title, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps);
+  return settlePublished(policy, { version: page.version.number, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps);
 }

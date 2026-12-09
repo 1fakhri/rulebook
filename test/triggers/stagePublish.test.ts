@@ -14,7 +14,7 @@ import { policyStorage } from '../../src/sample/policy';
 import { AuthzError } from '../../src/security/authz';
 import { createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
-import { onPageUpdated, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
+import { onPageUpdated, runFlags, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
 import { dailyPurge } from '../../src/triggers/purge';
 
 /**
@@ -122,6 +122,8 @@ async function setup() {
       site.labels.push({ key, label });
     },
   };
+  /** The flag queue: events pushed by stageChange, delivered by `deliverFlags`. */
+  const flagQueue: { stagingId: string; pageVersion: number }[] = [];
   const deps: ReplayDeps & StageDeps = {
     repo,
     prepare: async () => {},
@@ -149,6 +151,9 @@ async function setup() {
     getDateFieldId: async () => undefined,
     pushReplay: async () => {},
     visibleIssueKeys: async (keys) => new Set(keys),
+    pushFlags: async (stagingId, pageVersion) => {
+      flagQueue.push({ stagingId, pageVersion });
+    },
     ...actions,
   };
   const trigger: PageUpdatedDeps = {
@@ -173,7 +178,13 @@ async function setup() {
     const by = (s: string) => [...new Set(all.filter((r) => r.status === s).map((r) => r.version))];
     return { active: by('active'), staged: by('staged') };
   };
-  return { site, repo, deps, trigger, preview, publish, event, versions };
+  /** Delivers the queued flag events to the flag consumer. */
+  const deliverFlags = async () => {
+    const out = [];
+    for (const e of flagQueue.splice(0)) out.push(await runFlags(e.stagingId, e.pageVersion, trigger));
+    return out;
+  };
+  return { site, repo, deps, trigger, preview, publish, event, versions, flagQueue, deliverFlags };
 }
 
 describe('stage and activate on publish', () => {
@@ -218,7 +229,7 @@ describe('stage and activate on publish', () => {
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
     const out = await t.publish(EDITED);
     // RFS-3 would be blocked now too, but the preview didn't list it; RFS-4 is a past request.
-    expect(out.kind === 'activated' && out.flags.flagged).toEqual(['RFS-1', 'RFS-2']);
+    expect(out.kind === 'activated' && out.flags?.flagged).toEqual(['RFS-1', 'RFS-2']);
     expect(t.site.comments.map((c) => c.key)).toEqual(['RFS-1', 'RFS-2']);
     expect(t.site.labels).toEqual([{ key: 'RFS-1', label: 'rulebook-needs-action' }, { key: 'RFS-2', label: 'rulebook-needs-action' }]);
     // The copy is built from data (version, the cited sentence's number, the rule's own wording); the policy is never
@@ -283,12 +294,28 @@ describe('stage and activate on publish', () => {
     expect(await onPageUpdated(null, t.trigger)).toEqual({ kind: 'ignored' });
   });
 
-  it('activates at once when the published page already has the previewed text', async () => {
+  it('activates at once when the published page already has the previewed text, and flags in the background', async () => {
     const t = await setup();
     t.site.published = { ...t.site.published, version: 4, body: EDITED }; // published first, then previewed
     const out = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
-    expect(out).toMatchObject({ version: 2, activated: { flagged: 2 } });
+    expect(out).toMatchObject({ version: 2, activated: { checking: 2 } });
     expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    // No flagging inside the resolver call: one queue event, and every open request reads "not checked" until it runs.
+    expect(t.site.comments).toEqual([]);
+    expect(t.flagQueue).toHaveLength(1);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', activatedPageVersion: 4, unchecked: 2 });
+    const [report] = await t.deliverFlags();
+    expect(report?.flagged).toEqual(['RFS-1', 'RFS-2']);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ flagged: 2, unchecked: 0 });
+    // A redelivered queue event changes nothing.
+    t.flagQueue.push({ stagingId: (await t.repo.latestStaging('pol1'))!.id, pageVersion: 4 });
+    const [again] = await t.deliverFlags();
+    expect(again).toMatchObject({ flagged: [], already: ['RFS-1', 'RFS-2'] });
+    expect(t.site.comments).toHaveLength(2);
+    expect((await t.repo.latestStaging('pol1'))?.flagged).toBe(2);
+    // An event for another page version, or an unknown staging, is ignored.
+    expect(await runFlags('nope', 4, t.trigger)).toBeNull();
+    expect(await runFlags((await t.repo.latestStaging('pol1'))!.id, 9, t.trigger)).toBeNull();
   });
 });
 
