@@ -12,6 +12,7 @@ import { Onboarding } from './home/Onboarding';
 import { Policies } from './home/Policies';
 import { Settings } from './home/Settings';
 import { TableSkeleton } from './home/TableSkeleton';
+import { TryYourOwn } from './TryYourOwn';
 
 /**
  * Rulebook home (Jira global page): left nav Policies · Decisions · Try your own · Settings. First run (no policy the
@@ -24,23 +25,12 @@ export type HomeView = 'policies' | 'decisions' | 'try' | 'settings';
 const NAV: { id: HomeView; label: string; title: string; line: string }[] = [
   { id: 'policies', label: 'Policies', title: 'Policies', line: 'Confluence policy pages turned into rules, and what each enforces.' },
   { id: 'decisions', label: 'Decisions', title: 'Decisions', line: 'Every transition Rulebook checked: the rule, its version, the result and who moved it.' },
-  { id: 'try', label: 'Try your own', title: 'Try your own', line: 'One sentence in, one rule out.' },
+  {
+    id: 'try', label: 'Try your own', title: 'Try your own sentence',
+    line: "Paste any sentence from your own policy. Rulebook turns it into a rule for your project, against its own fields, groups and transitions.",
+  },
   { id: 'settings', label: 'Settings', title: 'Settings', line: 'How Rulebook is set up on this site.' },
 ];
-
-function TryYourOwn() {
-  return (
-    <div className="rb-empty rb-stack-100">
-      <Heading size="small" as="h3">
-        Coming in the next step
-      </Heading>
-      <p className="rb-p">
-        Paste one policy sentence, pick a project and a transition, and see the rule Rulebook would draft before you apply it.
-      </p>
-      <p className="rb-meta">Until then, turn a whole policy page into rules from its Rulebook byline in Confluence.</p>
-    </div>
-  );
-}
 
 function HomeSkeleton() {
   return (
@@ -66,6 +56,8 @@ export function Home({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const [preset, setPreset] = useState<DecisionFilterInput>({});
+  /** First run, "Try one sentence first": the nav and the Try view instead of the onboarding. */
+  const [leftOnboarding, setLeftOnboarding] = useState(false);
   const onConsent = useCallback(() => setNeedsAccess(true), []);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const focusRuleId = host.ruleParam;
@@ -87,7 +79,7 @@ export function Home({ host }: { host: Host }) {
   const current = NAV.find((n) => n.id === view)!;
   // First run only on an empty site: no policy at all (viewable or not) and no sample. Otherwise the nav stays, so a
   // caller who can't view any policy still reaches Decisions.
-  const firstRun = list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
+  const firstRun = !leftOnboarding && list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
   /** Needs-access and errors keep the page shell: the header and the nav stay, the message takes the main area. */
   const shell = (main: JSX.Element) => (
@@ -115,7 +107,14 @@ export function Home({ host }: { host: Host }) {
     body = (
       <div className="rb-stack-300">
         {list.focus && 'hidden' in list.focus && <RuleHidden />}
-        <Onboarding host={host} sample={sample} />
+        <Onboarding
+          host={host}
+          sample={sample}
+          onTry={() => {
+            setLeftOnboarding(true);
+            setView('try');
+          }}
+        />
       </div>
     );
   } else {
@@ -159,7 +158,7 @@ export function Home({ host }: { host: Host }) {
             </>
           )}
           {view === 'decisions' && <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={onConsent} />}
-          {view === 'try' && <TryYourOwn />}
+          {view === 'try' && <TryYourOwn host={host} sample={sample} onConsent={onConsent} />}
           {view === 'settings' && <Settings host={host} sample={sample} onConsent={onConsent} />}
         </div>
       </div>

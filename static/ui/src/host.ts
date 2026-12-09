@@ -157,6 +157,27 @@ export async function openRovo(pageId: string, projectKey: string): Promise<'ope
   }
 }
 
+export const rovoSentencePrompt = (sentence: string, projectKey: string, transitionName?: string) =>
+  `Explain the Rulebook rule this policy sentence would become in project ${projectKey}` +
+  `${transitionName ? `, at the "${transitionName}" transition` : ''} (there is no policy page yet): "${sentence}"`;
+
+/** Try your own: hands one sentence and the project to the Rulebook agent. 'unavailable' as for openRovo. */
+export async function openRovoSentence(sentence: string, projectKey: string, transitionName?: string): Promise<'opened' | 'unavailable'> {
+  let enabled = true;
+  try {
+    enabled = await rovo.isEnabled();
+  } catch {
+    enabled = true;
+  }
+  if (!enabled) return 'unavailable';
+  try {
+    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt: rovoSentencePrompt(sentence, projectKey, transitionName) });
+    return 'opened';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 /** Opens a Confluence page in a new tab from Jira (the policy page link on the home and issue panel). */
 export async function openConfluencePage(host: Pick<Host, 'siteUrl'>, pageId: string): Promise<void> {
   const path = `/wiki/pages/viewpage.action?pageId=${encodeURIComponent(pageId)}`;

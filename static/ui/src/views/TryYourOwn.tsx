@@ -1,0 +1,477 @@
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import Button from '@atlaskit/button/new';
+import Lozenge from '@atlaskit/lozenge';
+import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
+import Select from '@atlaskit/select';
+import TextArea from '@atlaskit/textarea';
+import { router } from '@forge/bridge';
+import { TRY_EXAMPLE, TRY_TIP, policyTitle } from '../../../../src/domain/trySentence';
+import { api, consentSafe } from '../api';
+import { LoadError } from '../components/LoadError';
+import { NeedsAccess } from '../components/NeedsAccess';
+import { PolicyQuote } from '../components/PolicyQuote';
+import { RuleSentence } from '../components/RuleSentence';
+import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
+import { openEditorFromJira, openRovoSentence, type Host } from '../host';
+import { STATUS_APPEARANCE, STATUS_LABEL } from '../format';
+import { canDraft, counterState, namedTransition } from '../tryModel';
+import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
+
+/**
+ * Try your own sentence (Rulebook home, Jira). Paste one sentence from your own policy, pick a project you administer
+ * and one of its transitions, and see the rule Rulebook drafts from it against that project's own fields, groups and
+ * transitions (the answer to apps with hard-coded rules). "Create policy page" puts the sentence on a Confluence page,
+ * links it to the project and saves the rule as a draft; the editor then opens on it to approve. Nothing is enforced
+ * from here.
+ *
+ * At most 500 characters: the live counter turns to an error past it and Draft is disabled. The text is never cut.
+ */
+
+type Option = { label: string; value: string };
+type Load<T> = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; data: T };
+type Result = { state: 'idle' } | { state: 'loading' } | { state: 'error'; error: string } | { state: 'done'; draft: TryDraft };
+type Created = { state: 'idle' } | { state: 'busy' } | { state: 'error'; error: string } | { state: 'done'; page: TryCreated };
+type RovoNote = 'opened' | 'unavailable' | null;
+
+const EXAMPLE_RULE = {
+  conditions: [{ fieldId: 'amount', fieldName: 'Amount', op: '>' as const, value: 500 }],
+  exceptions: [],
+  requirement: { group: 'Finance', minCount: 1 },
+  scope: { transitionName: 'Pay refund' },
+};
+
+export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: SampleStatusResult | null; onConsent?: () => void }) {
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const safe = useMemo(
+    () =>
+      consentSafe(() => {
+        setNeedsAccess(true);
+        onConsent?.();
+      }),
+    [onConsent],
+  );
+  const [projects, setProjects] = useState<Load<AdminProject[]>>({ state: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [text, setText] = useState('');
+  const [projectKey, setProjectKey] = useState<string | null>(null);
+  const [transitions, setTransitions] = useState<Load<TryTransitions> | null>(null);
+  const [transitionId, setTransitionId] = useState<string | null>(null);
+  const [pickedByHand, setPickedByHand] = useState(false);
+  const [result, setResult] = useState<Result>({ state: 'idle' });
+  const [rovoNote, setRovoNote] = useState<RovoNote>(null);
+  const ids = { text: useId(), count: useId(), hint: useId(), project: useId(), transition: useId(), space: useId() };
+
+  useEffect(() => {
+    let live = true;
+    setProjects({ state: 'loading' });
+    void safe(api.listAdminProjects()).then((res) => {
+      if (!live) return;
+      if (res.ok) {
+        setProjects({ state: 'ready', data: res.data });
+        if (res.data.length === 1) setProjectKey(res.data[0].key);
+      } else setProjects({ state: 'error', error: res.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [safe, attempt]);
+
+  useEffect(() => {
+    if (!projectKey) {
+      setTransitions(null);
+      return;
+    }
+    let live = true;
+    setTransitions({ state: 'loading' });
+    setTransitionId(null);
+    setPickedByHand(false);
+    void safe(api.listTryTransitions(projectKey)).then((res) => {
+      if (!live) return;
+      setTransitions(res.ok ? { state: 'ready', data: res.data } : { state: 'error', error: res.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [projectKey, safe]);
+
+  // Until a transition is picked by hand, follow the one the sentence names ("... before Pay refund").
+  const transitionList = transitions?.state === 'ready' ? transitions.data.transitions : [];
+  useEffect(() => {
+    if (pickedByHand || transitionList.length === 0) return;
+    const named = namedTransition(text, transitionList);
+    if (named) setTransitionId(named);
+  }, [text, transitionList, pickedByHand]);
+
+  // Any change to the inputs makes the shown result stale.
+  useEffect(() => {
+    setResult({ state: 'idle' });
+    setRovoNote(null);
+  }, [text, projectKey, transitionId]);
+
+  const counter = counterState(text);
+  const ready = canDraft(text, projectKey, transitionId);
+  const transitionName = transitionList.find((t) => t.id === transitionId)?.name;
+
+  const draft = useCallback(async () => {
+    if (!projectKey || !transitionId) return;
+    setResult({ state: 'loading' });
+    const res = await safe(api.draftFromSentence({ text, projectKey, transitionId }));
+    setResult(res.ok ? { state: 'done', draft: res.data } : { state: 'error', error: res.error });
+  }, [safe, text, projectKey, transitionId]);
+
+  const draftWithRovo = async () => {
+    if (!projectKey) return;
+    setRovoNote(await openRovoSentence(text.trim(), projectKey, transitionName));
+  };
+
+  if (needsAccess) {
+    return (
+      <NeedsAccess
+        onRetry={() => {
+          setNeedsAccess(false);
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+  if (projects.state === 'loading') return <TrySkeleton />;
+  if (projects.state === 'error') {
+    return <LoadError error={projects.error} what="your Jira projects" where="Jira" onRetry={() => setAttempt((n) => n + 1)} />;
+  }
+  if (projects.data.length === 0) return <NotAdmin host={host} sample={sample} />;
+
+  const projectOptions: Option[] = projects.data.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }));
+  const transitionOptions: Option[] = transitionList.map((t) => ({ label: t.name, value: t.id }));
+  const project = projects.data.find((p) => p.key === projectKey);
+
+  return (
+    <div className="rb-try rb-stack-300">
+      <section className="rb-stack-150" aria-labelledby={`${ids.text}-label`}>
+        <div className="rb-try-field">
+          <label className="rb-label" id={`${ids.text}-label`} htmlFor={ids.text}>
+            Policy sentence
+          </label>
+          <TextArea
+            id={ids.text}
+            value={text}
+            minimumRows={3}
+            resize="vertical"
+            isInvalid={counter.over}
+            placeholder="Paste one sentence, as your policy says it"
+            aria-describedby={`${ids.hint} ${ids.count}`}
+            onChange={(e) => setText(e.currentTarget.value)}
+          />
+          <div className="rb-try-under">
+            {counter.error ? (
+              <p className="rb-field-error" id={ids.hint}>
+                {counter.error}
+              </p>
+            ) : (
+              <p className="rb-meta" id={ids.hint}>
+                Rulebook reads it against the project's own fields, groups and transitions.
+              </p>
+            )}
+            <span className={`rb-try-count${counter.over ? ' is-over' : ''}`} id={ids.count}>
+              <span className="rb-visually-hidden">Characters: </span>
+              {counter.label}
+            </span>
+            <span className="rb-visually-hidden" aria-live="polite">
+              {counter.announce}
+            </span>
+          </div>
+        </div>
+
+        {text.trim() === '' && (
+          <div className="rb-try-example">
+            <p className="rb-meta">No sentence to hand? Start from this one, then change the amount, group or step:</p>
+            <button type="button" className="rb-try-example-btn" onClick={() => setText(TRY_EXAMPLE)}>
+              <span className="rb-visually-hidden">Use the example: </span>
+              {TRY_EXAMPLE}
+            </button>
+          </div>
+        )}
+
+        <div className="rb-try-pickers">
+          <div className="rb-try-picker">
+            <label className="rb-label" htmlFor={ids.project}>
+              Jira project
+            </label>
+            <Select<Option>
+              inputId={ids.project}
+              options={projectOptions}
+              value={projectOptions.find((o) => o.value === projectKey) ?? null}
+              placeholder="Choose a project"
+              onChange={(o) => setProjectKey(o?.value ?? null)}
+            />
+          </div>
+          <div className="rb-try-picker">
+            <label className="rb-label" htmlFor={ids.transition}>
+              Transition it applies to
+            </label>
+            {transitions?.state === 'loading' ? (
+              <div role="status" aria-label="Loading the project's transitions">
+                <SkeletonLine width="100%" height={40} subtle />
+              </div>
+            ) : (
+              <Select<Option>
+                inputId={ids.transition}
+                options={transitionOptions}
+                isDisabled={!projectKey || transitions?.state !== 'ready'}
+                value={transitionOptions.find((o) => o.value === transitionId) ?? null}
+                placeholder={projectKey ? 'Choose a transition' : 'Choose a project first'}
+                noOptionsMessage={() => 'This project has no workflow transitions Rulebook can check'}
+                onChange={(o) => {
+                  setPickedByHand(true);
+                  setTransitionId(o?.value ?? null);
+                }}
+              />
+            )}
+            {transitions?.state === 'error' && (
+              <p className="rb-field-error">{transitions.error}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="rb-row">
+          <Button appearance="primary" isDisabled={!ready} isLoading={result.state === 'loading'} onClick={() => void draft()}>
+            Draft rule
+          </Button>
+          <Button isDisabled={text.trim() === '' || counter.over || !projectKey} onClick={() => void draftWithRovo()}>
+            Draft with Rovo
+          </Button>
+        </div>
+      </section>
+
+      {rovoNote === 'opened' && (
+        <SectionMessage appearance="information" title="Rovo opened with your sentence">
+          <p className="rb-p">Rovo explains in chat the rule it would make. To keep a rule, draft it here and create the policy page.</p>
+        </SectionMessage>
+      )}
+      {rovoNote === 'unavailable' && (
+        <SectionMessage appearance="information" title="Rovo isn't available here, so Rulebook drafts without it">
+          <p className="rb-p">Draft rule gives Rulebook's own strict reading of the sentence. It drafts only what it can check exactly.</p>
+        </SectionMessage>
+      )}
+
+      <div aria-live="polite" className="rb-try-result">
+        {result.state === 'loading' && <CardSkeleton label="Drafting the rule" />}
+        {result.state === 'error' && <TryError error={result.error} />}
+        {result.state === 'done' && result.draft.rule && project && transitionId && (
+          <RuleResult
+            host={host}
+            draft={result.draft}
+            text={text}
+            project={project}
+            transitionId={transitionId}
+            safe={safe}
+            spaceLabelId={ids.space}
+          />
+        )}
+        {result.state === 'done' && result.draft.needsHuman !== undefined && (
+          <NeedsHumanResult reason={result.draft.needsHuman} onUseExample={() => setText(TRY_EXAMPLE)} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TryError({ error }: { error: string }) {
+  return (
+    <SectionMessage appearance={/permission/i.test(error) ? 'warning' : 'error'} title="Rulebook couldn't draft this sentence">
+      <p className="rb-p">{error}</p>
+    </SectionMessage>
+  );
+}
+
+function NeedsHumanResult({ reason, onUseExample }: { reason: string; onUseExample: () => void }) {
+  return (
+    <SectionMessage
+      appearance="warning"
+      title="This sentence needs a human"
+      actions={[
+        <SectionMessageAction key="ex" onClick={onUseExample}>
+          Use the example sentence
+        </SectionMessageAction>,
+      ]}
+    >
+      <div className="rb-stack-100">
+        <p className="rb-p">Jira can't check it as written: {reason.replace(/"([^"]*)"/g, '“$1”')}.</p>
+        <p className="rb-p">
+          Rulebook drafts a rule only when the sentence says exactly when, who approves and before which step. {TRY_TIP}
+        </p>
+      </div>
+    </SectionMessage>
+  );
+}
+
+type Safe = ReturnType<typeof consentSafe>;
+
+function RuleResult(props: {
+  host: Host;
+  draft: TryDraft;
+  text: string;
+  project: AdminProject;
+  transitionId: string;
+  safe: Safe;
+  spaceLabelId: string;
+}) {
+  const { host, draft, text, project, transitionId, safe, spaceLabelId } = props;
+  const [spaces, setSpaces] = useState<Load<TrySpaces>>({ state: 'loading' });
+  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [created, setCreated] = useState<Created>({ state: 'idle' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setSpaces({ state: 'loading' });
+    void safe(api.listCreatableSpaces(project.key)).then((res) => {
+      if (!live) return;
+      if (res.ok) {
+        setSpaces({ state: 'ready', data: res.data });
+        setSpaceId(res.data.defaultSpaceId);
+      } else setSpaces({ state: 'error', error: res.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [safe, project.key, attempt]);
+
+  if (!draft.rule) return null;
+  const create = async () => {
+    if (!spaceId) return;
+    setCreated({ state: 'busy' });
+    const res = await safe(api.createPolicyFromSentence({ text, projectKey: project.key, transitionId, spaceId }));
+    setCreated(res.ok ? { state: 'done', page: res.data } : { state: 'error', error: res.error });
+  };
+  const open = (pageId: string) => {
+    void openEditorFromJira(host, pageId).catch(() => {});
+  };
+  const options: Option[] = spaces.state === 'ready' ? spaces.data.spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.id })) : [];
+  const completedStep = draft.completed ? draft.sentence.slice(draft.sentence.lastIndexOf(' before ') + 1).replace(/[.!]+$/, '') : null;
+
+  return (
+    <article className="rb-card rb-try-card rb-stack-200" aria-label="The drafted rule">
+      <div className="rb-card-head">
+        <span className="rb-row rb-row--tight">
+          <span className="rb-strong">Draft rule</span>
+          <span className="rb-meta-inline">for {project.name} ({project.key})</span>
+        </span>
+        <Lozenge appearance={STATUS_APPEARANCE.draft}>{STATUS_LABEL.draft}</Lozenge>
+      </div>
+      <div className="rb-try-pair">
+        <PolicyQuote items={[{ key: 's', n: 1, text: draft.sentence }]} />
+        <p className="rb-meta rb-try-becomes">becomes the rule Jira checks</p>
+        <RuleSentence rule={draft.rule} />
+      </div>
+      {completedStep && (
+        <p className="rb-meta">
+          Your sentence named no step, so Rulebook added “{completedStep}” from the transition you picked. The policy page carries it.
+        </p>
+      )}
+
+      <section className="rb-try-apply rb-stack-150" aria-labelledby={`${spaceLabelId}-title`}>
+        <div className="rb-stack-050">
+          <h3 className="rb-section-title" id={`${spaceLabelId}-title`}>
+            Put it on a policy page
+          </h3>
+          <p className="rb-meta">
+            Rulebook creates “{policyTitle(project.name)}” with this sentence, links it to {project.key} and saves the rule as a draft. Nothing is
+            enforced until you approve it in the editor.
+          </p>
+        </div>
+
+        {created.state === 'done' ? (
+          <SectionMessage
+            appearance="success"
+            title="Policy page created"
+            actions={[
+              <SectionMessageAction key="open" onClick={() => open(created.page.pageId)}>
+                Open in the editor
+              </SectionMessageAction>,
+            ]}
+          >
+            <p className="rb-p">
+              “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
+              {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force.
+            </p>
+          </SectionMessage>
+        ) : spaces.state === 'loading' ? (
+          <div className="rb-stack-100" role="status" aria-label="Loading your Confluence spaces">
+            <SkeletonLine width={160} height={12} />
+            <SkeletonLine width="100%" height={40} subtle />
+          </div>
+        ) : spaces.state === 'error' ? (
+          <LoadError error={spaces.error} what="your Confluence spaces" where="Confluence" onRetry={() => setAttempt((n) => n + 1)} />
+        ) : spaces.data.spaces.length === 0 ? (
+          <SectionMessage appearance="information" title="No space you can create pages in">
+            <p className="rb-p">Ask a Confluence admin for a space where you can add pages, or put the sentence on a policy page yourself and turn it into rules from its byline.</p>
+          </SectionMessage>
+        ) : (
+          <div className="rb-try-create">
+            <div className="rb-try-picker">
+              <label className="rb-label" htmlFor={spaceLabelId}>
+                Confluence space
+              </label>
+              <Select<Option>
+                inputId={spaceLabelId}
+                options={options}
+                value={options.find((o) => o.value === spaceId) ?? null}
+                placeholder="Choose a space"
+                onChange={(o) => setSpaceId(o?.value ?? null)}
+              />
+            </div>
+            <Button appearance="primary" isDisabled={!spaceId} isLoading={created.state === 'busy'} onClick={() => void create()}>
+              Create policy page
+            </Button>
+          </div>
+        )}
+        {created.state === 'error' && (
+          <SectionMessage appearance="error" title="Rulebook couldn't create the policy page">
+            <p className="rb-p">{created.error}</p>
+          </SectionMessage>
+        )}
+      </section>
+    </article>
+  );
+}
+
+/** No project the caller administers: drafting reads a project's catalogs, so it needs project admin. */
+function NotAdmin({ host, sample }: { host: Host; sample: SampleStatusResult | null }) {
+  const page = sample?.state === 'ready' ? sample.view?.links?.page : undefined;
+  const open = () => {
+    if (page) void router.navigate(host.siteUrl ? `${host.siteUrl}${page}` : page);
+  };
+  return (
+    <div className="rb-stack-300">
+      <SectionMessage
+        appearance="information"
+        title="You need to administer a Jira project to draft a rule"
+        actions={page ? [<SectionMessageAction key="sample" onClick={open}>Open the sample policy</SectionMessageAction>] : undefined}
+      >
+        <p className="rb-p">
+          Rulebook reads your sentence against one project's own fields, groups and transitions, so drafting needs Administer projects on it. Ask
+          a project admin to try it, or see a sentence become a rule below{page ? ' and in the sample policy' : ''}.
+        </p>
+      </SectionMessage>
+      <figure className="rb-preview" aria-label="Example: a policy sentence and the rule Rulebook makes from it">
+        <PolicyQuote items={[{ key: 'ex', n: 1, text: TRY_EXAMPLE }]} />
+        <figcaption className="rb-preview-arrow rb-meta">becomes the rule Jira checks</figcaption>
+        <RuleSentence rule={EXAMPLE_RULE} />
+      </figure>
+    </div>
+  );
+}
+
+function TrySkeleton() {
+  return (
+    <div className="rb-stack-200" role="status" aria-label="Loading Try your own">
+      <SkeletonLine width={120} height={12} />
+      <SkeletonLine width="100%" height={84} subtle />
+      <div className="rb-try-pickers">
+        <SkeletonLine width="100%" height={40} subtle />
+        <SkeletonLine width="100%" height={40} subtle />
+      </div>
+      <SkeletonLine width={200} height={32} />
+    </div>
+  );
+}

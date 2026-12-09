@@ -3,7 +3,7 @@ import { NEEDS_ACCESS_COPY, isConsentRejection } from './consent';
 import type {
   AdminProject, ApproveResult, DecisionPage, DecisionResultView, DraftResult, DraftStatus, FeedbackAnswerView, FeedbackPromptView,
   FeedbackSavedView, HomeHealth, IssueGovernance, PolicyList, PolicyRules, PolicyState, ReplayView, RequestApprovalResult, Result, RulePatch,
-  RuleView, SampleStatusResult, SampleView, StageResult, StartReplayResult,
+  RuleView, SampleStatusResult, SampleView, StageResult, StartReplayResult, TryCreated, TryDraft, TrySpaces, TryTransitions,
 } from './types';
 
 export const GENERIC_ERROR = "Rulebook couldn't do that right now. Try again in a moment.";
@@ -68,6 +68,14 @@ export const api = {
   stageChange: (replayId: string) => call<StageResult>('stageChange', { replayId }),
   /** Withdraw the staged change of this page's policy (its rules retire; the rules in force stay). */
   unstageChange: (pageId: string) => call<{ version: number }>('unstageChange', { pageId }),
+  /** Try your own: the governed transitions of a project the caller administers. */
+  listTryTransitions: (projectKey: string) => call<TryTransitions>('listTryTransitions', { projectKey }),
+  /** Try your own: one sentence (at most 500 characters, never cut) to a rule, or why it needs a human. */
+  draftFromSentence: (input: { text: string; projectKey: string; transitionId: string }) => call<TryDraft>('draftFromSentence', { ...input }),
+  listCreatableSpaces: (projectKey?: string) => call<TrySpaces>('listCreatableSpaces', projectKey ? { projectKey } : {}),
+  /** Try your own: a new policy page with the sentence, linked to the project, its rule saved as a draft. */
+  createPolicyFromSentence: (input: { text: string; projectKey: string; transitionId: string; spaceId: string }) =>
+    call<TryCreated>('createPolicyFromSentence', { ...input }),
   feedbackPrompt: () => call<FeedbackPromptView>('feedbackPrompt'),
   saveFeedback: (input: { answer: FeedbackAnswerView | 'dismissed'; comment?: string; mayQuote?: boolean }) =>
     call<FeedbackSavedView>('saveFeedback', { ...input }),

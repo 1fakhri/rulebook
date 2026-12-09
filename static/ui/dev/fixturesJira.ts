@@ -4,7 +4,7 @@
  */
 import type {
   CheckView, CitationView, DecisionPage, DecisionView, GovernedRuleView, IssueGovernance, PolicyList, PolicyRules, Result, RuleWordsView,
-  SampleStatusResult,
+  SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions,
 } from '../src/types';
 import { SAMPLE_PAGE_ID, type Responder, type Scenario } from './fixtures';
 
@@ -222,6 +222,77 @@ const homeResponses = (over: Record<string, Responder> = {}): Record<string, Res
   ...over,
 });
 
+// ---- Try your own
+const TRY_TRANSITIONS: TryTransitions = {
+  projectKey: 'RFS',
+  transitions: [{ id: '31', name: 'Pay refund' }, { id: '21', name: 'Approve refund' }, { id: '41', name: 'Close request' }],
+};
+const TRY_SPACES: TrySpaces = {
+  spaces: [{ id: '200', key: 'RBSAMPLE', name: 'Rulebook sample' }, { id: '300', key: 'OPS', name: 'Operations' }],
+  defaultSpaceId: '200',
+};
+const TRANSITION_NAMES: Record<string, string> = { '31': 'Pay refund', '21': 'Approve refund', '41': 'Close request' };
+/** A stand-in for the strict parser: enough to show each result state with sample data. */
+const draftBy: Responder = (p) => {
+  const text = String(p.text ?? '').replace(/\s+/g, ' ').trim();
+  const step = TRANSITION_NAMES[String(p.transitionId)] ?? 'Pay refund';
+  if (/\b(should|usually|may|judg)/i.test(text)) {
+    return ok<TryDraft>({ needsHuman: 'is phrased as a suggestion ("may", "should", "usually" or similar), not a firm requirement', sentence: text });
+  }
+  const amount = Number((/\$\s*([\d,]+)/.exec(text)?.[1] ?? '500').replace(/,/g, ''));
+  const group = /support leads/i.test(text) ? 'Support leads' : 'Finance';
+  const completed = !/\bbefore\b/i.test(text);
+  const sentence = completed ? `${text.replace(/[.!]+$/, '')} before ${step}.` : text;
+  const rule = words(amount, group, step);
+  return ok<TryDraft>({ rule, ruleText: `When Amount is over $${amount.toLocaleString('en-US')}, require 1 ${group} approval before ${step}.`, sentence, completed });
+};
+const TRY_CREATED: TryCreated = {
+  pageId: '434343', title: 'Policy: Refund requests (Rulebook)', spaceKey: 'RBSAMPLE', saved: 1, policyVersion: 1,
+  message: 'Saved 1 draft rule for RFS. Drafts are not enforced until a person approves them in Rulebook.',
+};
+const tryResponses = (over: Record<string, Responder> = {}) =>
+  homeResponses({
+    listAdminProjects: ok([{ key: 'RFS', name: 'Refund requests' }]),
+    listTryTransitions: ok(TRY_TRANSITIONS),
+    draftFromSentence: draftBy,
+    listCreatableSpaces: ok(TRY_SPACES),
+    createPolicyFromSentence: ok(TRY_CREATED),
+    ...over,
+  });
+/** Sets the sentence box the way typing does (React reads the native input event). */
+async function typeSentence(root: HTMLElement, value: string) {
+  const ta = await waitFor(() => root.querySelector<HTMLTextAreaElement>('.rb-try textarea'));
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, value);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(150);
+}
+/** Picks an option of the @atlaskit/select labelled `label` by keyboard (ArrowDown `down` times, then Enter). */
+async function pick(root: HTMLElement, label: string, down = 1) {
+  const l = await waitFor(() => [...root.querySelectorAll('label')].find((x) => x.textContent?.trim() === label) ?? null);
+  const input = await waitFor(() => (l.htmlFor ? (root.ownerDocument.getElementById(l.htmlFor) as HTMLInputElement | null) : null));
+  input.focus();
+  for (let i = 0; i < down; i++) {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await wait(80);
+  }
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(150);
+  input.blur();
+}
+const openTry = async (root: HTMLElement) => {
+  await click(root, 'Try your own');
+  await waitFor(() => root.querySelector('.rb-try textarea'));
+  await wait(300); // projects, then the project's transitions
+};
+const tryDraft = (text: string) => async (root: HTMLElement) => {
+  await openTry(root);
+  await typeSentence(root, text);
+  await wait(200);
+  await click(root, 'Draft rule');
+  await wait(500);
+};
+const LONG = `${'Refunds over $500 require Finance approval before Pay refund, and the request must cite the order number, the customer, the reason for the refund and the date it was asked for, '.repeat(3)}every time.`;
+
 export const JIRA_SCENARIOS: Scenario[] = [
   // ---------------- issue panel
   { ...base, view: 'panel', name: 'loading', title: 'Loading', note: 'Skeleton while the governance loads.', extension: issuePanel, responses: { getIssueGovernance: 'pending' } },
@@ -332,9 +403,98 @@ export const JIRA_SCENARIOS: Scenario[] = [
     after: (root) => click(root, 'See Decisions'),
   },
   {
-    ...base, view: 'home', name: 'try-your-own', title: 'Try your own (placeholder)', note: 'Honest "Coming in the next step" state.',
-    extension: home(), responses: homeResponses(),
-    after: (root) => click(root, 'Try your own'),
+    ...base, view: 'home', name: 'try-your-own', title: 'Try your own: empty (first-run hint)', note: 'No sentence yet: the example sentence to click; the only project is preselected.',
+    extension: home(), responses: tryResponses(), after: openTry,
+  },
+  {
+    ...base, view: 'home', name: 'try-loading', title: 'Try your own: loading', note: 'Skeleton while your projects load.',
+    extension: home(), responses: tryResponses({ listAdminProjects: 'pending' }), after: (root) => click(root, 'Try your own'),
+  },
+  {
+    ...base, view: 'home', name: 'try-filled', title: 'Try your own: example filled', note: 'The example clicked in: counter, the transition it names preselected, Draft enabled.',
+    extension: home(), responses: tryResponses(),
+    after: async (root) => {
+      await openTry(root);
+      await click(root, 'Use the example');
+      await wait(200);
+    },
+  },
+  {
+    ...base, view: 'home', name: 'try-drafting', title: 'Try your own: drafting', note: 'Draft rule pressed: the result card skeleton.',
+    extension: home(), responses: tryResponses({ draftFromSentence: 'pending' }), after: tryDraft('Refunds over $500 require Finance approval before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-rule', title: 'Try your own: the rule', note: 'The sentence, the rule (THE rule sentence), and Create policy page with the space picker.',
+    extension: home(), responses: tryResponses(), after: tryDraft('Refunds over $2,000 require Finance approval before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-completed', title: 'Try your own: no step named', note: 'A sentence naming no step: the picked transition is added, and the card says so.',
+    extension: home(), responses: tryResponses(),
+    after: async (root) => {
+      await openTry(root);
+      await typeSentence(root, 'Every refund over $50 needs Support leads approval.');
+      await pick(root, 'Transition it applies to', 2);
+      await click(root, 'Draft rule');
+      await wait(500);
+    },
+  },
+  {
+    ...base, view: 'home', name: 'try-created', title: 'Try your own: policy page created', note: 'Create policy page done: success with "Open in the editor".',
+    extension: home(), responses: tryResponses(),
+    after: async (root) => {
+      await tryDraft('Refunds over $500 require Finance approval before Pay refund.')(root);
+      await click(root, 'Create policy page');
+      await wait(400);
+    },
+  },
+  {
+    ...base, view: 'home', name: 'try-needs-human', title: 'Try your own: needs a human', note: 'Soft wording: the plain reason and the phrasing tip.',
+    extension: home(), responses: tryResponses(), after: tryDraft('Large refunds should usually get a second look from Finance before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-over-limit', title: 'Try your own: over 500 characters', note: 'Counter in red with the plain error; Draft disabled; nothing cut.',
+    extension: home(), responses: tryResponses(),
+    after: async (root) => {
+      await openTry(root);
+      await typeSentence(root, LONG);
+    },
+  },
+  {
+    ...base, view: 'home', name: 'try-error', title: 'Try your own: error', note: "The draft call failed: what happened, plainly.",
+    extension: home(), responses: tryResponses({ draftFromSentence: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } }),
+    after: tryDraft('Refunds over $500 require Finance approval before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-rovo-unavailable', title: 'Try your own: Rovo unavailable', note: '"Draft with Rovo" when Rovo is off: the note.',
+    extension: home(), responses: tryResponses(), rovo: 'unavailable',
+    after: async (root) => {
+      await openTry(root);
+      await click(root, 'Use the example');
+      await wait(150);
+      await click(root, 'Draft with Rovo');
+      await wait(300);
+    },
+  },
+  {
+    ...base, view: 'home', name: 'try-no-space', title: 'Try your own: no space to create in', note: 'The rule, but no Confluence space where the caller can add pages.',
+    extension: home(), responses: tryResponses({ listCreatableSpaces: ok<TrySpaces>({ spaces: [], defaultSpaceId: null }) }),
+    after: tryDraft('Refunds over $500 require Finance approval before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-not-admin', title: 'Try your own: not a project admin', note: 'No project you administer: why, the example and the sample link.',
+    extension: home(), responses: tryResponses({ listAdminProjects: ok([]) }), after: (root) => click(root, 'Try your own'),
+  },
+  {
+    ...base, view: 'home', name: 'try-needs-access', title: 'Try your own: needs access', note: "Forge's NEEDS_AUTHENTICATION on the project list.",
+    extension: home(), responses: tryResponses({ listAdminProjects: 'consent' }), after: (root) => click(root, 'Try your own'),
+  },
+  {
+    ...base, view: 'home', name: 'try-from-first-run', title: 'Try your own from the first run', note: 'First run: "Try one sentence from your policy first" opens the Try view with the nav.',
+    extension: home(), responses: tryResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
+    after: async (root) => {
+      await click(root, 'Try one sentence');
+      await wait(300);
+    },
   },
   {
     ...base, view: 'home', name: 'settings', title: 'Settings', note: 'Health, sample status, app version. Read-only.',

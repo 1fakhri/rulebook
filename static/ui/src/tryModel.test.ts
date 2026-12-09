@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_TRY_CHARS, TRY_EXAMPLE } from '../../../src/domain/trySentence';
+import { canDraft, counterState, namedTransition } from './tryModel';
+
+describe('Try your own counter', () => {
+  it('counts live and stays within the limit at exactly 500', () => {
+    expect(counterState('')).toMatchObject({ count: 0, over: false, label: '0 / 500', error: null, announce: '' });
+    expect(counterState(TRY_EXAMPLE)).toMatchObject({ count: TRY_EXAMPLE.length, over: false, label: `${TRY_EXAMPLE.length} / 500` });
+    expect(counterState('a'.repeat(MAX_TRY_CHARS))).toMatchObject({ count: 500, over: false, error: null });
+  });
+
+  it('over 500: an error, Draft disabled, nothing cut', () => {
+    const text = 'a'.repeat(MAX_TRY_CHARS + 12);
+    const c = counterState(text);
+    expect(c).toMatchObject({ count: 512, over: true, label: '512 / 500', announce: '12 characters over the 500 limit' });
+    expect(c.error).toBe('This sentence is 512 characters. Rulebook reads at most 500: shorten it, nothing is cut for you.');
+    expect(canDraft(text, 'PAY', '31')).toBe(false);
+    expect(text.length).toBe(512);
+  });
+
+  it('counts characters as people do (an emoji once)', () => {
+    expect(counterState('😀é').count).toBe(2);
+  });
+
+  it('Draft needs a sentence, a project and a transition', () => {
+    expect(canDraft(TRY_EXAMPLE, 'PAY', '31')).toBe(true);
+    expect(canDraft('   ', 'PAY', '31')).toBe(false);
+    expect(canDraft(TRY_EXAMPLE, null, '31')).toBe(false);
+    expect(canDraft(TRY_EXAMPLE, 'PAY', null)).toBe(false);
+  });
+
+  it('preselects the transition the sentence names', () => {
+    const ts = [{ id: '31', name: 'Pay refund' }, { id: '21', name: 'Approve refund' }];
+    expect(namedTransition(TRY_EXAMPLE, ts)).toBe('31');
+    expect(namedTransition('Refunds over $500 require Finance approval.', ts)).toBeNull();
+  });
+});

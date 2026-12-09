@@ -1711,3 +1711,96 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-stage-bar--done {
   border-color: var(--ds-border-information);
 }
+
+/* Try your own (Rulebook home): one sentence in, one rule out */
+.rb-try {
+  max-width: 760px;
+}
+.rb-try-field {
+  min-width: 0;
+}
+.rb-try-under {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-200);
+  margin-top: var(--ds-space-075);
+}
+.rb-try-under .rb-field-error,
+.rb-try-under .rb-meta {
+  margin: 0;
+}
+.rb-try-count {
+  flex: none;
+  font: var(--ds-font-body-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-subtlest);
+}
+.rb-try-count.is-over {
+  color: var(--ds-text-danger);
+  font-weight: var(--ds-font-weight-semibold);
+}
+.rb-try-example {
+  display: grid;
+  gap: var(--ds-space-075);
+}
+.rb-try-example-btn {
+  justify-self: start;
+  max-width: 100%;
+  text-align: left;
+  font: var(--ds-font-body);
+  color: var(--ds-text);
+  background: var(--ds-background-neutral-subtle);
+  border: 1px dashed var(--ds-border-bold);
+  border-radius: var(--ds-radius-medium);
+  padding: var(--ds-space-100) var(--ds-space-150);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.rb-try-example-btn:hover {
+  background: var(--ds-background-neutral-subtle-hovered);
+}
+.rb-try-example-btn:active {
+  background: var(--ds-background-neutral-subtle-pressed);
+}
+.rb-try-example-btn:focus-visible {
+  outline: 2px solid var(--ds-border-focused);
+  outline-offset: 2px;
+}
+.rb-try-pickers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-200);
+}
+.rb-try-picker {
+  min-width: 0;
+}
+.rb-try-pair .rb-try-becomes {
+  margin: var(--ds-space-150) 0 var(--ds-space-075);
+}
+.rb-try-apply {
+  border-top: 1px solid var(--ds-border);
+  padding-top: var(--ds-space-200);
+}
+.rb-try-apply .rb-section-title {
+  margin: 0;
+}
+.rb-try-create {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) auto;
+  gap: var(--ds-space-150);
+  align-items: end;
+  justify-content: start;
+}
+@media (max-width: 767px) {
+  .rb-try-pickers,
+  .rb-try-create {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rb-try-create > :last-child {
+    justify-self: start;
+  }
+  .rb-try-under {
+    flex-wrap: wrap;
+  }
+}

@@ -32,7 +32,7 @@ function Preview() {
 }
 
 /** First run: two equal paths side by side on wide screens, one under the other at 390. Flat cards (no elevation). */
-export function Onboarding({ host, sample }: { host: Host; sample: SampleStatusResult | null }) {
+export function Onboarding({ host, sample, onTry }: { host: Host; sample: SampleStatusResult | null; onTry?: () => void }) {
   return (
     <div className="rb-stack-300">
       <Preview />
@@ -69,6 +69,13 @@ export function Onboarding({ host, sample }: { host: Host; sample: SampleStatusR
             </li>
           </ol>
           <p className="rb-meta">Nothing is enforced until you approve. Approved rules then appear here, with every decision they make.</p>
+          {onTry && (
+            <p className="rb-p">
+              <button type="button" className="rb-linkish" onClick={onTry}>
+                Try one sentence from your policy first
+              </button>
+            </p>
+          )}
         </section>
       </div>
     </div>
