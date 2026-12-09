@@ -99,6 +99,8 @@ export type StagingView = {
   unchecked?: number;
   /** Still staged after 14 days: it will never activate ("Staged change expired. Preview again."). */
   expired?: boolean;
+  /** Went live although it had been unstaged (the publish won): nobody was flagged. */
+  unstagedLate?: boolean;
 };
 
 /**

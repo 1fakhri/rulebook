@@ -105,6 +105,7 @@ function toStaging(r: Row): Staging {
     ...(r.activated_at != null ? { activatedAt: String(r.activated_at) } : {}),
     ...(r.flagged != null ? { flagged: Number(r.flagged) } : {}),
     ...(r.unchecked != null ? { unchecked: Number(r.unchecked) } : {}),
+    ...(Number(r.unstaged_late) === 1 ? { unstagedLate: true } : {}),
   };
 }
 
@@ -571,6 +572,14 @@ export class SqlRepo implements Repo {
 
   async incrementStagingFlagged(id: string) {
     await exec('UPDATE stagings SET flagged = COALESCE(flagged, 0) + 1 WHERE id = ?', id);
+  }
+
+  async markActiveAfterWithdraw(id: string, pageVersion: number, at: string) {
+    const n = await exec(
+      "UPDATE stagings SET status = 'active', activated_page_version = ?, activated_at = ?, unstaged_late = 1 WHERE id = ? AND status = 'withdrawn'",
+      pageVersion, at, id,
+    );
+    return n > 0;
   }
 
   async setStagingUnchecked(id: string, unchecked: number) {

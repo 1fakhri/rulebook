@@ -91,8 +91,11 @@ export type PublishOutcome =
   | { kind: 'differs'; pageVersion: number; version: number }
   /** The staging waited longer than 14 days: never activated (preview again). */
   | { kind: 'expired'; version: number }
-  /** `flags` is null when the flagging was handed to the flag queue (or nothing was staged from a preview). */
-  | { kind: 'activated'; pageVersion: number; version: number; activated: number; retired: number; flags: FlagReport | null };
+  /**
+   * `flags` is null when the flagging was handed to the flag queue, nothing was staged from a preview, or the staging
+   * was unstaged while the publish activated it (`unstagedLate`: the activation stands, nobody is flagged).
+   */
+  | { kind: 'activated'; pageVersion: number; version: number; activated: number; retired: number; flags: FlagReport | null; unstagedLate?: boolean };
 
 export { stagingExpired };
 
@@ -122,11 +125,15 @@ async function waiting(repo: Repo, policy: Policy, staging: Staging | null, stag
   return { version, expected: asSentences(v.sentences).map((s) => s.id), base: v.pageVersion, staging: null };
 }
 
-/** Flags now (recording what couldn't be checked), or hands the flagging to the flag queue. */
-async function finish(policy: Policy, staging: Staging, pageVersion: number, deps: ActivationDeps, opts: SettleOptions): Promise<FlagReport | null> {
+/**
+ * Flags now (recording what couldn't be checked), or hands the flagging to the flag queue. `first`: this delivery made
+ * the activation, so every open request counts as not checked until the consumer runs; a redelivery leaves the count of
+ * the last pass alone.
+ */
+async function finish(policy: Policy, staging: Staging, pageVersion: number, deps: ActivationDeps, opts: SettleOptions, first: boolean): Promise<FlagReport | null> {
+  if (staging.unstagedLate) return null; // activated after an unstage: nobody is flagged
   if (opts.deferFlags) {
-    // Until the consumer runs, every open request counts as not checked yet.
-    await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
+    if (first) await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
     await opts.deferFlags(staging.id, pageVersion).catch((e) => console.error(`activation: flag queue refused (${errName(e)})`));
     return null;
   }
@@ -147,20 +154,33 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
     kind: 'activated', pageVersion: page.version, version: st.version, ...counts, flags,
   });
   const none = { activated: 0, retired: 0 };
+  /**
+   * staged -> active after the rules went live. When the conditional write loses: a concurrent delivery activated it
+   * (carry on, flags are idempotent), or someone unstaged it meanwhile. The rules were published with exactly the
+   * staged text, so that activation stands; it is recorded as such ("unstage came too late") and nobody is flagged.
+   */
+  const markActive = async (st: Staging, counts: { activated: number; retired: number }): Promise<PublishOutcome> => {
+    const at = deps.now().toISOString();
+    if (await repo.markStagingActive(st.id, page.version, at)) return done(st, counts, await finish(policy, st, page.version, deps, opts, true));
+    const now = await repo.getStaging(st.id);
+    if (now?.status === 'active' && now.activatedPageVersion === page.version) {
+      return done(now, counts, await finish(policy, now, page.version, deps, opts, false));
+    }
+    if (now?.status === 'withdrawn') await repo.markActiveAfterWithdraw(st.id, page.version, at);
+    console.warn(`activation: v${st.version} went live but its staging was ${now?.status ?? 'gone'} meanwhile; nobody flagged`);
+    return { kind: 'activated', pageVersion: page.version, version: st.version, ...counts, flags: null, unstagedLate: true };
+  };
 
   if (staging?.status === 'staged') {
     const v = await repo.getVersion(policy.id, staging.version);
     if (v && v.pageVersion > 0 && v.pageVersion === page.version) {
       const live = (await repo.listRules(policy.id, 'active')).some((r) => r.version === staging.version);
-      if (live) {
-        await repo.markStagingActive(staging.id, page.version, deps.now().toISOString());
-        return done(staging, none, await finish(policy, staging, page.version, deps, opts));
-      }
+      if (live) return markActive(staging, none);
     }
   }
   // A redelivered event for the publish that already activated this staging: finish the flags (idempotent).
   if (staging?.status === 'active' && staging.activatedPageVersion === page.version) {
-    return done(staging, none, await finish(policy, staging, page.version, deps, opts));
+    return done(staging, none, await finish(policy, staging, page.version, deps, opts, false));
   }
   const staged = await repo.listRules(policy.id, 'staged');
   const w = await waiting(repo, policy, staging, staged);
@@ -184,9 +204,11 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
     // A concurrent delivery activated it first: carry on to the (idempotent) flags.
     if (!(e instanceof StoreError && e.code === 'NO_STAGED')) throw e;
   }
+  // Nothing went live (unstaged between our read and the activation, which then found nothing staged): stop here.
+  const live = (await repo.listRules(policy.id, 'active')).some((r) => r.version === w.version);
+  if (!live) return { kind: 'nothing-staged' };
   if (!w.staging) return { kind: 'activated', pageVersion: page.version, version: w.version, ...counts, flags: null };
-  await repo.markStagingActive(w.staging.id, page.version, deps.now().toISOString());
-  return done(w.staging, counts, await finish(policy, w.staging, page.version, deps, opts));
+  return markActive(w.staging, counts);
 }
 
 /** The flag consumer (queue rulebook-flags): finishes the flags of an activation stageChange made. Never throws. */
@@ -197,7 +219,7 @@ export async function runFlags(stagingId: string, pageVersion: number, deps: Act
     if (!staging || staging.status !== 'active' || staging.activatedPageVersion !== pageVersion) return null;
     const policy = await deps.repo.getPolicy(staging.policyId);
     if (!policy) return null;
-    return await finish(policy, staging, pageVersion, deps, {});
+    return await finish(policy, staging, pageVersion, deps, {}, false);
   } catch (e) {
     console.error(`flag consumer failed (${errName(e)})`);
     return null;

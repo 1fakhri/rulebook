@@ -156,8 +156,13 @@ async function rollback(deps: StageDeps, policyId: string, version: number, rule
 export async function unstageChange(input: Input, context: unknown, deps: StageDeps): Promise<{ version: number }> {
   const o = await ownedPolicy(input, context, deps);
   const staging = await deps.repo.latestStaging(o.policy.id);
-  if (!staging || staging.status !== 'staged') throw new EditorInputError(UNSTAGE_NOTHING);
-  if (!(await deps.repo.withdrawStaging(staging.id))) throw new EditorInputError(UNSTAGE_NOTHING);
-  await deps.repo.retireStagedRules(o.policy.id);
+  const staged = await deps.repo.listRules(o.policy.id, 'staged');
+  // A retry after a half-done unstage (withdrawn, rules still staged) carries on.
+  if (!staging || !(staging.status === 'staged' || (staging.status === 'withdrawn' && staged.length > 0))) {
+    throw new EditorInputError(UNSTAGE_NOTHING);
+  }
+  // Rules first: if retiring fails, nothing is withdrawn and the change stays staged as it was.
+  if (staged.length > 0) await deps.repo.retireStagedRules(o.policy.id);
+  if (staging.status === 'staged') await deps.repo.withdrawStaging(staging.id); // false: a publish activated it meanwhile
   return { version: staging.version };
 }

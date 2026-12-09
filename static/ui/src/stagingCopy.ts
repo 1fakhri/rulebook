@@ -6,6 +6,7 @@ import type { StagingView } from './types';
 /** "v2 staged · goes live on publish" / "v2 active · 3 requests flagged · 1 not checked" / the expired note. */
 export function stagingText(s: StagingView): string {
   if (s.state === 'active') {
+    if (s.unstagedLate) return `v${s.version} active (unstage came too late)`;
     const base = `v${s.version} active · ${plural(s.flagged ?? 0, 'request')} flagged`;
     return s.unchecked ? `${base} · ${s.unchecked} not checked` : base;
   }

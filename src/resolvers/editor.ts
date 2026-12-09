@@ -113,6 +113,7 @@ export function stagingView(st: Staging | null, activeVersion: number | null, no
       ...(st.activatedAt ? { activatedAt: st.activatedAt } : {}),
       ...(st.status === 'active' ? { flagged: st.flagged ?? 0, unchecked: st.unchecked ?? 0 } : {}),
       ...(stagingExpired(st, now) ? { expired: true } : {}),
+      ...(st.status === 'active' && st.unstagedLate ? { unstagedLate: true } : {}),
     };
   }
   return null;

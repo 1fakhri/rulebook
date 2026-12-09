@@ -350,6 +350,9 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(executed[5].query).toBe('UPDATE stagings SET flagged = COALESCE(flagged, 0) + 1 WHERE id = ?');
     await repo.withdrawStaging('st1');
     expect(executed[6].query).toBe("UPDATE stagings SET status = 'withdrawn' WHERE id = ? AND status = 'staged'");
+    expect(await repo.markActiveAfterWithdraw('st1', 5, 'now')).toBe(true);
+    expect(executed[7].query).toContain("unstaged_late = 1 WHERE id = ? AND status = 'withdrawn'");
+    expect(executed[7].params).toEqual([5, 'now', 'st1']);
   });
 
   it('claimNotice is INSERT IGNORE on the primary key, else takes over a stale claim that has no comment', async () => {

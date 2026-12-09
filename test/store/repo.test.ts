@@ -241,7 +241,9 @@ describe('migrations', () => {
     // Task 13: a new table, appended as its own migration.
     expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual([
       'v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices', 'v018_notice_commented_at', 'v019_staging_unchecked',
+      'v020_staging_unstaged_late',
     ]);
+    expect(MIGRATIONS[19].statement).toBe('ALTER TABLE stagings ADD COLUMN unstaged_late INT NULL');
     expect(MIGRATIONS[17].statement).toBe('ALTER TABLE notices ADD COLUMN commented_at VARCHAR(32) NULL');
     expect(MIGRATIONS[18].statement).toBe('ALTER TABLE stagings ADD COLUMN unchecked INT NULL');
     // Task 14: one notice per (policy, version, issue) is the primary key, so a redelivered event can't comment twice.

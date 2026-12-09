@@ -161,6 +161,8 @@ export type Staging = {
   flagged?: number;
   /** Open requests the last flag pass couldn't check (time budget or read failures). */
   unchecked?: number;
+  /** Activated although it had been unstaged (the publish won the race): nobody was flagged. */
+  unstagedLate?: boolean;
 };
 /** Stagings wait this long for the publish; after that the activation is refused ("Preview again"). */
 export const STAGING_TTL_DAYS = 14;
@@ -286,6 +288,11 @@ export interface Repo {
    * staged any more (a concurrent delivery won).
    */
   markStagingActive(id: string, pageVersion: number, at: string): Promise<boolean>;
+  /**
+   * withdrawn -> active with unstaged_late = 1, in one conditional write: the publish activated the rules after the
+   * staging was withdrawn. False when it wasn't withdrawn.
+   */
+  markActiveAfterWithdraw(id: string, pageVersion: number, at: string): Promise<boolean>;
   /** flagged = flagged + 1, in one statement (right after each comment; never overwritten). */
   incrementStagingFlagged(id: string): Promise<void>;
   /** The last flag pass's count of open requests it couldn't check. */

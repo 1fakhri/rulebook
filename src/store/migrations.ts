@@ -201,4 +201,10 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v019_staging_unchecked',
     statement: 'ALTER TABLE stagings ADD COLUMN unchecked INT NULL',
   },
+  {
+    // 1 when the page was published with the staged text after someone unstaged it: the activation stands (the rules
+    // were published with exactly that text), nobody is flagged, and the UI says "unstage came too late".
+    name: 'v020_staging_unstaged_late',
+    statement: 'ALTER TABLE stagings ADD COLUMN unstaged_late INT NULL',
+  },
 ];

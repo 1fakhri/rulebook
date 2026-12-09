@@ -550,3 +550,84 @@ describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
     await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).rejects.toThrow(UNSTAGE_NOTHING);
   });
 });
+
+describe('fix round 2: unstage order, unstage racing a publish', () => {
+  it('Unstage retires the rules first: a retire failure withdraws nothing, and a retry finishes', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const failing = { ...t.deps, repo: Object.assign(Object.create(t.repo), { retireStagedRules: async () => { throw new Error('store down'); } }) as MemoryRepo };
+    await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, failing)).rejects.toThrow('store down');
+    expect((await t.repo.latestStaging('pol1'))?.status).toBe('staged');
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).toEqual({ version: 2 });
+    expect((await t.repo.latestStaging('pol1'))?.status).toBe('withdrawn');
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+  });
+
+  it('a retry carries on when the staging is withdrawn but its rules are still staged', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await t.repo.withdrawStaging((await t.repo.latestStaging('pol1'))!.id); // an old half-done unstage
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).toEqual({ version: 2 });
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).rejects.toThrow(UNSTAGE_NOTHING);
+  });
+
+  it('an unstage that lands while the publish activates: the activation stands, nobody is flagged, the UI says so', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const id = (await t.repo.latestStaging('pol1'))!.id;
+    // The unstage's withdraw lands between activateStaged and markStagingActive.
+    const racing = {
+      ...t.trigger,
+      repo: Object.assign(Object.create(t.repo), {
+        markStagingActive: async (sid: string, pv: number, at: string) => {
+          await t.repo.withdrawStaging(sid);
+          return t.repo.markStagingActive(sid, pv, at);
+        },
+      }) as MemoryRepo,
+    };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    expect(await onPageUpdated(t.event(), racing)).toMatchObject({ kind: 'activated', version: 2, flags: null, unstagedLate: true });
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    expect(await t.repo.getStaging(id)).toMatchObject({ status: 'active', activatedPageVersion: 4, unstagedLate: true });
+    expect(t.site.comments).toEqual([]);
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'active', unstagedLate: true });
+    // Redeliveries and a queued flag event flag nobody either.
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ kind: 'activated', flags: null });
+    expect(await runFlags(id, 4, t.trigger)).toBeNull();
+    expect(t.site.comments).toEqual([]);
+  });
+
+  it('an unstage that retires the rules before the publish activates them: nothing goes live', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const racing = {
+      ...t.trigger,
+      repo: Object.assign(Object.create(t.repo), {
+        activateStaged: async (pid: string, pv: number, by?: string) => {
+          await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps); // lands right before the activation
+          return t.repo.activateStaged(pid, pv, by);
+        },
+      }) as MemoryRepo,
+    };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    expect(await onPageUpdated(t.event(), racing)).toEqual({ kind: 'nothing-staged' });
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    expect((await t.repo.latestStaging('pol1'))?.status).toBe('withdrawn');
+  });
+
+  it('a redelivery of the activating publish leaves the not-checked count of the last flag pass alone', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const queued = { ...t.trigger, pushFlags: async (stagingId: string, pageVersion: number) => { t.flagQueue.push({ stagingId, pageVersion }); } };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await onPageUpdated(t.event(), queued);
+    expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(2); // not checked yet
+    await t.deliverFlags();
+    expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(0);
+    await onPageUpdated(t.event(), queued); // redelivered: re-queues, but doesn't reset the count to 2
+    expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(0);
+  });
+});

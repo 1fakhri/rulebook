@@ -391,6 +391,12 @@ export class MemoryRepo implements Repo {
     const x = this.stagings.find((y) => y.id === id);
     if (x) x.flagged = (x.flagged ?? 0) + 1;
   }
+  async markActiveAfterWithdraw(id: string, pageVersion: number, at: string) {
+    const x = this.stagings.find((y) => y.id === id && y.status === 'withdrawn');
+    if (!x) return false;
+    Object.assign(x, { status: 'active', activatedPageVersion: pageVersion, activatedAt: at, unstagedLate: true });
+    return true;
+  }
   async setStagingUnchecked(id: string, unchecked: number) {
     const x = this.stagings.find((y) => y.id === id);
     if (x) x.unchecked = unchecked;

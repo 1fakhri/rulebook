@@ -466,6 +466,10 @@ function stagingScenarios(): Scenario[] {
       extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 1, unchecked: 2 }) }) },
     },
     {
+      view: 'byline', name: 'activated-late', title: 'Activated after an unstage', note: 'The publish won the race: "v2 active (unstage came too late)", nobody flagged.',
+      extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 0, unstagedLate: true }) }) },
+    },
+    {
       view: 'byline', name: 'staged-expired', title: 'Staged change expired', note: 'Staged 15 days ago: "Staged change expired. Preview again."',
       extension: byline(), responses: { getPolicyState: ok(stagedState({ stagedAt: daysAgo(15), expired: true })) },
     },
