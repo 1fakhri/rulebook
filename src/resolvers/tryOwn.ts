@@ -5,6 +5,7 @@ import {
   MAX_TRY_CHARS, TRY_EMPTY_MESSAGE, plainSentence, policyTitle, sentenceStorage, tryLength, tryManyMessage, tryTooLongMessage, withTransition,
 } from '../domain/trySentence';
 import { TitleTakenError } from '../platform/confluence';
+import { PlatformError } from '../platform/http';
 import { buildRule, candidateOf, quote, type Catalogs } from '../rules/builder';
 import { PROJECT_KEY, saveDraftVersion, type DraftCandidates, type Input } from '../rovo/actions';
 import { AuthzError, callerFrom, type Caller } from '../security/authz';
@@ -44,6 +45,7 @@ export const MAX_TITLE_TRIES = 10;
 export const NOT_IN_WORKFLOW = (projectKey: string) => `That transition isn't in project ${projectKey}'s workflow. Pick one from the list.`;
 export const PICK_TRANSITION = 'Pick the transition this rule applies to.';
 export const PICK_SPACE = 'Pick the Confluence space for the policy page.';
+export const NO_CREATE_IN_SPACE = "You can't add pages in that Confluence space. Pick another space.";
 export const NEEDS_HUMAN_CREATE = "Rulebook can't turn this sentence into a rule yet, so it didn't create a page. Draft it again to see why.";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -249,6 +251,7 @@ async function createTitled(deps: TryDeps, spaceId: string, projectName: string,
       return { id: page.id, title };
     } catch (e) {
       if (e instanceof TitleTakenError) continue; // a page the caller can't see has it
+      if (e instanceof PlatformError && (e.status === 401 || e.status === 403)) throw new EditorInputError(NO_CREATE_IN_SPACE);
       throw e;
     }
   }

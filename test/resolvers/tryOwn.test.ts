@@ -4,9 +4,10 @@ import { splitSentences } from '../../src/domain/sentences';
 import { MAX_TRY_CHARS, TRY_EXAMPLE, policyTitle, sentenceStorage, tryTooLongMessage, withTransition } from '../../src/domain/trySentence';
 import type { PageStorage } from '../../src/platform/confluence';
 import { TitleTakenError } from '../../src/platform/confluence';
+import { PlatformError } from '../../src/platform/http';
 import { draftWithoutRovo, editorResolver, getPolicyState } from '../../src/resolvers/editor';
 import {
-  NOT_IN_WORKFLOW, createPolicyFromSentence, draftFromSentence, governable, listCreatableSpaces, listTryTransitions, type TryDeps,
+  NOT_IN_WORKFLOW, NO_CREATE_IN_SPACE, createPolicyFromSentence, draftFromSentence, governable, listCreatableSpaces, listTryTransitions, type TryDeps,
 } from '../../src/resolvers/tryOwn';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LIMIT_MESSAGE, createLimiter } from '../../src/security/limits';
@@ -298,6 +299,15 @@ describe('createPolicyFromSentence', () => {
       NOT_IN_WORKFLOW('PAY'),
     );
     expect(c.created).toEqual([]);
+  });
+
+  it("Confluence refuses the create (no permission in the space): a plain refusal, no draft saved", async () => {
+    const { deps, repo } = setup();
+    deps.createPage = async () => {
+      throw new PlatformError(403, 'createPage');
+    };
+    await expect(createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps)).rejects.toThrow(NO_CREATE_IN_SPACE);
+    expect(await repo.listPolicies(50)).toEqual([]);
   });
 
   it('page created but its draft not saved: a plain message naming the page', async () => {

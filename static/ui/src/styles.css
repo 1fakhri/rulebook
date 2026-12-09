@@ -1729,6 +1729,8 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-try-under .rb-field-error,
 .rb-try-under .rb-meta {
   margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .rb-try-count {
   flex: none;
@@ -1799,8 +1801,5 @@ html[data-color-mode='dark'] .rb-strip {
   }
   .rb-try-create > :last-child {
     justify-self: start;
-  }
-  .rb-try-under {
-    flex-wrap: wrap;
   }
 }

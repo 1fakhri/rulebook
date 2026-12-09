@@ -14,7 +14,7 @@ import { RuleSentence } from '../components/RuleSentence';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { openEditorFromJira, openRovoSentence, type Host } from '../host';
 import { STATUS_APPEARANCE, STATUS_LABEL } from '../format';
-import { canDraft, counterState, namedTransition } from '../tryModel';
+import { canDraft, counterState, namedTransition, needsHumanText } from '../tryModel';
 import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
 
 /**
@@ -295,7 +295,7 @@ function NeedsHumanResult({ reason, onUseExample }: { reason: string; onUseExamp
       ]}
     >
       <div className="rb-stack-100">
-        <p className="rb-p">Jira can't check it as written: {reason.replace(/"([^"]*)"/g, '“$1”')}.</p>
+        <p className="rb-p">Jira can't check it as written. {needsHumanText(reason)}</p>
         <p className="rb-p">
           Rulebook drafts a rule only when the sentence says exactly when, who approves and before which step. {TRY_TIP}
         </p>

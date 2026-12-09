@@ -33,3 +33,13 @@ export function namedTransition(text: string, transitions: { id: string; name: s
   const ids = [...new Set(hits.map((h) => h.id))];
   return ids.length === 1 ? ids[0] : null;
 }
+
+/**
+ * The parser's reason as a sentence. Reasons are either about the sentence ("is phrased as a suggestion ...") or name
+ * what's missing ("no group named "Legal" in Jira"); straight quotes become typographic ones.
+ */
+export function needsHumanText(reason: string): string {
+  const r = reason.trim().replace(/[.\s]+$/, '').replace(/"([^"]*)"/g, '“$1”');
+  if (/^(is|has|contains|relies)\b/.test(r)) return `The sentence ${r}.`;
+  return `${r.charAt(0).toUpperCase()}${r.slice(1)}.`;
+}

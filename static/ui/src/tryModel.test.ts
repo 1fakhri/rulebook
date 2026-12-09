@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_TRY_CHARS, TRY_EXAMPLE } from '../../../src/domain/trySentence';
-import { canDraft, counterState, namedTransition } from './tryModel';
+import { canDraft, counterState, namedTransition, needsHumanText } from './tryModel';
 
 describe('Try your own counter', () => {
   it('counts live and stays within the limit at exactly 500', () => {
@@ -33,5 +33,17 @@ describe('Try your own counter', () => {
     const ts = [{ id: '31', name: 'Pay refund' }, { id: '21', name: 'Approve refund' }];
     expect(namedTransition(TRY_EXAMPLE, ts)).toBe('31');
     expect(namedTransition('Refunds over $500 require Finance approval.', ts)).toBeNull();
+  });
+});
+
+describe('Try your own needs-a-human copy', () => {
+  it('reads as a sentence either way', () => {
+    expect(needsHumanText('is phrased as a suggestion ("may", "should", "usually" or similar), not a firm requirement')).toBe(
+      'The sentence is phrased as a suggestion (“may”, “should”, “usually” or similar), not a firm requirement.',
+    );
+    expect(needsHumanText('no group named "Legal" in Jira')).toBe('No group named “Legal” in Jira.');
+    expect(needsHumanText('it names the step “Pay refund”, but you picked “Approve refund”. Pick that transition, or change the sentence')).toMatch(
+      /^It names the step .* change the sentence\.$/,
+    );
   });
 });
