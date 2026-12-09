@@ -82,6 +82,15 @@ describe('index wiring', () => {
     }
   });
 
+  it('registers the Try your own resolvers; an anonymous caller gets the plain refusal', async () => {
+    await import('./index');
+    for (const name of ['listTryTransitions', 'draftFromSentence', 'listCreatableSpaces', 'createPolicyFromSentence']) {
+      expect(defined.has(name), name).toBe(true);
+      const payload = { text: 'Refunds over $500 require Finance approval before Pay refund.', projectKey: 'PAY', transitionId: '31', spaceId: '1' };
+      expect(await defined.get(name)!({ payload, context: {} })).toEqual({ ok: false, error: "You don't have permission for this." });
+    }
+  });
+
   it('registers the replay resolvers and the replay consumer method; bad events are ignored', async () => {
     await import('./index');
     for (const name of ['startReplay', 'getReplay']) {

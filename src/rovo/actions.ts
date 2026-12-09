@@ -273,67 +273,81 @@ export async function draftFromPage(
 ): Promise<SaveDraftRulesResult> {
   const pageError: { e?: Error } = {};
   const result = await deps.guarded({ user: caller.accountId }, 'draft', async (): Promise<GuardResult<SaveDraftRulesResult>> => {
-    let read: Awaited<ReturnType<typeof readPage>>;
     try {
-      read = await readPage(deps, pageId);
+      return await saveDraftVersion(deps, caller, pageId, projectKey, source, draft);
     } catch (e) {
       if (e instanceof AuthzError || e instanceof PageTooLongError) {
-        pageError.e = e; // refused before any write: give the point back
+        pageError.e = e; // refused reading the page, before any write: give the point back
         return REFUSED;
       }
       throw e;
     }
-    const { page, sentences } = read;
-    const [fields, transitions, issueTypes, groups] = await Promise.all([
-      deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
-    ]);
-    const existing = await assertLink(deps, pageId, projectKey);
-    const policyId = existing?.id ?? newId();
-    const version = (existing ? await deps.repo.latestVersion(policyId) : 0) + 1;
-    const cat: Catalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
-    const drafted = draft(sentences, cat);
-
-    const rules: Rule[] = [];
-    const needsHuman = [...drafted.needsHuman];
-    drafted.candidates.forEach((c, i) => {
-      const built = buildRule(c, i + 1, cat, { policyId, version, projectKey });
-      if (built.rule) rules.push(built.rule);
-      else needsHuman.push(built.summary);
-    });
-    if (rules.length === 0 && needsHuman.length === 0) {
-      return { saved: 0, needsHuman, message: 'Nothing to save: no rules and nothing that needs a human.' };
-    }
-
-    const now = deps.now().toISOString();
-    let spaceKey = '';
-    if (page.spaceId) spaceKey = await deps.getSpaceKey(page.spaceId).catch(() => '');
-    const policy = await upsertLinked(deps.repo, {
-      id: policyId,
-      pageId,
-      spaceKey: spaceKey || existing?.spaceKey || '',
-      title: page.title,
-      currentVersion: existing?.currentVersion ?? 0,
-      ownerAccountId: existing?.ownerAccountId ?? caller.accountId,
-      createdAt: existing?.createdAt ?? now,
-      projectKey,
-    });
-    await deps.repo.saveVersion({
-      id: newId(), policyId: policy.id, version, pageVersion: page.version.number, sentences, publishedAt: now, needsHuman, source,
-    });
-    if (rules.length) await deps.repo.saveRules(rules, { createdBy: caller.accountId });
-    const n = rules.length;
-    return {
-      saved: n,
-      needsHuman,
-      policyVersion: version,
-      message:
-        `Saved ${n} draft rule${n === 1 ? '' : 's'} for ${projectKey}` +
-        (needsHuman.length ? `; ${needsHuman.length} item${needsHuman.length === 1 ? '' : 's'} need a human` : '') +
-        '. Drafts are not enforced until a person approves them in Rulebook.',
-    };
   });
   if (result === REFUSED) throw pageError.e ?? new AuthzError();
   return result;
+}
+
+/**
+ * The body of the one save path, without the limiter: draftFromPage runs it inside the draft limiter, and Try your
+ * own's createPolicyFromSentence inside its own (one point for the page and its draft). AuthzError and PageTooLongError
+ * come only from reading the page, before any write.
+ */
+export async function saveDraftVersion(
+  deps: RovoDeps,
+  caller: Caller,
+  pageId: string,
+  projectKey: string,
+  source: DraftSource,
+  draft: (sentences: Sentence[], cat: Catalogs) => DraftCandidates,
+): Promise<SaveDraftRulesResult> {
+  const { page, sentences } = await readPage(deps, pageId);
+  const [fields, transitions, issueTypes, groups] = await Promise.all([
+    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+  ]);
+  const existing = await assertLink(deps, pageId, projectKey);
+  const policyId = existing?.id ?? newId();
+  const version = (existing ? await deps.repo.latestVersion(policyId) : 0) + 1;
+  const cat: Catalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+  const drafted = draft(sentences, cat);
+
+  const rules: Rule[] = [];
+  const needsHuman = [...drafted.needsHuman];
+  drafted.candidates.forEach((c, i) => {
+    const built = buildRule(c, i + 1, cat, { policyId, version, projectKey });
+    if (built.rule) rules.push(built.rule);
+    else needsHuman.push(built.summary);
+  });
+  if (rules.length === 0 && needsHuman.length === 0) {
+    return { saved: 0, needsHuman, message: 'Nothing to save: no rules and nothing that needs a human.' };
+  }
+
+  const now = deps.now().toISOString();
+  let spaceKey = '';
+  if (page.spaceId) spaceKey = await deps.getSpaceKey(page.spaceId).catch(() => '');
+  const policy = await upsertLinked(deps.repo, {
+    id: policyId,
+    pageId,
+    spaceKey: spaceKey || existing?.spaceKey || '',
+    title: page.title,
+    currentVersion: existing?.currentVersion ?? 0,
+    ownerAccountId: existing?.ownerAccountId ?? caller.accountId,
+    createdAt: existing?.createdAt ?? now,
+    projectKey,
+  });
+  await deps.repo.saveVersion({
+    id: newId(), policyId: policy.id, version, pageVersion: page.version.number, sentences, publishedAt: now, needsHuman, source,
+  });
+  if (rules.length) await deps.repo.saveRules(rules, { createdBy: caller.accountId });
+  const n = rules.length;
+  return {
+    saved: n,
+    needsHuman,
+    policyVersion: version,
+    message:
+      `Saved ${n} draft rule${n === 1 ? '' : 's'} for ${projectKey}` +
+      (needsHuman.length ? `; ${needsHuman.length} item${needsHuman.length === 1 ? '' : 's'} need a human` : '') +
+      '. Drafts are not enforced until a person approves them in Rulebook.',
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

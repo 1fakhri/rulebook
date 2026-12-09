@@ -206,3 +206,9 @@ export async function getDateFieldId(name: string): Promise<string | undefined> 
   );
   return hits.length === 1 ? hits[0].id : undefined;
 }
+
+/** The project's display name, as the caller (`GET /rest/api/3/project/{key}`); the key when it has none. */
+export async function getProjectName(projectKey: string): Promise<string> {
+  const body = await okJson<{ name?: unknown }>(await jira('user', route`/rest/api/3/project/${projectKey}`), 'getProjectName');
+  return typeof body.name === 'string' && body.name.trim() !== '' ? body.name.trim() : projectKey;
+}

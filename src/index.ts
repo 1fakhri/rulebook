@@ -2,9 +2,9 @@ import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
 import { Queue } from '@forge/events';
 import {
-  getAdminProjects, getDateFieldId, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
+  getAdminProjects, getDateFieldId, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getProjectName, getSpaceKey, getTransitionCatalog,
 } from './platform/catalogs';
-import { canUserReadPage, canViewPage, getPageStorage } from './platform/confluence';
+import { canCreatePageIn, canUserReadPage, canViewPage, createPage, getPageStorage, listSpaces, pageTitleTaken } from './platform/confluence';
 import {
   bulkChangelogs, countIssues, getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory,
   addIssueLabel, getUserDisplayNames, getUserGroups, postApprovalRequest, postNeedsActionComment, recentApprovalRequests, searchIssuesPage,
@@ -22,6 +22,9 @@ import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsum
 import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
 import { feedbackPrompt, feedbackResolver, saveFeedback, type FeedbackDeps } from './resolvers/feedback';
 import { stageChange, unstageChange, type StageDeps } from './resolvers/stage';
+import {
+  createPolicyFromSentence, draftFromSentence, listCreatableSpaces, listTryTransitions, type TryDeps,
+} from './resolvers/tryOwn';
 import { FLAG_QUEUE, onPageUpdated, runFlags, type ActivationDeps, type PageUpdatedDeps } from './triggers/pageUpdated';
 import { dailyPurge } from './triggers/purge';
 import { request } from './platform/http';
@@ -164,6 +167,23 @@ const stageDeps = (): StageDeps => ({
 });
 resolver.define('stageChange', editorResolver(stageChange, stageDeps));
 resolver.define('unstageChange', editorResolver(unstageChange, stageDeps));
+
+/**
+ * Try your own sentence (src/resolvers/tryOwn.ts, Rulebook home): project admin as the caller; the catalogs per
+ * catalogs.ts; the space list, the create permission and the new policy page all as the caller.
+ */
+const tryDeps = (): TryDeps => ({
+  ...editorDeps(),
+  getProjectName,
+  listSpaces: () => listSpaces('user'),
+  canCreatePageIn: (spaceId) => canCreatePageIn(spaceId, 'user'),
+  pageTitleTaken: (spaceId, title) => pageTitleTaken(spaceId, title, 'user'),
+  createPage: (spaceId, title, storage) => createPage(spaceId, title, storage, 'user'),
+});
+resolver.define('listTryTransitions', editorResolver(listTryTransitions, tryDeps));
+resolver.define('draftFromSentence', editorResolver(draftFromSentence, tryDeps));
+resolver.define('listCreatableSpaces', editorResolver(listCreatableSpaces, tryDeps));
+resolver.define('createPolicyFromSentence', editorResolver(createPolicyFromSentence, tryDeps));
 
 /** The impact preview's one-question feedback prompt (src/resolvers/feedback.ts): once per user, limited. */
 const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, guarded, now: () => new Date() });

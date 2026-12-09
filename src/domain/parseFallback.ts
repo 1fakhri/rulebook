@@ -6,6 +6,8 @@ export type TransitionCatalog = { id: string; name: string; toStatusId: string }
 export type ParsedRule = Omit<Rule, 'id' | 'policyId' | 'version' | 'status'>;
 export type ParseResult = { rule?: ParsedRule; needsHuman?: string };
 export type ParseOptions = { groups?: string[]; projectKey?: string };
+/** The reason when a sentence names no step ("before <transition>"); Try your own then adds the picked transition. */
+export const NO_TRANSITION_REASON = 'no "before <transition>" found, so the step this applies to is unclear';
 
 /*
  * STRICT WHITELIST TEMPLATE. A sentence becomes a rule only when, after removing the recognised pieces
@@ -224,7 +226,7 @@ export function parseSentence(
     transition = tr.t;
     spans.push({ start: bStart, end: bEnd });
   }
-  if (!transition) return human('no "before <transition>" found, so the step this applies to is unclear');
+  if (!transition) return human(NO_TRANSITION_REASON);
 
   // 5. Leftovers: subject noun phrase before the first piece, filler only anywhere else.
   spans.sort((a, b) => a.start - b.start);
