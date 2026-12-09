@@ -416,7 +416,7 @@ function stagingScenarios(): Scenario[] {
       ...pre, name: 'preview-staged-live', title: 'Stage: already published (live at once)', note: 'The page already had the previewed text: v2 live, open requests flagged.',
       responses: {
         getPolicyState: before(liveState), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
-        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3, activated: { flagged: 3 } }),
+        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3, activated: { checking: 3 } }),
       },
       after: stage,
     },
@@ -460,6 +460,32 @@ function stagingScenarios(): Scenario[] {
     {
       view: 'byline', name: 'activated', title: 'Activated', note: '"v2 active · 3 requests flagged" with the Active lozenge.',
       extension: byline(), responses: { getPolicyState: ok(liveState) },
+    },
+    {
+      view: 'byline', name: 'activated-unchecked', title: 'Activated, some not checked', note: '"v2 active · 1 request flagged · 2 not checked".',
+      extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 1, unchecked: 2 }) }) },
+    },
+    {
+      view: 'byline', name: 'staged-expired', title: 'Staged change expired', note: 'Staged 15 days ago: "Staged change expired. Preview again."',
+      extension: byline(), responses: { getPolicyState: ok(stagedState({ stagedAt: daysAgo(15), expired: true })) },
+    },
+    {
+      view: 'editor', name: 'staged-expired', title: 'Staged change expired', note: 'Warning with "Preview again" and "Unstage".',
+      extension: editor(), storage: COACH_DISMISSED,
+      responses: { getPolicyState: ok(stagedState({ stagedAt: daysAgo(15), expired: true })), getDraftStatus: ok({ latestVersion: 2, staging: sv({ stagedAt: daysAgo(15), expired: true }) }) },
+    },
+    {
+      ...pre, name: 'preview-unstaged', title: 'Stage: unstaged again', note: 'Stage change, then Unstage: Flag "Unstaged v2", the bar offers Stage change again.',
+      responses: {
+        getPolicyState: (_p, n) => ok(n === 1 ? stagedState() : edited), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), unstageChange: ok({ version: 2 }),
+        getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
+      },
+      after: async (root) => {
+        await stage(root);
+        await click(root, 'Unstage');
+        await wait(700);
+      },
     },
   ];
 }

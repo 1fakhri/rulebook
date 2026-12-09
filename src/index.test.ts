@@ -131,4 +131,16 @@ describe('index wiring', () => {
     await expect(mod.pageUpdated({ content: { id: '1', type: 'page', status: 'current' } })).resolves.toBeUndefined();
     expect(typeof mod.purgeDaily).toBe('function');
   });
+
+  it('registers unstageChange and the flag consumer method; bad flag events never touch the store', async () => {
+    await import('./index');
+    expect(await defined.get('unstageChange')!({ payload: { pageId: '1' }, context: {} }))
+      .toEqual({ ok: false, error: "You don't have permission for this." });
+    expect(defined.has('flag-listener')).toBe(true);
+    const before = env.sqlQueries;
+    await defined.get('flag-listener')!({ payload: { stagingId: '../../x', pageVersion: 2 } });
+    await defined.get('flag-listener')!({ payload: { stagingId: 'st1', pageVersion: 0 } });
+    await defined.get('flag-listener')!({ payload: {} });
+    expect(env.sqlQueries).toBe(before);
+  });
 });

@@ -533,15 +533,33 @@ export function Editor({ host }: { host: Host }) {
     </FlagGroup>
   );
   const onStaged = (r: StageResult) => {
-    if (r.activated) pushFlag(`v${r.version} is live`, `The page already had this text. ${plural(r.activated.flagged, 'open request')} flagged.`);
+    if (r.activated) {
+      pushFlag(
+        `v${r.version} is live`,
+        r.activated.checking
+          ? `The page already had this text. Rulebook is checking the ${plural(r.activated.checking, 'open request')} it affects.`
+          : 'The page already had this text.',
+      );
+    }
     else pushFlag(`Staged v${r.version}`, 'It goes live when you publish the page.');
     void load(true);
+  };
+  const unstage = async (): Promise<boolean> => {
+    setActionError(null);
+    const res = await safe(api.unstageChange(pageId));
+    if (!res.ok) {
+      setActionError(res.error);
+      return false;
+    }
+    pushFlag(`Unstaged v${res.data.version}`, activeVersion ? `v${activeVersion} stays in force.` : 'Nothing is in force for this policy.');
+    await load(true);
+    return true;
   };
 
   if (mode === 'preview') {
     return (
       <>
-        <Preview host={host} state={s} safe={safe} onBack={() => toMode('rules')} onStaged={onStaged} />
+        <Preview host={host} state={s} safe={safe} onBack={() => toMode('rules')} onStaged={onStaged} onUnstage={unstage} />
         {flagGroup}
       </>
     );
@@ -593,14 +611,23 @@ export function Editor({ host }: { host: Host }) {
           )}
           {stagedNow && (
             <SectionMessage
-              appearance={stagedNow.publishedDiffers !== undefined ? 'warning' : 'information'}
-              title={stagedNow.publishedDiffers !== undefined ? 'Published text differs from what you previewed' : `v${stagedNow.version} is staged`}
-              actions={s.canEdit && stagedNow.publishedDiffers !== undefined
-                ? [<SectionMessageAction key="again" onClick={() => toMode('preview')}>Preview again</SectionMessageAction>]
+              appearance={stagedNow.publishedDiffers !== undefined || stagedNow.expired ? 'warning' : 'information'}
+              title={stagedNow.expired
+                ? 'Staged change expired'
+                : stagedNow.publishedDiffers !== undefined ? 'Published text differs from what you previewed' : `v${stagedNow.version} is staged`}
+              actions={s.canEdit
+                ? [
+                  ...(stagedNow.publishedDiffers !== undefined || stagedNow.expired
+                    ? [<SectionMessageAction key="again" onClick={() => toMode('preview')}>Preview again</SectionMessageAction>]
+                    : []),
+                  <SectionMessageAction key="unstage" onClick={() => void unstage()}>Unstage</SectionMessageAction>,
+                ]
                 : undefined}
             >
               <p className="rb-p">
-                {stagedNow.publishedDiffers !== undefined
+                {stagedNow.expired
+                  ? `v${stagedNow.version} was staged more than 14 days ago, so it won't go live on publish${activeVersion ? `; v${activeVersion} stays in force` : ''}. Preview again to stage the current text.`
+                  : stagedNow.publishedDiffers !== undefined
                   ? `Page v${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} stays staged${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
                   : `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.${stagedNow.openAffected ? ` Rulebook then comments on the ${plural(stagedNow.openAffected, 'open request')} the preview flagged.` : ''}`}
               </p>

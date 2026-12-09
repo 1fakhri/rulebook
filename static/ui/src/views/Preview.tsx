@@ -12,7 +12,7 @@ import { FeedbackPrompt } from '../components/FeedbackPrompt';
 import { OutcomeStrip } from '../components/OutcomeStrip';
 import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
-import { PUBLISHED_DIFFERS, StagingStatus } from '../components/StagingStatus';
+import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components/StagingStatus';
 import { RESULT_APPEARANCE, RESULT_LABEL, plural, shortDate } from '../format';
 import { openPage, type Host } from '../host';
 import {
@@ -205,9 +205,11 @@ function ProgressBlock({ start, view }: { start: StartReplayResult | null; view:
   );
 }
 
-type PreviewProps = { host: Host; state: PolicyState; safe: Safe; onBack: () => void; onStaged?: (r: StageResult) => void };
+type PreviewProps = {
+  host: Host; state: PolicyState; safe: Safe; onBack: () => void; onStaged?: (r: StageResult) => void; onUnstage?: () => Promise<boolean>;
+};
 
-export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
+export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: PreviewProps) {
   const s = state;
   const pageId = s.pageId;
   const differs = s.pageChanged || s.draftPending;
@@ -330,6 +332,15 @@ export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
     if (!res.ok) return setStageError({ error: res.error, code: res.code });
     setStaged({ replayId, result: res.data, at: new Date().toISOString() });
     onStaged?.(res.data);
+  };
+
+  /** "Unstage" (the editor withdraws it and reloads); the bar returns to "Stage change" for this preview. */
+  const unstageIt = async () => {
+    if (!onUnstage) return;
+    setStageBusy(true);
+    const ok = await onUnstage();
+    setStageBusy(false);
+    if (ok) setStaged(null);
   };
 
   /** "Run it again" after a failure or expiry: always a new start (the server may still reuse a running one). */
@@ -503,7 +514,7 @@ export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
         stagedAt: stagedHere.at,
         notPreviewed: stagedHere.result.notPreviewed,
         openAffected: stagedHere.result.openAffected,
-        ...(stagedHere.result.activated ? { flagged: stagedHere.result.activated.flagged } : {}),
+        ...(stagedHere.result.activated ? { flagged: 0, unchecked: stagedHere.result.activated.checking } : {}),
       }
     : null;
   const nextVersion = Math.max(s.policy?.latestVersion ?? 0, activeVersion ?? 0) + 1;
@@ -519,7 +530,9 @@ export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
               <p className="rb-meta">
                 {stagedView.state === 'active'
                   ? `Jira checks v${stagedView.version} at ${s.policy?.projectKey ?? 'the project'}'s transitions now.`
-                  : differs
+                  : stagedView.expired
+                    ? STAGING_EXPIRED
+                    : differs
                     ? PUBLISHED_DIFFERS
                     : proposed
                       ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
@@ -536,7 +549,12 @@ export function Preview({ host, state, safe, onBack, onStaged }: PreviewProps) {
                   <Button appearance="subtle" onClick={onBack}>
                     Back to rules
                   </Button>
-                  {differs ? (
+                  {onUnstage && (
+                    <Button isLoading={stageBusy} onClick={() => void unstageIt()}>
+                      Unstage
+                    </Button>
+                  )}
+                  {differs || stagedView.expired ? (
                     <Button appearance="primary" onClick={() => rerun()}>
                       Preview again
                     </Button>

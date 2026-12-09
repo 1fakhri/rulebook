@@ -9,7 +9,7 @@ import { NeedsAccess } from '../components/NeedsAccess';
 import { PolicyQuote } from '../components/PolicyQuote';
 import { RuleSentence } from '../components/RuleSentence';
 import { LinesSkeleton } from '../components/Skeleton';
-import { PUBLISHED_DIFFERS, StagingStatus } from '../components/StagingStatus';
+import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
@@ -128,8 +128,9 @@ export function Byline({ host }: { host: Host }) {
   const drafts = state.rules.draft.length;
   const staged = state.staging?.state === 'staged' ? state.staging : null;
   const differs = staged?.publishedDiffers !== undefined;
+  const expired = !!staged?.expired;
   const primary = staged
-    ? differs && state.canEdit
+    ? (differs || expired) && state.canEdit
       ? { label: 'Preview again', run: () => toEditor({ view: 'preview' }), busy: 'open' as const }
       : null
     : !hasRules || (state.pageChanged && !state.draftPending)
@@ -160,7 +161,11 @@ export function Byline({ host }: { host: Host }) {
         {state.staging && <StagingStatus staging={state.staging} />}
       </header>
 
-      {differs && staged && (
+      {expired && staged ? (
+        <SectionMessage appearance="warning" title={`v${staged.version} won't go live`}>
+          <p className="rb-p">{STAGING_EXPIRED}</p>
+        </SectionMessage>
+      ) : differs && staged && (
         <SectionMessage appearance="warning" title={`v${staged.version} didn't go live with page v${staged.publishedDiffers}`}>
           <p className="rb-p">{PUBLISHED_DIFFERS}</p>
         </SectionMessage>

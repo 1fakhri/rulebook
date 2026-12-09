@@ -8,6 +8,9 @@ describe('staged change copy', () => {
     expect(stagingText({ ...base, state: 'staged' })).toBe('v2 staged · goes live on publish');
     expect(stagingText({ ...base, state: 'active', flagged: 3 })).toBe('v2 active · 3 requests flagged');
     expect(stagingText({ ...base, state: 'active', flagged: 1 })).toBe('v2 active · 1 request flagged');
+    expect(stagingText({ ...base, state: 'active', flagged: 1, unchecked: 2 })).toBe('v2 active · 1 request flagged · 2 not checked');
+    expect(stagingText({ ...base, state: 'staged', expired: true })).toBe('v2 staged · Staged change expired. Preview again.');
+    expect(notPreviewedText({ ...base, state: 'staged', notPreviewed: 1, expired: true })).toBeNull();
   });
   it('names sentences that were not previewed, only while staged', () => {
     expect(notPreviewedText({ ...base, state: 'staged', notPreviewed: 1 })).toBe("1 sentence wasn't previewed; review it in Rulebook");

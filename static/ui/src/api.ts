@@ -66,6 +66,8 @@ export const api = {
   getReplay: (replayId: string) => call<ReplayView>('getReplay', { replayId }),
   /** Stage a finished preview as the next version: it goes live when the page is published with the previewed text. */
   stageChange: (replayId: string) => call<StageResult>('stageChange', { replayId }),
+  /** Withdraw the staged change of this page's policy (its rules retire; the rules in force stay). */
+  unstageChange: (pageId: string) => call<{ version: number }>('unstageChange', { pageId }),
   feedbackPrompt: () => call<FeedbackPromptView>('feedbackPrompt'),
   saveFeedback: (input: { answer: FeedbackAnswerView | 'dismissed'; comment?: string; mayQuote?: boolean }) =>
     call<FeedbackSavedView>('saveFeedback', { ...input }),

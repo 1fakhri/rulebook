@@ -2,7 +2,7 @@ import Lozenge from '@atlaskit/lozenge';
 import { notPreviewedText, stagingText } from '../stagingCopy';
 import type { StagingView } from '../types';
 
-export { PUBLISHED_DIFFERS } from '../stagingCopy';
+export { PUBLISHED_DIFFERS, STAGING_EXPIRED } from '../stagingCopy';
 
 /**
  * The staged change's status (Task 14), shared by the byline, the editor header and the preview's stage bar:
