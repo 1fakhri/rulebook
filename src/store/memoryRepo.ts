@@ -64,7 +64,8 @@ export class MemoryRepo implements Repo {
     this.versions.push(clone(v));
   }
   async deleteVersion(policyId: string, version: number) {
-    this.versions = this.versions.filter((x) => !(x.policyId === policyId && x.version === version));
+    const i = this.versions.findIndex((x) => x.policyId === policyId && x.version === version);
+    if (i >= 0) this.versions.splice(i, 1);
   }
   async latestVersion(policyId: string) {
     return this.versions.filter((x) => x.policyId === policyId).reduce((m, x) => Math.max(m, x.version), 0);

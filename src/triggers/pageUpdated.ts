@@ -282,10 +282,12 @@ export async function onPageUpdated(event: unknown, deps: PageUpdatedDeps): Prom
   const staging = await deps.repo.latestStaging(policy.id);
   const staged = await deps.repo.listRules(policy.id, 'staged');
   if (staged.length === 0) {
-    // Only a redelivery of the publish that activated the latest staging has anything left to do.
+    // Nothing waits, except: a redelivery of the publish that activated the latest staging (flags to finish), or a
+    // staging still 'staged' whose rules already went live (a run killed before markStagingActive).
     const eventVersion = Number(content?.version?.number);
-    if (staging?.status !== 'active') return { kind: 'nothing-staged' };
-    if (Number.isFinite(eventVersion) && eventVersion !== staging.activatedPageVersion) return { kind: 'nothing-staged' };
+    if (staging?.status === 'active') {
+      if (Number.isFinite(eventVersion) && eventVersion !== staging.activatedPageVersion) return { kind: 'nothing-staged' };
+    } else if (staging?.status !== 'staged') return { kind: 'nothing-staged' };
   }
   const page = await deps.getPublishedPage(pageId); // never the draft
   return settlePublished(policy, { version: page.version.number, sentences: sentencesOf(page.body?.storage?.value ?? '') }, deps);

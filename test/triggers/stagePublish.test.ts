@@ -8,7 +8,7 @@ import type { StoredReplayResult } from '../../src/queue/replayConsumer';
 import { editorResolver, fallbackCandidates, getDraftStatus, getPolicyState } from '../../src/resolvers/editor';
 import { PREVIEW_EXPIRED, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
 import type { ReplayRowView } from '../../src/resolvers/replayTypes';
-import { STAGE_NOT_DONE, STAGE_RULES_CHANGED, stageChange, type StageDeps } from '../../src/resolvers/stage';
+import { STAGE_ALREADY, STAGE_NOT_DONE, STAGE_RACED, STAGE_RULES_CHANGED, UNSTAGE_NOTHING, stageChange, unstageChange, type StageDeps } from '../../src/resolvers/stage';
 import { buildRule } from '../../src/rules/builder';
 import { policyStorage } from '../../src/sample/policy';
 import { AuthzError } from '../../src/security/authz';
@@ -402,5 +402,132 @@ describe('daily purge', () => {
     expect(t.repo.limitKeys().every((k) => k.endsWith(new Date(Date.parse(T0) + 3 * 86_400_000).toISOString().slice(0, 13) + ':00:00.000Z'))).toBe(true);
     t.site.now = new Date(Date.parse(T0) + 15 * 86_400_000);
     expect(await dailyPurge({ repo: t.repo })).toMatchObject({ replays: 1 });
+  });
+});
+
+describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
+  it('measures the flagging budget from function entry and records what was not checked', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    // The function started 100 s ago (a slow page read, say): the 90 s budget is already spent.
+    const out = await onPageUpdated(t.event(), { ...t.trigger, startedAt: Date.now() - 100_000 });
+    expect(out).toMatchObject({ kind: 'activated', flags: { flagged: [], unchecked: ['RFS-1', 'RFS-2'] } });
+    expect(t.site.comments).toEqual([]);
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', unchecked: 2 });
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'active', flagged: 0, unchecked: 2 });
+    // A redelivery with time left finishes them.
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ flags: { flagged: ['RFS-1', 'RFS-2'] } });
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ flagged: 2, unchecked: 0 });
+  });
+
+  it('counts each comment right after it is posted (never overwritten)', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const seen: (number | undefined)[] = [];
+    const counting = {
+      ...t.trigger,
+      postComment: async (key: string, text: string, mark: { policyId: string; version: number }) => {
+        seen.push((await t.repo.latestStaging('pol1'))?.flagged);
+        await t.trigger.postComment(key, text, mark);
+      },
+    };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await onPageUpdated(t.event(), counting);
+    expect(seen).toEqual([undefined, 1]); // RFS-1 was counted before RFS-2's comment
+    expect((await t.repo.latestStaging('pol1'))?.flagged).toBe(2);
+  });
+
+  it('a claim without a comment can be taken over after 10 minutes (a killed run), never sooner', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    // A run claimed RFS-1 and was killed before commenting (the claim was never released).
+    await t.repo.claimNotice('pol1', 2, 'RFS-1', '1970-01-01T00:00:00.000Z');
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    const first = await onPageUpdated(t.event(), t.trigger);
+    expect(first).toMatchObject({ flags: { flagged: ['RFS-2'], already: ['RFS-1'] } });
+    t.site.now = new Date(Date.parse(T0) + 5 * 60_000);
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ flags: { flagged: [], already: ['RFS-1', 'RFS-2'] } });
+    t.site.now = new Date(Date.parse(T0) + 11 * 60_000);
+    // RFS-1's claim is stale and has no comment: taken over. RFS-2 was commented: never again.
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ flags: { flagged: ['RFS-1'], already: ['RFS-2'] } });
+    expect(t.site.comments.map((c) => c.key).sort()).toEqual(['RFS-1', 'RFS-2']);
+  });
+
+  it('two tabs staging at once: exactly one staged set, the other told to reload', async () => {
+    const t = await setup();
+    const a = await t.preview();
+    t.site.draft = OTHER_EDIT;
+    const b = await t.preview();
+    const results = await Promise.allSettled([stageChange({ replayId: a }, CONTEXT, t.deps), stageChange({ replayId: b }, CONTEXT, t.deps)]);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    const refused = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(ok).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(refused[0].reason.message).toBe(STAGE_RACED);
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect((await t.repo.listRules('pol1', 'staged')).length).toBe(2); // one set, not two sets mixed in v2
+    // The same preview twice in one tab: refused while it is staged.
+    const winner = (await t.repo.latestStaging('pol1'))!.replayId;
+    const again = await editorResolver(stageChange, () => t.deps)({ payload: { replayId: winner }, context: CONTEXT });
+    expect(again).toEqual({ ok: false, error: STAGE_ALREADY(2) });
+  });
+
+  it('a staging that fails half-way leaves the earlier staged set as it was', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const before = await t.repo.latestStaging('pol1');
+    t.site.draft = OTHER_EDIT;
+    const replayId = await t.preview();
+    const failing = { ...t.deps, repo: Object.assign(Object.create(t.repo), { saveRules: async () => { throw new Error('store down'); } }) as MemoryRepo };
+    await expect(stageChange({ replayId }, CONTEXT, failing)).rejects.toThrow('store down');
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await t.repo.latestStaging('pol1')).toEqual(before);
+    expect(await t.repo.latestVersion('pol1')).toBe(2); // the half-written v3 was rolled back
+    // The earlier staging still activates on its publish.
+    expect(await t.publish(EDITED)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+
+  it('a redelivery finishes an activation killed between activateStaged and markStagingActive', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const crashing = { ...t.trigger, repo: Object.assign(Object.create(t.repo), { markStagingActive: async () => { throw new Error('killed'); } }) as MemoryRepo };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await expect(onPageUpdated(t.event(), crashing)).rejects.toThrow('killed');
+    // Half done: v2 is live, but the staging still says staged and nobody was flagged.
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+    expect((await t.repo.latestStaging('pol1'))?.status).toBe('staged');
+    expect(t.site.comments).toEqual([]);
+    // The same event again: marked active, flags run.
+    expect(await onPageUpdated(t.event(), t.trigger)).toMatchObject({ kind: 'activated', version: 2, flags: { flagged: ['RFS-1', 'RFS-2'] } });
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', activatedPageVersion: 4, flagged: 2 });
+  });
+
+  it('a staging older than 14 days never activates', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.now = new Date(Date.parse(T0) + 15 * 86_400_000);
+    expect(await t.publish(EDITED)).toEqual({ kind: 'expired', version: 2 });
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'staged', expired: true });
+  });
+
+  it('Unstage withdraws the staged change; the same checks as staging', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.admin = false;
+    await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    t.site.admin = true;
+    t.site.canEdit = false;
+    await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    await expect(unstageChange({ pageId: PAGE_ID }, {}, t.deps)).rejects.toBeInstanceOf(AuthzError);
+    t.site.canEdit = true;
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).toEqual({ version: 2 });
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    expect((await t.repo.latestStaging('pol1'))?.status).toBe('withdrawn');
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toBeNull();
+    expect(await t.publish(EDITED)).toEqual({ kind: 'nothing-staged' });
+    await expect(unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).rejects.toThrow(UNSTAGE_NOTHING);
   });
 });
