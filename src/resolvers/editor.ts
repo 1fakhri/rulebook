@@ -11,7 +11,7 @@ import { AuthzError, callerFrom, isConsentError, type Caller } from '../security
 import { LimitError, REFUSED, charged } from '../security/limits';
 import { PlatformError } from '../platform/http';
 import type { PageStorage } from '../platform/confluence';
-import { StoreError, stagingExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
+import { StoreError, stagingExpired, versionExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
   RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView, StagingView,
 } from './editorTypes';
@@ -133,6 +133,18 @@ export function stagingView(st: Staging | null, activeVersion: number | null, no
   return null;
 }
 
+/**
+ * A later version approved in the editor waits for the publish with no staging row. Once its version is older than
+ * 14 days it can never activate (security gate 2 L9): shown like an expired staging, so the editor says "Preview again".
+ */
+export function approvedExpiredView(
+  st: Staging | null, staged: StoredRule[], latest: number, version: { publishedAt: string } | null, now: Date,
+): StagingView | null {
+  if (!staged.length || !version || (st?.status === 'staged' && st.version === latest)) return null;
+  if (!versionExpired(version.publishedAt, now)) return null;
+  return { version: latest, state: 'staged', stagedAt: version.publishedAt, notPreviewed: 0, openAffected: 0, expired: true };
+}
+
 export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
@@ -235,7 +247,7 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
   console.log(`policy state: ${Date.now() - startedAt} ms${draftMs ? ` (page draft ${draftMs} ms)` : ''}`);
 
   return {
-    staging: stagingView(latestStaging, activeVersion, deps.now()),
+    staging: stagingView(latestStaging, activeVersion, deps.now()) ?? approvedExpiredView(latestStaging, staged, latest, version, deps.now()),
     pageId,
     title: page.title,
     pageVersion: page.version.number,

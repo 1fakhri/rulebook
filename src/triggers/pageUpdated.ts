@@ -1,10 +1,10 @@
 import { queueErrorText } from '../queue/queueError';
 import { needsActionNotice } from '../domain/ruleWords';
-import { PolicyTooLargeError, sameText, splitSentences, type Sentence } from '../domain/sentences';
+import { PolicyTooLargeError, sameText, splitSentences, textKey, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { NEEDS_ACTION_LABEL } from '../platform/jira';
 import { asSentences } from '../resolvers/editor';
-import { NOTICE_RECLAIM_MS, StoreError, stagingExpired, type Policy, type Repo, type Staging, type StoredRule } from '../store/repo';
+import { NOTICE_RECLAIM_MS, StoreError, stagingExpired, versionExpired, type Policy, type Repo, type Staging, type StoredRule } from '../store/repo';
 import { checkIssueAgainstRules, type CheckDeps } from '../validator/governedTransition';
 
 /**
@@ -118,11 +118,11 @@ async function waiting(repo: Repo, policy: Policy, staging: Staging | null, stag
   if (staged.length === 0) return null;
   const version = Math.max(...staged.map((r) => r.version));
   if (staging && staging.status === 'staged' && staging.version === version) {
-    return { version, expected: staging.expected, base: staging.basePageVersion, staging };
+    return { version, expected: staging.expected, base: staging.basePageVersion, staging, publishedAt: staging.stagedAt };
   }
   const v = await repo.getVersion(policy.id, version);
   if (!v) return null;
-  return { version, expected: asSentences(v.sentences).map((s) => s.id), base: v.pageVersion, staging: null };
+  return { version, expected: textKey(asSentences(v.sentences)), base: v.pageVersion, staging: null, publishedAt: v.publishedAt };
 }
 
 /**
@@ -185,7 +185,7 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
   const staged = await repo.listRules(policy.id, 'staged');
   const w = await waiting(repo, policy, staging, staged);
   if (!w) return { kind: 'nothing-staged' };
-  if (w.staging && stagingExpired(w.staging, deps.now())) return { kind: 'expired', version: w.version };
+  if (w.staging ? stagingExpired(w.staging, deps.now()) : versionExpired(w.publishedAt ?? '', deps.now())) return { kind: 'expired', version: w.version };
   if (opts.atStage ? page.version < w.base : page.version <= w.base) return { kind: 'not-newer', pageVersion: page.version };
 
   if (!page.sentences || !sameText(page.sentences, w.expected)) {

@@ -156,12 +156,12 @@ export async function unstageChange(input: Input, context: unknown, deps: StageD
   const o = await ownedPolicy(input, context, deps);
   const staging = await deps.repo.latestStaging(o.policy.id);
   const staged = await deps.repo.listRules(o.policy.id, 'staged');
-  // A retry after a half-done unstage (withdrawn, rules still staged) carries on.
-  if (!staging || !(staging.status === 'staged' || (staging.status === 'withdrawn' && staged.length > 0))) {
-    throw new EditorInputError(UNSTAGE_NOTHING);
-  }
+  // A retry after a half-done unstage (withdrawn, rules still staged) carries on; so does a later version approved in
+  // the editor, whose staged rules have no staging row (security gate 2 L9: it may have expired).
+  const waits = staging?.status === 'staged';
+  if (!waits && staged.length === 0) throw new EditorInputError(UNSTAGE_NOTHING);
   // Rules first: if retiring fails, nothing is withdrawn and the change stays staged as it was.
   if (staged.length > 0) await deps.repo.retireStagedRules(o.policy.id);
-  if (staging.status === 'staged') await deps.repo.withdrawStaging(staging.id); // false: a publish activated it meanwhile
-  return { version: staging.version };
+  if (waits) await deps.repo.withdrawStaging(staging!.id); // false: a publish activated it meanwhile
+  return { version: waits ? staging!.version : Math.max(...staged.map((r) => r.version)) };
 }

@@ -634,6 +634,43 @@ describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
     expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'staged', expired: true });
   });
 
+  describe('L9: a later version approved in the editor (no staging row) expires after 14 days too', () => {
+    /** v2 drafted from EDITED and approved in the editor: its rules staged, no staging row. */
+    async function approvedUnpublished(t: Awaited<ReturnType<typeof setup>>) {
+      const sentences = splitSentences(EDITED);
+      await t.repo.saveVersion({ id: 'v2', policyId: 'pol1', version: 2, pageVersion: 3, sentences, publishedAt: T0, source: 'fallback' });
+      const cat = { ...CAT, sentences: new Map(sentences.map((x) => [x.id, x])) };
+      const rules = fallbackCandidates(sentences, cat, 'RFS').candidates.map((c, i) => buildRule(c, i + 1, cat, { policyId: 'pol1', version: 2, projectKey: 'RFS', id: `v2-${i + 1}` }).rule!);
+      await t.repo.saveRules(rules, { createdBy: LEAD });
+      await t.repo.stageRules('pol1', 2, rules.map((r) => r.id), LEAD);
+      expect(await t.repo.latestStaging('pol1')).toBeNull();
+      expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    }
+    const days = (n: number) => new Date(Date.parse(T0) + n * 86_400_000);
+
+    it('within 14 days of its version, publishing its text activates it', async () => {
+      const t = await setup();
+      await approvedUnpublished(t);
+      t.site.now = days(13);
+      expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toBeNull();
+      expect(await t.publish(EDITED)).toMatchObject({ kind: 'activated', version: 2 });
+    });
+
+    it('after 14 days: publishing its text does not activate it, and the editor says Preview again', async () => {
+      const t = await setup();
+      await approvedUnpublished(t);
+      t.site.now = days(15);
+      expect(await t.publish(EDITED)).toEqual({ kind: 'expired', version: 2 });
+      expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+      const st = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+      expect(st).toMatchObject({ version: 2, state: 'staged', stagedAt: T0, expired: true });
+      expect(stagingText(st)).toContain("won't go live");
+      // Unstage clears it, like an expired staging
+      expect(await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps)).toEqual({ version: 2 });
+      expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    });
+  });
+
   it('Unstage withdraws the staged change; the same checks as staging', async () => {
     const t = await setup();
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);

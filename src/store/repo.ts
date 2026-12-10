@@ -169,6 +169,12 @@ export const STAGING_TTL_DAYS = 14;
 /** A staging still waiting after STAGING_TTL_DAYS never activates (the page trigger and the editor's state agree). */
 export const stagingExpired = (st: Staging, now: Date) =>
   st.status === 'staged' && Date.parse(st.stagedAt) < now.getTime() - STAGING_TTL_DAYS * 86_400_000;
+/**
+ * A later version approved in the editor (staged rules, no staging row) expires the same way, counted from its
+ * version's publishedAt (security gate 2 L9): publishing its text after that never activates it.
+ */
+export const versionExpired = (publishedAt: string, now: Date) =>
+  !Number.isFinite(Date.parse(publishedAt)) || Date.parse(publishedAt) < now.getTime() - STAGING_TTL_DAYS * 86_400_000;
 /** A notice claimed this long ago without a comment (a killed run) may be claimed again. */
 export const NOTICE_RECLAIM_MS = 10 * 60_000;
 
