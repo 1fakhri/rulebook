@@ -24,7 +24,7 @@ export type HomeView = 'policies' | 'decisions' | 'try' | 'settings';
 
 const NAV: { id: HomeView; label: string; title: string; line: string }[] = [
   { id: 'policies', label: 'Policies', title: 'Policies', line: 'Confluence policy pages turned into rules, and what each enforces.' },
-  { id: 'decisions', label: 'Decisions', title: 'Decisions', line: 'Every transition Rulebook checked: the rule, its version, the result and who moved it.' },
+  { id: 'decisions', label: 'Decisions', title: 'Decisions', line: 'Every transition Rulebook checked: the rule, its version, the result and who tried it.' },
   {
     id: 'try', label: 'Try your own', title: 'Try your own sentence',
     line: "Paste any sentence from your own policy. Rulebook turns it into a rule for your project, against its own fields, groups and transitions.",

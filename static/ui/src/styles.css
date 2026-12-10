@@ -1395,7 +1395,8 @@ button.rb-pq-chip:hover {
   margin: var(--ds-space-150) 0 var(--ds-space-075);
 }
 .rb-onboarding {
-  align-items: stretch;
+  /* top-aligned, each card sized to its content (UI gate 2 J-M3) */
+  align-items: start;
 }
 .rb-path {
   background: var(--ds-surface);
@@ -1438,7 +1439,9 @@ button.rb-pq-chip:hover {
   justify-content: center;
 }
 .rb-empty .rb-picker {
-  margin: 0 auto;
+  /* side margins only: the stack's space.200 above stays (UI gate 2 C-m, empty-unlinked) */
+  margin-left: auto;
+  margin-right: auto;
   text-align: left;
 }
 .rb-empty-steps {
@@ -2030,4 +2033,12 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-not-in {
   font: var(--ds-font-body);
   color: var(--ds-text-danger);
+}
+
+/* The last card's title cell is a block too ("tr:last-child td" set it to the label/value grid; UI gate 2 J-M12) */
+@media (max-width: 599px) {
+  .rb-table:not(.rb-preview-table) tbody tr:last-child td.rb-cell-primary,
+  .rb-table tbody tr:last-child.rb-tr-detail > td {
+    display: block;
+  }
 }

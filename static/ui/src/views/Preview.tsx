@@ -453,7 +453,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       <div className="rb-row" role="group" aria-label="Requests from">
         <span className="rb-meta-inline">Requests from</span>
         {WINDOWS.map((d) => (
-          <Button key={d} spacing="compact" isSelected={windowDays === d} aria-pressed={windowDays === d} isDisabled={replaying} onClick={() => changeWindow(d)}>
+          <Button key={d} spacing="compact" isSelected={windowDays === d} aria-pressed={windowDays === d} isDisabled={replaying && windowDays !== d} onClick={() => !(replaying || windowDays === d) && changeWindow(d)}>
             {`Last ${d} days`}
           </Button>
         ))}
