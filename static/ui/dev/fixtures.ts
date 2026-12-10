@@ -622,7 +622,7 @@ function previewScenarios(): Scenario[] {
     },
     {
       ...base, name: 'preview-empty', title: 'Preview: empty window', note: 'No past requests in the last 7 days: pick a wider window.',
-      responses: draft(done({ rows: [] }), { startReplay: P.startFor({ expected: 0 }) }),
+      responses: draft(done({ rows: [] }), { startReplay: P.startFor({}) }),
       after: async (root) => {
         await wait(1600);
         await click(root, 'Last 7 days');

@@ -210,10 +210,9 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
 }
 
 function ProgressBlock({ start, view }: { start: StartReplayResult | null; view: ReplayView | null }) {
-  const expected = view?.expected ?? start?.expected ?? 0;
   const status = view?.status ?? 'queued';
   const progress = view?.progress ?? 0;
-  const text = start ? progressText(progress, expected, status) : 'Starting the preview…';
+  const text = start ? progressText(progress, status) : 'Starting the preview…';
   return (
     <section className="rb-stack-200" aria-busy="true">
       <div className="rb-stack-100" role="status" aria-live="polite">
@@ -777,8 +776,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
                 {failedKeys.length > 0 && <p className="rb-meta rb-gap-050">{plural(failedKeys.length, 'request')} not previewed.</p>}
               </SectionMessage>
             )}
-            {result.hidden > 0 && (
-              <p className="rb-meta">{plural(result.hidden, 'request')} you can't view in Jira {result.hidden === 1 ? 'is' : 'are'} left out of these figures.</p>
+            {result.someHidden && (
+              <p className="rb-meta">Requests you can't view in Jira are left out of these figures.</p>
             )}
           </div>
         )}

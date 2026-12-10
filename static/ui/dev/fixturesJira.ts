@@ -183,8 +183,8 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
     ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined, rule: undefined } : {}),
   });
 });
-const page = (rows: DecisionView[], nextCursor: string | null = null, scanned = 50): Result<DecisionPage> =>
-  ok({ decisions: rows, nextCursor, scanned: nextCursor ? scanned : rows.length });
+const page = (rows: DecisionView[], nextCursor: string | null = null): Result<DecisionPage> =>
+  ok({ decisions: rows, nextCursor, morePages: nextCursor !== null });
 const decisionsBy: Responder = (p) => {
   const rows = ROWS.filter((r) => (!p.result || r.result === p.result) && (!p.policyId || r.cite?.policyId === p.policyId));
   return page(rows, p.result ? null : 'next');
@@ -459,7 +459,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
     after: (root) => click(root, 'Decisions'),
   },
   {
-    ...base, view: 'home', name: 'decisions-hidden-newest', title: 'Decisions, newest all hidden', note: "The newest 200 are all on requests the caller can't view: honest state + Load older.",
+    ...base, view: 'home', name: 'decisions-hidden-newest', title: 'Decisions, newest all hidden', note: "The newest pages are all on requests the caller can't view: no count (security gate 2 L8) + Load older.",
     extension: home(), responses: homeResponses({ listDecisions: page([], 'next') }),
     after: (root) => click(root, 'Decisions'),
   },

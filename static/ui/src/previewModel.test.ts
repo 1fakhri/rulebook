@@ -34,7 +34,7 @@ function fixture() {
 
 const view = (rows: ReplayRowView[], over: Partial<NonNullable<ReplayView['result']>> = {}): Pick<ReplayView, 'result'> => ({
   result: {
-    total: rows.length, blockedBefore: 0, blockedAfter: 0, newlyBlocked: [], newlyAllowed: [], openAffected: [], rows, hidden: 0, failed: [], partial: false,
+    total: rows.length, blockedBefore: 0, blockedAfter: 0, newlyBlocked: [], newlyAllowed: [], openAffected: [], rows, someHidden: false, failed: [], partial: false,
     openAffectedCount: groupRows(rows).openAffected.length, rules: [], notRead: 0, ...over,
   },
 });
@@ -93,6 +93,9 @@ describe('impact preview model', () => {
     const f = headlineFigures(view(read, { partial: true, notRead: 40 }), 30, 'Finance')!;
     expect(f.notRead).toBe(40);
     expect(headlineText(f)).toMatch(new RegExp(`^${newly} of the ${pastRead} requests Rulebook could read \\(40 not read\\) would have been newly blocked by the edit\\.`));
+    // Partial with no visible unread request (L8): the read count is never the total, and no unread count is shown.
+    const noCount = headlineFigures(view(read, { partial: true, notRead: 0 }), 30, 'Finance')!;
+    expect(headlineText(noCount)).toMatch(new RegExp(`^${newly || 'None'} of the ${pastRead} requests Rulebook could read \\(it stopped before the rest\\)`));
     // Not partial: no "not read" figure, whatever the field says.
     expect(headlineFigures(view(read, { notRead: 40 }), 30)!.notRead).toBeUndefined();
     const band = unreadSpan(read, START, END, 40)!;
@@ -207,8 +210,10 @@ describe('impact preview model', () => {
   });
 
   it('reads progress against the approximate count', () => {
-    expect(progressText(62, 140, 'running')).toBe('Replaying 87 of about 140 requests, open ones included…');
-    expect(progressText(0, 1, 'queued')).toBe('Waiting to start · about 1 request, open ones included');
+    // security gate 2 L8: progress only, never a request count
+    expect(progressText(62, 'running')).toBe("Replaying the window's requests, open ones included · 62% done…");
+    expect(progressText(0, 'queued')).toBe("Waiting to start · the window's requests, open ones included");
+    expect(progressText(62, 'running')).not.toMatch(/\d+ (of|requests)/);
   });
 
   it('re-runs the last source on a window change, also a proposed edit while its box is open; caches per source and window', () => {

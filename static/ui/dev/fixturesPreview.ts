@@ -114,7 +114,7 @@ export const DIFF_NOTES: ReplaySentenceView[] = [
 export function started(o: Partial<StartReplayResult> = {}): StartReplayResult {
   const windowDays = o.windowDays ?? 30;
   return {
-    replayId: `sample-replay-${windowDays}`, expected: sampleRows(500, 300, windowDays).length, windowDays, windowStart: iso(NOW - windowDays * DAY), windowEnd: iso(NOW),
+    replayId: `sample-replay-${windowDays}`, windowDays, windowStart: iso(NOW - windowDays * DAY), windowEnd: iso(NOW),
     sentences: DIFF_300, notPreviewed: [], notes: [], ...o,
   };
 }
@@ -127,9 +127,9 @@ export function replayView(o: { status?: ReplayView['status']; progress?: number
   const sum = summary(rows);
   return {
     replayId: st.replayId, status, progress: status === 'done' ? 100 : o.progress ?? 0, windowStart: st.windowStart, windowEnd: st.windowEnd,
-    expected: st.expected, sentences: st.sentences, notPreviewed: st.notPreviewed, notes: st.notes,
+    sentences: st.sentences, notPreviewed: st.notPreviewed, notes: st.notes,
     ...(status === 'done'
-      ? { result: { ...sum, rows, hidden: 0, failed: [], partial: false, elapsedMs: 41_000, openAffectedCount: sum.openAffected.length, rules: rulesAt(to), notRead: 0, ...o.extra } }
+      ? { result: { ...sum, rows, someHidden: false, failed: [], partial: false, elapsedMs: 41_000, openAffectedCount: sum.openAffected.length, rules: rulesAt(to), notRead: 0, ...o.extra } }
       : {}),
     ...o.view,
   };

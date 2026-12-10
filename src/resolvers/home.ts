@@ -577,7 +577,8 @@ async function decisionPage(
   const visible = rows.length ? await deps.visibleIssueKeys(rows.map((d) => d.issueKey)) : new Set<string>();
   const kept = rows.filter((d) => visible.has(d.issueKey));
   const decisions = await decisionViews(deps, kept, policyCiter(deps));
-  return { decisions, scanned: rows.length, nextCursor: rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null };
+  const nextCursor = rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null;
+  return { decisions, morePages: nextCursor !== null, nextCursor };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

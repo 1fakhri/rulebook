@@ -52,8 +52,6 @@ export type ReplayNotPreviewed = { text: string; reason: string };
 
 export type StartReplayResult = {
   replayId: string;
-  /** Requests the window matched when it was counted (approximate). */
-  expected: number;
   windowDays: number;
   windowStart: string;
   windowEnd: string;
@@ -74,7 +72,6 @@ export type ReplayView = {
   progress: number;
   windowStart: string;
   windowEnd: string;
-  expected: number;
   sentences: ReplaySentenceView[];
   notPreviewed: ReplayNotPreviewed[];
   notes: string[];
@@ -96,12 +93,12 @@ export type ReplayView = {
     /** The previewed rules, for RuleSentence (UI gate 2 C-M1: one rule wording; rows add only the outcome clause). */
     rules: { id: string; rule: ReplayRuleWords }[];
     /**
-     * Requests in the window Rulebook couldn't read (partial results; 0 otherwise): the expected count minus the rows
-     * read. UI gate 2 C-M3: "16 of the 100 requests Rulebook could read (40 not read)" and the hatched "not read" band.
+     * Requests Rulebook couldn't read that the caller can view (the visible keys of `failed`; 0 otherwise). Counted over
+     * visible rows only (security gate 2 L8): a run that stopped early may have left more unread, which `partial` says.
      */
     notRead: number;
-    /** Rows left out because the caller can't view those requests. */
-    hidden: number;
+    /** Some rows were left out because the caller can't view those requests (never how many: security gate 2 L8). */
+    someHidden: boolean;
     /** Chunks Rulebook couldn't read (the rest of the result still stands). */
     failed: ReplayFailure[];
     partial: boolean;

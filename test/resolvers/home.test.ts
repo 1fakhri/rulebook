@@ -537,6 +537,9 @@ describe('listDecisions (audit)', () => {
     expect(first.decisions).toHaveLength(25);
     expect(first.decisions[0].issueKey).toBe('PAY-1'); // newest first
     expect(first.nextCursor).not.toBeNull();
+    // security gate 2 L8: a "more pages" flag, never how many rows (visible or not) were looked at
+    expect(first.morePages).toBe(true);
+    expect(first).not.toHaveProperty('scanned');
 
     const second = await listDecisions({ cursor: first.nextCursor }, CONTEXT, deps);
     expect(searches).toHaveLength(2);
@@ -604,7 +607,7 @@ describe('listDecisions (audit)', () => {
 
   it('nothing to show makes no search; a forged cursor is refused', async () => {
     const { deps, searches } = await setup();
-    expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], scanned: 0, nextCursor: null });
+    expect(await listDecisions({}, CONTEXT, deps)).toEqual({ decisions: [], morePages: false, nextCursor: null });
     expect(searches).toEqual([]);
     await expect(listDecisions({ cursor: 'not-a-cursor' }, CONTEXT, deps)).rejects.toThrow(HomeInputError);
   });

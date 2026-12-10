@@ -148,8 +148,8 @@ export type PolicyRules = { policyId: string; rules: PolicyRuleView[] };
 
 export type DecisionPage = {
   decisions: DecisionView[];
-  /** How many logged decisions this page looked at, before rows on issues the caller can't view were dropped. */
-  scanned: number;
+  /** More (older) pages follow (security gate 2 L8: never how many rows were looked at). */
+  morePages: boolean;
   /** Pass back as `cursor` for the next page; null at the end. */
   nextCursor: string | null;
 };

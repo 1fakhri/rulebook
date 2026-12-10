@@ -156,7 +156,7 @@ describe('startReplay', () => {
     expect(await repo.reserveLimit(`replay:user:${LEAD}`, w)).toBe(1);
     // a window of exactly 1000 is fine
     const ok = await setup({ count: 1000, open: 0 });
-    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, ok.deps)).resolves.toMatchObject({ expected: 1000 });
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, ok.deps)).resolves.toMatchObject({ windowDays: 30 });
     expect(await repo.getReplay('x')).toBeNull();
   });
 
@@ -165,7 +165,9 @@ describe('startReplay', () => {
     const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
     expect(order).toEqual(['editPage', 'projectAdmin', 'guarded:read', 'count', 'count', 'count', 'guarded:replay', 'push']); // L7
     expect(pushed).toEqual([out.replayId]);
-    expect(out).toMatchObject({ expected: 145, windowDays: 30, windowEnd: NOW, windowStart: '2026-11-07T10:00:00.000Z' });
+    expect(out).toMatchObject({ windowDays: 30, windowEnd: NOW, windowStart: '2026-11-07T10:00:00.000Z' });
+    // security gate 2 L8: the window count (made as the app, over issues the caller may not view) is never returned
+    expect(out).not.toHaveProperty('expected');
     expect(out.sentences).toEqual([
       expect.objectContaining({ kind: 'changed', preview: 'previewed', after: expect.stringContaining('$300') }),
     ]);
@@ -386,7 +388,9 @@ describe('getReplay', () => {
     await expect(getReplay({ replayId }, { accountId: 'acc-other' }, deps)).rejects.toThrow(AuthzError);
     await expect(getReplay({ replayId: 'no-such-replay' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
     await expect(getReplay({ replayId: '../x' }, CONTEXT, deps)).rejects.toThrow(AuthzError);
-    await expect(getReplay({ replayId }, CONTEXT, deps)).resolves.toMatchObject({ replayId, status: 'queued', progress: 0, expected: 145 });
+    const queued = await getReplay({ replayId }, CONTEXT, deps);
+    expect(queued).toMatchObject({ replayId, status: 'queued', progress: 0 });
+    expect(queued).not.toHaveProperty('expected'); // L8
     // ... and only while they can still view the policy page (the replay quotes its sentences)
     deps.canViewPage = async () => false;
     await expect(getReplay({ replayId }, CONTEXT, deps)).rejects.toThrow(AuthzError);
@@ -411,10 +415,14 @@ describe('getReplay', () => {
     expect(view.result!.rows.map((r) => r.key)).not.toContain('RFS-2');
     expect(view.result!.rows.map((r) => r.key)).not.toContain('RFS-104');
     expect(view.result).toMatchObject({
-      total: 119, hidden: 2, blockedBefore: 1, blockedAfter: 1, newlyBlocked: ['RFS-1'], newlyAllowed: ['RFS-3'], openAffected: ['RFS-200'],
+      total: 119, someHidden: true, blockedBefore: 1, blockedAfter: 1, newlyBlocked: ['RFS-1'], newlyAllowed: ['RFS-3'], openAffected: ['RFS-200'],
       partial: true, elapsedMs: 4200,
     });
     expect(view.result!.failed).toEqual([{ keys: ['RFS-300'], reason: "Jira didn't answer for these requests (HTTP 500)." }]);
+    // L8: counts over the rows the caller can view only: no hidden count, and "not read" counts visible unread keys
+    expect(view.result).not.toHaveProperty('hidden');
+    const visibleUnread = view.result!.failed.flatMap((f) => f.keys).length;
+    expect(view.result!.notRead).toBe(visibleUnread);
   });
 
   it('reports a queued or running replay silent for over 16 minutes as failed (without changing it)', async () => {

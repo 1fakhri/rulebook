@@ -123,7 +123,7 @@ function reusedResult(prior: Replay, now: number): StartReplayResult | null {
   // A replay from before Task 14 can't be staged (no previewed text): start a new one instead of reusing it.
   if (!Array.isArray(i.draftSentences)) return null;
   return {
-    replayId: prior.id, expected: i.expected ?? 0, windowDays: i.windowDays, windowStart: prior.windowStart, windowEnd: prior.windowEnd,
+    replayId: prior.id, windowDays: i.windowDays, windowStart: prior.windowStart, windowEnd: prior.windowEnd,
     sentences: i.sentences ?? [], notPreviewed: i.notPreviewed ?? [], notes: i.notes ?? [], reused: true,
   };
 }
@@ -183,9 +183,9 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
       sentences: plan.sentences, notPreviewed: plan.notPreviewed,
       draftSentences: sentences.map((x) => ({ id: x.id, index: x.index, text: x.text })),
     };
-    return { plan, replayInput, expected, windowStart, windowEnd, notes };
+    return { plan, replayInput, windowStart, windowEnd, notes };
   });
-  const { plan, replayInput, expected, windowStart, windowEnd, notes } = prepared;
+  const { plan, replayInput, windowStart, windowEnd, notes } = prepared;
 
   // The 'replay' point (the costly step is the consumer run) is reserved before storing and pushing; a push the queue
   // refuses is refunded (the run never started).
@@ -205,7 +205,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
     return replayId;
   });
   if (started === REFUSED) throw new EditorInputError(START_FAILED);
-  return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed, notes };
+  return { replayId, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed, notes };
 }
 
 /** The keys the caller can view: one check per 50 keys, a few at a time. A failing check hides its keys (fail closed). */
@@ -240,7 +240,6 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
     progress: replay.progress,
     windowStart: replay.windowStart,
     windowEnd: replay.windowEnd,
-    expected: stored.expected ?? 0,
     sentences: stored.sentences ?? [],
     notPreviewed: stored.notPreviewed ?? [],
     notes: stored.notes ?? [],
@@ -263,10 +262,10 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
   view.result = {
     ...summarize(shown),
     rows: shown,
-    hidden: rows.length - shown.length,
+    someHidden: shown.length < rows.length || failed.some((f, i) => f.keys.length < failedIn[i].keys.length),
     openAffectedCount: storedOpenAffected(result).length,
     rules: (Array.isArray(stored.newRules) ? stored.newRules : []).map((r) => ({ id: r.id, rule: ruleWordsOf(r) as ReplayRuleWords })),
-    notRead: result.partial === true ? Math.max(0, (stored.expected ?? 0) - rows.length) : 0,
+    notRead: result.partial === true ? failed.reduce((n, f) => n + f.keys.length, 0) : 0,
     failed,
     partial: result.partial === true,
     ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),

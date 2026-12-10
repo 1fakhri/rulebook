@@ -102,27 +102,23 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
   const [more, setMore] = useState(false);
   /** A failed "Load more" keeps the rows already shown; the error sits where the button was. */
   const [moreError, setMoreError] = useState<string | null>(null);
-  /** Logged decisions looked at so far (visible or not): the honest "newest N" of the empty state. */
-  const [scanned, setScanned] = useState(0);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const seq = useRef(0);
 
   /** One page, then up to AUTO_PAGES more while a page holds nothing the caller can view. */
   const fetchFrom = useCallback(
-    async (f: Filter, start: string | undefined, id: number): Promise<{ rows: DecisionView[]; cursor: string | null; scanned: number } | string> => {
+    async (f: Filter, start: string | undefined, id: number): Promise<{ rows: DecisionView[]; cursor: string | null } | string> => {
       let next: string | undefined = start;
       const got: DecisionView[] = [];
-      let scanned = 0;
       for (let i = 0; i <= AUTO_PAGES; i++) {
         const res = await safe(api.listDecisions(toInput(f, next)));
-        if (id !== seq.current) return { rows: [], cursor: null, scanned: 0 };
+        if (id !== seq.current) return { rows: [], cursor: null };
         if (!res.ok) return res.error;
         got.push(...res.data.decisions);
-        scanned += res.data.scanned ?? 0;
         next = res.data.nextCursor ?? undefined;
         if (got.length > 0 || !next) break;
       }
-      return { rows: got, cursor: next ?? null, scanned };
+      return { rows: got, cursor: next ?? null };
     },
     [safe],
   );
@@ -138,7 +134,6 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
     else {
       setRows(out.rows);
       setCursor(out.cursor);
-      setScanned(out.scanned);
     }
   }, [fetchFrom]);
 
@@ -158,7 +153,6 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
     else {
       setRows((r) => [...(r ?? []), ...out.rows]);
       setCursor(out.cursor);
-      setScanned((n) => n + out.scanned);
     }
   };
 
@@ -226,7 +220,7 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
       ) : rows.length === 0 && cursor ? (
         <div className="rb-empty rb-stack-100">
           <Heading size="small" as="h3">
-            No decisions on requests you can view in the newest {scanned.toLocaleString('en-US')}
+            No recent decisions on requests you can view
           </Heading>
           <p className="rb-p">Older decisions may include requests you can view. Load older decisions to keep looking.</p>
           {moreError ? (

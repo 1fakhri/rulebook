@@ -63,8 +63,10 @@ export type HeadlineFigures = {
   windowDays: number;
   /** The approval group the edit's rules require, when there is exactly one. */
   group?: string;
-  /** Requests Rulebook couldn't read (partial results): the headline then counts only the ones it read. */
+  /** Requests Rulebook couldn't read that the caller can view (partial results): the headline then counts only the ones it read. */
   notRead?: number;
+  /** A partial result (some requests not read, possibly ones the caller can't view): never the read count as the total. */
+  partial?: boolean;
 };
 
 /** A headline piece: plain text, or a figure (bold, counted up). */
@@ -86,6 +88,7 @@ export function headlineFigures(view: Pick<ReplayView, 'result'>, windowDays: nu
     windowDays,
     ...(group ? { group } : {}),
     ...(notRead > 0 ? { notRead } : {}),
+    ...(view.result.partial ? { partial: true } : {}),
   };
 }
 
@@ -106,6 +109,10 @@ export function headlineParts(f: HeadlineFigures): HeadlinePart[] {
     // UI gate 2 C-M3: never the read count as the window total.
     parts.push(f.newlyBlocked === 0 ? 'None' : { figure: f.newlyBlocked });
     parts.push(' of the ', { figure: f.pastTotal }, ` ${req(f.pastTotal)} Rulebook could read (`, { figure: f.notRead }, ' not read) would have been newly blocked by the edit.');
+  } else if (f.partial) {
+    // Security gate 2 L8: no count of the requests not read (it would include requests the caller can't view).
+    parts.push(f.newlyBlocked === 0 ? 'None' : { figure: f.newlyBlocked });
+    parts.push(' of the ', { figure: f.pastTotal }, ` ${req(f.pastTotal)} Rulebook could read (it stopped before the rest) would have been newly blocked by the edit.`);
   } else if (f.pastTotal === 0) {
     parts.push(`No requests went through in the last ${f.windowDays} days.`);
   } else {
@@ -361,12 +368,14 @@ export function outcomeCounts(rows: ReplayRowView[]): Record<Outcome, number> {
   return out;
 }
 
-/** "Replaying 87 of about 140 requests…": the progress percent read against the approximate window count. */
-export function progressText(progress: number, expected: number, status: ReplayView['status']): string {
-  // "open ones included": the count covers open requests too, so it is more than the window's total (C-m)
-  if (status === 'queued') return `Waiting to start · about ${expected.toLocaleString('en-US')} ${req(expected)}, open ones included`;
-  const done = Math.min(expected, Math.round((Math.max(0, Math.min(100, progress)) / 100) * expected));
-  return `Replaying ${done.toLocaleString('en-US')} of about ${expected.toLocaleString('en-US')} ${req(expected)}, open ones included…`;
+/**
+ * "Replaying the window's requests · 62% done…". No request count: the window is counted as the app, over requests the
+ * caller may not be able to view (security gate 2 L8).
+ */
+export function progressText(progress: number, status: ReplayView['status']): string {
+  if (status === 'queued') return "Waiting to start · the window's requests, open ones included";
+  const pct = Math.round(Math.max(0, Math.min(100, progress)));
+  return `Replaying the window's requests, open ones included · ${pct}% done…`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
