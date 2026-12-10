@@ -10,7 +10,7 @@ import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { adminProjects, enforcementOf } from './enforcement';
 import { LimitError, REFUSED, charged } from '../security/limits';
 import {
-  MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type StoredDecision, type StoredRule,
+  MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type PolicyVersion, type StoredDecision, type StoredRule,
 } from '../store/repo';
 import type { Result } from './editorTypes';
 import type {
@@ -154,12 +154,12 @@ export function precheckClause(o: Pick<Outcome, 'result' | 'reason'>, rule: { re
  * retired versions); names come from the evidence, else one user lookup as the caller.
  */
 async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: ReturnType<typeof policyCiter>): Promise<DecisionView[]> {
-  const rulesByPolicy = new Map<string, Promise<StoredRule[]>>();
+  // The rules of every policy on the page: one set query (security gate 2 M1(b)).
+  const policyIds = [...new Set(rows.filter((d) => d.policyId && d.ruleId).map((d) => d.policyId!))];
+  const allRules = policyIds.length ? await deps.repo.listRulesForPolicies(policyIds).catch(() => [] as StoredRule[]) : [];
   const ruleOf = async (d: StoredDecision): Promise<StoredRule | undefined> => {
     if (!d.policyId || !d.ruleId) return undefined;
-    if (!rulesByPolicy.has(d.policyId)) rulesByPolicy.set(d.policyId, deps.repo.listRules(d.policyId).catch(() => []));
-    const list = await rulesByPolicy.get(d.policyId)!;
-    return list.find((r) => r.id === d.ruleId && (d.ruleVersion === undefined || r.version === d.ruleVersion));
+    return allRules.find((r) => r.policyId === d.policyId && r.id === d.ruleId && (d.ruleVersion === undefined || r.version === d.ruleVersion));
   };
   const ids = new Set<string>();
   for (const d of rows) {
@@ -377,13 +377,15 @@ async function notCheckedCount(deps: HomeDeps, since: string, visiblePolicyIds: 
   return new Set(rows.filter((d) => visible.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size;
 }
 
-/** Sentences of the shown version (in force, else the latest draft) cited by that version's rules, of all its sentences. */
-async function coverageOf(
-  deps: HomeDeps, policyId: string, s: { activeVersion?: number | null; latestVersion?: number | null } | undefined,
-): Promise<{ mapped: number; total: number }> {
-  const version = s?.activeVersion ?? s?.latestVersion;
+/** The version a policy row shows: the one in force, else the latest draft. */
+const shownVersionOf = (s: { activeVersion?: number | null; latestVersion?: number | null } | undefined) => s?.activeVersion ?? s?.latestVersion ?? null;
+
+/** Sentences of the shown version cited by that version's rules, of all its sentences (pure: the reads are batched). */
+function coverageFrom(
+  v: PolicyVersion | undefined, rules: StoredRule[], s: { activeVersion?: number | null; latestVersion?: number | null } | undefined,
+): { mapped: number; total: number } {
+  const version = shownVersionOf(s);
   if (!version) return { mapped: 0, total: 0 };
-  const [v, rules] = await Promise.all([deps.repo.getVersion(policyId, version), deps.repo.listRules(policyId)]);
   const ids = new Set((v?.sentences ?? []).map((x) => (x && typeof x === 'object' ? (x as { id?: unknown }).id : undefined)).filter((x): x is string => typeof x === 'string'));
   const inForce = s?.activeVersion === version;
   const mapped = new Set<string>();
@@ -407,12 +409,14 @@ async function focusOf(deps: HomeDeps, ruleId: string, visible: Set<string>): Pr
  * For the in-force policies of projects the caller administers (at most 5 projects, asked as the caller): whether the
  * workflow runs Rulebook's check on each transition its rules in force name. One 'read' point; never fails the list.
  */
-async function policyEnforcement(deps: HomeDeps, caller: ReturnType<typeof callerFrom>, policies: Policy[], inForce: (p: Policy) => boolean) {
+async function policyEnforcement(
+  deps: HomeDeps, caller: ReturnType<typeof callerFrom>, policies: Policy[], inForce: (p: Policy) => boolean, rulesBy: Map<string, StoredRule[]>,
+) {
   const candidates = policies.filter((p) => p.projectKey && inForce(p));
   if (!candidates.length || !deps.getWorkflowTransitions) return new Map<string, PolicyRow['enforcement']>();
   const admin = await adminProjects(deps, caller, candidates.map((p) => p.projectKey!));
   const mine = candidates.filter((p) => admin.has(p.projectKey!));
-  const rulesOf = new Map(await Promise.all(mine.map(async (p) => [p.id, await deps.repo.listRules(p.id, 'active')] as const)));
+  const rulesOf = new Map(mine.map((p) => [p.id, (rulesBy.get(p.id) ?? []).filter((r) => r.status === 'active')] as const));
   const byProject = new Map<string, { id: string; name: string }[]>();
   for (const p of mine) {
     const list = byProject.get(p.projectKey!) ?? [];
@@ -451,9 +455,25 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
     console.warn(`home: not-checked count unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 
-  const [coverage, enforcement] = await Promise.all([
-    Promise.all(visible.map((p) => coverageOf(deps, p.id, stats[p.id]).catch(() => ({ mapped: 0, total: 0 })))),
-    policyEnforcement(deps, caller, visible, (p) => (stats[p.id]?.activeRules ?? 0) > 0).catch((e) => {
+  // Rules and shown versions of every listed policy: one set query each, never one per policy (security gate 2 M1(b)).
+  const rulesBy = new Map<string, StoredRule[]>();
+  const versionsBy = new Map<string, PolicyVersion>();
+  try {
+    const keys = visible.flatMap((p) => {
+      const v = shownVersionOf(stats[p.id]);
+      return v ? [{ policyId: p.id, version: v }] : [];
+    });
+    const [rules, versions] = visible.length
+      ? await Promise.all([deps.repo.listRulesForPolicies(visible.map((p) => p.id)), keys.length ? deps.repo.getVersions(keys) : []])
+      : [[], []];
+    for (const r of rules) rulesBy.set(r.policyId, [...(rulesBy.get(r.policyId) ?? []), r]);
+    for (const v of versions) versionsBy.set(v.policyId, v);
+  } catch (e) {
+    console.warn(`home: coverage unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
+  }
+  const coverage = visible.map((p) => coverageFrom(versionsBy.get(p.id), rulesBy.get(p.id) ?? [], stats[p.id]));
+  const [enforcement] = await Promise.all([
+    policyEnforcement(deps, caller, visible, (p) => (stats[p.id]?.activeRules ?? 0) > 0, rulesBy).catch((e) => {
       if (isConsentError(e)) throw e;
       return new Map<string, PolicyRow['enforcement']>();
     }),

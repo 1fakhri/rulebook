@@ -109,6 +109,15 @@ function toStaging(r: Row): Staging {
   };
 }
 
+function toVersion(r: Row): PolicyVersion {
+  return {
+    id: r.id, policyId: r.policy_id, version: Number(r.version), pageVersion: Number(r.page_version),
+    sentences: parse(r.sentences_json) ?? [], publishedAt: r.published_at,
+    ...(r.needs_human_json != null ? { needsHuman: parse(r.needs_human_json) ?? [] } : {}),
+    ...(r.source === 'rovo' || r.source === 'fallback' ? { source: r.source as 'rovo' | 'fallback' } : {}),
+  };
+}
+
 export class SqlRepo implements Repo {
   constructor(private now: Clock = () => new Date()) {}
 
@@ -161,13 +170,25 @@ export class SqlRepo implements Repo {
   async getVersion(policyId: string, version: number) {
     const rows = await q('SELECT * FROM policy_versions WHERE policy_id = ? AND version = ? LIMIT 1', policyId, version);
     const r = rows[0];
-    if (!r) return null;
-    return {
-      id: r.id, policyId: r.policy_id, version: Number(r.version), pageVersion: Number(r.page_version),
-      sentences: parse(r.sentences_json) ?? [], publishedAt: r.published_at,
-      ...(r.needs_human_json != null ? { needsHuman: parse(r.needs_human_json) ?? [] } : {}),
-      ...(r.source === 'rovo' || r.source === 'fallback' ? { source: r.source as 'rovo' | 'fallback' } : {}),
-    };
+    return r ? toVersion(r) : null;
+  }
+
+  async getVersions(keys: { policyId: string; version: number }[]): Promise<PolicyVersion[]> {
+    const list = keys.slice(0, MAX_POLICIES_QUERY);
+    if (list.length === 0) return [];
+    const where = list.map(() => '(policy_id = ? AND version = ?)').join(' OR ');
+    const rows = await q(`SELECT * FROM policy_versions WHERE ${where}`, ...list.flatMap((k) => [k.policyId, k.version]));
+    return rows.map(toVersion);
+  }
+
+  async listRulesForPolicies(policyIds: string[], status?: RuleStatus) {
+    const ids = [...new Set(policyIds)].slice(0, MAX_POLICIES_QUERY);
+    if (ids.length === 0) return [];
+    const marks = ids.map(() => '?').join(', ');
+    const rows = status
+      ? await q(`SELECT * FROM rules WHERE policy_id IN (${marks}) AND status = ? ORDER BY policy_id, version, id`, ...ids, status)
+      : await q(`SELECT * FROM rules WHERE policy_id IN (${marks}) ORDER BY policy_id, version, id`, ...ids);
+    return rows.map(toRule);
   }
 
   async saveVersion(v: PolicyVersion) {

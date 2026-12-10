@@ -85,6 +85,16 @@ export class MemoryRepo implements Repo {
       .filter((r) => r.policyId === policyId && (!status || r.status === status))
       .sort((a, b) => a.version - b.version || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
+  async listRulesForPolicies(policyIds: string[], status?: RuleStatus): Promise<StoredRule[]> {
+    const ids = new Set(policyIds.slice(0, MAX_POLICIES_QUERY));
+    const out: StoredRule[] = [];
+    for (const id of [...ids].sort()) out.push(...(await this.listRules(id, status)));
+    return out;
+  }
+  async getVersions(keys: { policyId: string; version: number }[]): Promise<PolicyVersion[]> {
+    const want = new Set(keys.slice(0, MAX_POLICIES_QUERY).map((k) => `${k.policyId}|${k.version}`));
+    return this.versions.filter((v) => want.has(`${v.policyId}|${v.version}`)).map((v) => clone(v));
+  }
   async listActiveRulesForProject(projectKey: string): Promise<ActiveRules> {
     const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     const rules: StoredRule[] = [];

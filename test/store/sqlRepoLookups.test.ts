@@ -400,3 +400,29 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(executed[0].params).toEqual(['2026-12-05T10:00:00.000Z']);
   });
 });
+
+describe('SqlRepo set queries (security gate 2 M1(b))', () => {
+  it('listRulesForPolicies is one IN (...) statement with bound ids; none asks nothing', async () => {
+    const repo = new SqlRepo();
+    expect(await repo.listRulesForPolicies([])).toEqual([]);
+    expect(executed).toHaveLength(0);
+    const ids = ['p1', 'p2', "p3'; DROP TABLE rules; --"];
+    selectRows = [ruleRow('r1', 'PAY', 'p1'), ruleRow('r2', 'PAY', 'p2')];
+    const rules = await repo.listRulesForPolicies([...ids, 'p1'], 'active');
+    expect(rules.map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(executed).toHaveLength(1);
+    expect(executed[0].query).toBe(`SELECT * FROM rules WHERE policy_id IN (${ids.map(() => '?').join(', ')}) AND status = ? ORDER BY policy_id, version, id`);
+    expect(executed[0].params).toEqual([...ids, 'active']);
+  });
+
+  it('getVersions is one statement over (policy, version) pairs with bound values', async () => {
+    const repo = new SqlRepo();
+    expect(await repo.getVersions([])).toEqual([]);
+    const keys = [{ policyId: 'p1', version: 2 }, { policyId: 'p2', version: 1 }];
+    selectRows = [{ id: 'v', policy_id: 'p1', version: 2, page_version: 7, sentences_json: '[]', published_at: 'x', needs_human_json: null, source: 'rovo' }];
+    expect(await repo.getVersions(keys)).toEqual([{ id: 'v', policyId: 'p1', version: 2, pageVersion: 7, sentences: [], publishedAt: 'x', source: 'rovo' }]);
+    expect(executed).toHaveLength(1);
+    expect(executed[0].query).toBe('SELECT * FROM policy_versions WHERE (policy_id = ? AND version = ?) OR (policy_id = ? AND version = ?)');
+    expect(executed[0].params).toEqual(['p1', 2, 'p2', 1]);
+  });
+});

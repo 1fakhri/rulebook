@@ -206,6 +206,13 @@ export interface Repo {
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
   /**
+   * Rules of several policies in ONE statement (`policy_id IN (...)`, security gate 2 M1(b)), ordered by policy id,
+   * version, id. At most MAX_POLICIES_QUERY ids; [] for none.
+   */
+  listRulesForPolicies(policyIds: string[], status?: RuleStatus): Promise<StoredRule[]>;
+  /** Several (policy, version) rows in ONE statement (security gate 2 M1(b)); missing ones are absent. */
+  getVersions(keys: { policyId: string; version: number }[]): Promise<PolicyVersion[]>;
+  /**
    * Active rules of every policy whose scope.projectKey is `projectKey`, ordered by policy id, version, id.
    * Rows that fail to parse never throw: they are returned in `invalid` when their raw projectKey is this
    * project or can't be read, so one bad row can't disable the others.

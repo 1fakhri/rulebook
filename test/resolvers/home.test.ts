@@ -611,6 +611,30 @@ describe('decision wording (one rule sentence + an outcome clause)', () => {
     const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
     expect(row.coverage).toEqual({ mapped: 1, total: SENTENCES.length });
   });
+
+  it('coverage and enforcement read rules and versions with one set query each, however many policies (gate 2 M1(b))', async () => {
+    const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
+    const count = async (n: number) => {
+      const { deps, mem, calls } = await setup();
+      for (let i = 0; i < n; i++) {
+        const p = { ...VISIBLE_POLICY, id: `policy-extra-${i}`, pageId: String(3000 + i), title: `Extra ${i}` };
+        await mem.upsertPolicy(p);
+        await mem.saveVersion({ id: `${p.id}-v1`, policyId: p.id, version: 1, pageVersion: 3, sentences: SENTENCES, publishedAt: daysAgo(40) });
+        await mem.saveRules([{ ...R1, id: `rule-extra-${i}`, policyId: p.id }]);
+      }
+      Object.assign(deps, { appId: APP, getWorkflowTransitions: async () => [], canViewPage: async (id: string) => id !== HIDDEN.pageId });
+      const out = await listPolicies({}, CONTEXT, deps);
+      expect(out.policies).toHaveLength(n + 1);
+      for (const row of out.policies) expect(row.coverage).toEqual({ mapped: 1, total: SENTENCES.length });
+      return calls;
+    };
+    const one = await count(0);
+    const many = await count(8);
+    expect(many.length).toBe(one.length);
+    expect(many.filter((c) => c === 'getVersion' || c === 'listRules')).toEqual([]);
+    expect(many.filter((c) => c === 'getVersions')).toHaveLength(1);
+    expect(many.filter((c) => c === 'listRulesForPolicies')).toHaveLength(1);
+  });
 });
 
 describe('homeResolver', () => {
