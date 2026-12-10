@@ -1,5 +1,5 @@
 import { describeConditions, evaluateRule, type EvalResult } from '../domain/evaluate';
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, requirementWords } from '../domain/ruleWords';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../domain/ruleWords';
 import { buildEvidence, type BuiltEvidence } from '../domain/evidence';
 import { inTypeScope } from '../domain/scope';
 import type { Evidence, Rule } from '../domain/rules';
@@ -23,10 +23,13 @@ import type { ActiveRules, Decision, DecisionEvidence, InvalidRuleRow, Repo, Sto
  * transition are known (the store listed rules for this project and destination status) on anything outside our
  * code: a platform call that throws (PlatformError of any status incl. 429/5xx, Forge fetch/rate-limit errors,
  * network errors) and the time guard. An attacker can cause those (security review M1), so they never allow.
- * Fails OPEN (allows, logs `not_checked`) only on our own errors and before any rule is known: the first store
- * read (prepare, listActiveRulesForProject) failing or timing out, an invalid rule row (that rule only), an
- * evaluator throw (that rule only), other errors of our code, a rule field that doesn't exist on the issue
- * (configuration), a payload without a destination status.
+ * Fails CLOSED with STORE_RETRY_MESSAGE (logs `indeterminate` when logging works) when the first store read
+ * (prepare, listActiveRulesForProject) fails with a platform or Forge SQL error, a throttle (429) or the time guard:
+ * the validator runs only on transitions an admin chose to govern, and an attacker who can load the store must not
+ * turn enforcement off (security gate 2 M1(c), re-ruling gate 1 M1).
+ * Fails OPEN (allows, logs `not_checked`) only on our own code errors: anything thrown that isn't a platform or SQL
+ * error (on the first store read too), an invalid rule row (that rule only), an evaluator throw (that rule only), a
+ * rule field that doesn't exist on the issue (configuration), a payload without a destination status.
  *
  * The result is decided first; decision writes are best-effort afterwards and never change it (a failing or slow
  * logDecision still returns the computed refusal).
@@ -83,6 +86,8 @@ export const PAGE_CHECK_MS = 3_000;
 /** What a governing policy is called when the user can't view its page: no title. */
 export const HIDDEN_POLICY = 'A Rulebook policy';
 export const RETRY_TAIL = "can't be checked right now. Retry in a minute.";
+/** The refusal when Rulebook can't read its own rules (no rule known yet, so no policy to name). */
+export const STORE_RETRY_MESSAGE = "Rulebook can't check this right now. Try again in a moment.";
 
 export class ValidatorTimeoutError extends Error {
   constructor() {
@@ -114,6 +119,21 @@ const PLATFORM_ERROR_NAMES = new Set([
   'PlatformError', 'ValidatorTimeoutError', 'FetchError', 'HttpError', 'ProxyRequestError', 'ApiNotReadyError',
   'TooManyRequestsError', 'RateLimitError',
 ]);
+/** Errors raised by @forge/sql: ForgeSQLError and its subclasses (ForgeSQLAPIError, migration errors) keep this name. */
+const SQL_ERROR_NAMES = new Set(['ForgeSQLError', 'ForgeSQLAPIError', 'MigrationExecutionError', 'MigrationCheckPointError']);
+
+/** A throttle answer, whatever the class: `status` (PlatformError, fetch errors) or `responseDetails.status` (Forge SQL). */
+function isThrottle(e: unknown): boolean {
+  if (!isObj(e) && !(e instanceof Error)) return false;
+  const o = e as { status?: unknown; responseDetails?: { status?: unknown } };
+  return o.status === 429 || o.responseDetails?.status === 429;
+}
+
+/** A failure of the first store read that isn't our code: the platform, Forge SQL, a throttle, or the time guard. */
+export function isStoreFailure(e: unknown): boolean {
+  if (e instanceof ValidatorTimeoutError || isThrottle(e)) return true;
+  return e instanceof Error && (PLATFORM_ERROR_NAMES.has(e.name) || SQL_ERROR_NAMES.has(e.name));
+}
 
 /**
  * A transition-screen value overlaid on a stored field. Jira sends options/users sometimes as id-only objects:
@@ -451,7 +471,7 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
   const actorAccountId = payload.user?.accountId || undefined;
   const timeoutMs = deps.timeoutMs ?? VALIDATOR_TIMEOUT_MS;
   const logMs = deps.logTimeoutMs ?? FAIL_OPEN_LOG_MS;
-  const state = { scoped: [] as RuleRef[], invalid: [] as RuleRef[], pending: [] as StoredRule[] };
+  const state = { storeRead: false, scoped: [] as RuleRef[], invalid: [] as RuleRef[], pending: [] as StoredRule[] };
   const msgCtx: MessageCtx = { actor: actorAccountId, views: new Map() };
 
   const decision = (o: { ref?: RuleRef; result: Outcome['result']; reason: string; ev?: DecisionEvidence }): Decision => ({
@@ -527,12 +547,13 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
   const allow = (decisions: Decision[] = []): Computed => ({ more: 0, decisions });
 
   const run = async (): Promise<Computed> => {
-    await deps.prepare?.();
-
     // 1. Scope from the store and the payload, before any Jira call. The key prefix is the project key;
     //    it is confirmed against the stored issue in checkIssueAgainstRules.
     const projectKey = key.slice(0, dash);
+    state.storeRead = true;
+    await deps.prepare?.();
     const listed = await deps.repo.listActiveRulesForProject(projectKey);
+    state.storeRead = false;
     const invalidHere = listed.invalid.filter((i) => i.projectKey === projectKey);
     state.invalid = invalidHere.map(refOf);
     if (listed.rules.length === 0 && invalidHere.length === 0) return allow();
@@ -589,7 +610,14 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
       return { result: false, errorMessage };
     }
 
-    // Our own code errors, and anything before a rule is known (first store read): fail open.
+    // The first store read failed outside our code (platform, Forge SQL, throttle, time guard): refuse (M1(c)).
+    if (state.storeRead && isStoreFailure(e)) {
+      await writeAll([decision({ result: 'indeterminate', reason: NOT_CHECKED_STORE })], budget);
+      console.warn(`validator: refused ${key}, can't read the rules right now (${cls})`);
+      return { result: false, errorMessage: STORE_RETRY_MESSAGE };
+    }
+
+    // Our own code errors: fail open.
     const reason = NOT_CHECKED_INTERNAL;
     const targets: (RuleRef | undefined)[] = state.scoped.length ? state.scoped : [undefined];
     await writeAll(targets.map((ref) => decision({ ref, result: 'not_checked', reason })), budget);

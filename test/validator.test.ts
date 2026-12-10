@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Rule } from '../src/domain/rules';
 import { describeConditions, evaluateRule } from '../src/domain/evaluate';
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, requirementWords } from '../src/domain/ruleWords';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../src/domain/ruleWords';
 import { splitSentences } from '../src/domain/sentences';
 import type { JiraIssue } from '../src/platform/jira';
 import type { JsmApprovals } from '../src/platform/jsm';
 import { PlatformError } from '../src/platform/http';
 import { MemoryRepo } from '../src/store/memoryRepo';
 import type { Policy, StoredDecision } from '../src/store/repo';
-import { HIDDEN_POLICY, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
+import { HIDDEN_POLICY, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
 import { AMOUNT_RULE, POLICY_XHTML } from './fixtures/policies';
 
 const NOW = '2026-07-10T12:00:00.000Z';
@@ -303,20 +303,62 @@ describe('validator on the governed transition', () => {
     expect((await decisions()).map((d) => `${d.ruleId}:${d.result}`)).toEqual([`${RULE.id}:indeterminate`]);
   });
 
-  it('a failing first store read (before any rule is known) fails open', async () => {
-    const { deps, repo, decisions } = await setup();
-    repo.listActiveRulesForProject = async () => { throw new Error('sql unavailable'); };
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-    expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL })]);
-    const b = await setup();
-    b.repo.listActiveRulesForProject = async () => { throw new PlatformError(500, 'sql'); };
-    expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
-  });
+  describe('the first store read (security gate 2 M1(c): the validator runs only on transitions an admin governs)', () => {
+    class ForgeSQLError extends Error {
+      constructor(message: string, public responseDetails?: { status: number }) {
+        super(message);
+        this.name = 'ForgeSQLError'; // what @forge/sql's ForgeSQLError and ForgeSQLAPIError carry
+      }
+    }
+    const storeFailures: [string, () => Promise<never>][] = [
+      ['a Forge SQL error', async () => { throw new ForgeSQLError('sql unavailable', { status: 500 }); }],
+      ['a Forge SQL throttle (429)', async () => { throw new ForgeSQLError('Too many requests', { status: 429 }); }],
+      ['a platform error', async () => { throw new PlatformError(503, 'sql'); }],
+      ['a 429 of any class', async () => { throw Object.assign(new Error('rate limited'), { status: 429 }); }],
+      ['a Forge fetch error', async () => { throw Object.assign(new Error('socket hang up'), { name: 'FetchError' }); }],
+    ];
+    for (const [what, fail] of storeFailures) {
+      it(`${what} on the rule read refuses with the store retry message and logs indeterminate`, async () => {
+        const { deps, repo, decisions } = await setup();
+        repo.listActiveRulesForProject = fail;
+        expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+        expect(await decisions()).toEqual([expect.objectContaining({ issueKey: 'PAY-1', result: 'indeterminate', reason: NOT_CHECKED_STORE })]);
+      });
+    }
 
-  it('the time guard during the first store read fails open', async () => {
-    const { deps, repo } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20 } });
-    repo.listActiveRulesForProject = () => new Promise(() => {});
-    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    it('a failing schema check (prepare) refuses the same way', async () => {
+      const { deps, decisions } = await setup({ deps: { prepare: async () => { throw new ForgeSQLError('Failed to execute migration'); } } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+      expect((await decisions())[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_STORE });
+    });
+
+    it('the time guard during the first store read refuses', async () => {
+      const { deps, repo } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20 } });
+      repo.listActiveRulesForProject = () => new Promise(() => {});
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+    });
+
+    it('still refuses when logging fails too (logged only when logging works)', async () => {
+      const { deps, repo } = await setup();
+      repo.listActiveRulesForProject = async () => { throw new ForgeSQLError('sql unavailable'); };
+      repo.logDecision = async () => { throw new ForgeSQLError('sql unavailable'); };
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+    });
+
+    it('our own code error on the first store read still fails open (not a platform or SQL error)', async () => {
+      const { deps, repo, decisions } = await setup();
+      repo.listActiveRulesForProject = async () => { throw new TypeError("Cannot read properties of undefined (reading 'rules')"); };
+      expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+      expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL })]);
+      const b = await setup();
+      b.repo.listActiveRulesForProject = async () => { throw new Error('our own bug'); };
+      expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
+    });
+
+    it('a project with no rules never refuses: the store answered, nothing to govern', async () => {
+      const { deps } = await setup({ rules: [] });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    });
   });
 
   it('our own code error after rules are known fails open (not a platform failure)', async () => {
@@ -494,8 +536,7 @@ describe('validator on the governed transition', () => {
   });
 
   it('fail-open logging is bounded in time', async () => {
-    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20 } });
-    repo.listActiveRulesForProject = () => new Promise(() => {});
+    const { repo, deps } = await setup({ deps: { timeoutMs: 20, logTimeoutMs: 20, evaluate: () => null as never } });
     repo.logDecision = () => new Promise(() => {});
     const t = Date.now();
     expect(await validateTransition(payload(), deps)).toEqual({ result: true });

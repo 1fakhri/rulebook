@@ -127,6 +127,7 @@ export const ruleSentence = (r: RuleShape, opts?: PartsOptions) => ruleParts(r, 
 export const NOT_CHECKED_INTERNAL = 'Not checked: Rulebook hit an internal error, so the transition was let through.';
 export const NOT_CHECKED_INVALID = "Not checked: the rule's saved data is invalid, so the transition was let through.";
 export const NOT_CHECKED_PLATFORM = "Not checked: Rulebook couldn't read this request from Jira just then, so it refused the transition. Try again.";
+export const NOT_CHECKED_STORE = "Not checked: Rulebook couldn't read its rules just then, so it refused the transition. Try again.";
 
 /**
  * What a changed rule now asks for, after "now" in the activation notice: one number condition reads as its operator
