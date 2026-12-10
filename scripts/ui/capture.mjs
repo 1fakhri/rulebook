@@ -37,6 +37,9 @@ for (const [view, state] of PROD) {
   for (const w of WIDTHS[view]) jobs.push({ view, state, width: w, prod: true, name: `${view}-${state}-${w}-prod` });
   jobs.push({ view, state, width: WIDTHS[view][0], prod: true, dark: true, name: `${view}-${state}-${WIDTHS[view][0]}-dark-prod` });
 }
+// The Policies table at the width it overflowed live (Jira frame at ~1350 px).
+jobs.push({ view: 'home', state: 'policies', width: 1350, name: 'home-policies-1350' });
+jobs.push({ view: 'home', state: 'policies', width: 1350, prod: true, name: 'home-policies-1350-prod' });
 const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 
 const report = [];
