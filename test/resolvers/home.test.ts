@@ -372,6 +372,46 @@ describe('requestApproval', () => {
     expect(posts).toHaveLength(1);
   });
 
+  it('L2: the per-issue/rule guard and a per-user read point are reserved before the app read of recent comments', async () => {
+    const { deps, calls } = await setup({ decisions: BLOCKED });
+    deps.guarded = async (_k, kind, run) => {
+      calls.push(`guarded:${kind}`);
+      return run();
+    };
+    deps.recentApprovalRequests = async () => {
+      calls.push('recentApprovalRequests');
+      return [];
+    };
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    const at = (c: string) => calls.indexOf(c);
+    expect(at('reserveLimit')).toBeGreaterThanOrEqual(0);
+    expect(at('reserveLimit')).toBeLessThan(at('guarded:read'));
+    expect(at('guarded:read')).toBeLessThan(at('recentApprovalRequests'));
+  });
+
+  it('L2: a repeat refused by the store guard, or a caller over the read limit, never reads Jira as the app', async () => {
+    const reads: string[] = [];
+    const a = await setup({ decisions: BLOCKED });
+    a.deps.recentApprovalRequests = async (k) => (reads.push(k), []);
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, a.deps);
+    expect(reads).toEqual(['PAY-1']);
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, a.deps)).rejects.toThrow(ALREADY_REQUESTED_MESSAGE);
+    expect(reads).toEqual(['PAY-1']);
+
+    const b = await setup({ decisions: BLOCKED });
+    b.deps.recentApprovalRequests = async (k) => (reads.push(k), []);
+    const real = b.deps.guarded;
+    b.deps.guarded = async () => { throw new LimitError(); };
+    reads.length = 0;
+    await expect(requestApproval({ issueKey: 'PAY-1' }, CONTEXT, b.deps)).rejects.toThrow(LimitError);
+    expect(reads).toEqual([]);
+    expect(b.posts).toEqual([]);
+    // the per-issue guard was handed back: once under the limit again, the request goes through
+    b.deps.guarded = real;
+    await requestApproval({ issueKey: 'PAY-1' }, CONTEXT, b.deps);
+    expect(b.posts).toHaveLength(1);
+  });
+
   it('a failed post gives the guard back, so a retry works', async () => {
     let fail = true;
     const { deps, posts } = await setup({ decisions: BLOCKED, post: async () => { if (fail) throw new Error('jira down'); } });

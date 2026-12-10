@@ -324,11 +324,9 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
   const c = await citer.cite(rule);
   if (!c.visible) throw new HomeInputError(HIDDEN_RULE_MESSAGE);
 
+  // Reserve first (security gate 2 L2): the per-issue/rule guard, then one per-user 'read' point, both before the
+  // app reads this issue's comments. A repeat refused by the guard never reaches Jira.
   const now = deps.now();
-  const marks = await deps.recentApprovalRequests(issueKey);
-  if (marks.some((m) => m.ruleId === rule.id && now.getTime() - Date.parse(m.created) < REQUEST_REPEAT_MS)) {
-    throw new HomeInputError(ALREADY_REQUESTED_MESSAGE);
-  }
   const bucket = `approval-request:${issueKey}:${rule.id}`;
   const ws = windowStartIso(now, REQUEST_REPEAT_MS / 1000);
   if ((await deps.repo.reserveLimit(bucket, ws)) > 1) {
@@ -337,15 +335,22 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
   }
 
   try {
-    const name = await deps.getMyDisplayName();
-    const { group } = rule.requirement;
-    // Ruling: the comment never names the policy. Comment readers are issue viewers, not necessarily page viewers.
-    const text =
-      `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
-      `(${HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
-    await deps.postApprovalRequest(issueKey, text, rule.id);
-    return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };
+    return await charged(deps.guarded, { user: caller.accountId }, 'read', async () => {
+      const marks = await deps.recentApprovalRequests(issueKey);
+      if (marks.some((m) => m.ruleId === rule.id && now.getTime() - Date.parse(m.created) < REQUEST_REPEAT_MS)) {
+        throw new HomeInputError(ALREADY_REQUESTED_MESSAGE);
+      }
+      const name = await deps.getMyDisplayName();
+      const { group } = rule.requirement;
+      // Ruling: the comment never names the policy. Comment readers are issue viewers, not necessarily page viewers.
+      const text =
+        `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
+        `(${HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
+      await deps.postApprovalRequest(issueKey, text, rule.id);
+      return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };
+    });
   } catch (e) {
+    // Nothing was posted: the guard goes back (a Rulebook comment found within 10 minutes keeps refusing on its own).
     await deps.repo.refundLimit(bucket, ws).catch(() => {});
     if (e instanceof PlatformError && (e.status === 401 || e.status === 403)) throw new HomeInputError(CANT_COMMENT_MESSAGE);
     throw e;
