@@ -12,7 +12,8 @@ export const FORGE_VALIDATOR_RULE = 'forge:expression-validator';
 export type CheckState = 'runs' | 'missing' | 'unknown';
 
 export type WorkflowValidator = { ruleKey?: string; parameters?: { key?: string } };
-export type WorkflowTransition = { id: string; name: string; validators: WorkflowValidator[] };
+/** One workflow's copy of a transition: ids are numbered per workflow, so the destination status tells copies apart. */
+export type WorkflowTransition = { id: string; name: string; toStatusId?: string; validators: WorkflowValidator[] };
 
 /** Is this validator Rulebook's own check (this app's id and module key)? */
 export function isRulebookCheck(v: WorkflowValidator, appId: string): boolean {
@@ -21,12 +22,16 @@ export function isRulebookCheck(v: WorkflowValidator, appId: string): boolean {
 }
 
 /**
- * The check on one transition id across the project's workflows (a transition id can appear once per workflow, one
- * workflow per issue type): runs only when every copy carries it.
+ * The check on one transition across the project's workflows (a transition can appear once per workflow, one workflow
+ * per issue type): runs only when every copy carries it. With `toStatusId` (the rule's destination status), only the
+ * copies with that id AND that destination count, as the validator matches a rule (governedTransition.ts): the same id
+ * in another workflow can be another transition (review 16b round 1).
  */
-export function checkStateFor(transitions: WorkflowTransition[] | null, transitionId: string, appId: string | undefined): CheckState {
+export function checkStateFor(
+  transitions: WorkflowTransition[] | null, transitionId: string, appId: string | undefined, toStatusId?: string,
+): CheckState {
   if (!transitions || !appId) return 'unknown';
-  const copies = transitions.filter((t) => t.id === transitionId);
+  const copies = transitions.filter((t) => t.id === transitionId && (toStatusId === undefined || t.toStatusId === toStatusId));
   if (copies.length === 0) return 'unknown';
   return copies.every((t) => t.validators.some((v) => isRulebookCheck(v, appId))) ? 'runs' : 'missing';
 }

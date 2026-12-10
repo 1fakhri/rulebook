@@ -470,7 +470,7 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
   // Whether Jira runs the check on the approved rules' transitions (the caller is an admin of the project: ownedPolicy).
   const approvedEnforcement = async () => {
     const approved = all.filter((r) => ruleIds.includes(r.id) && r.version === o.latest);
-    const map = await enforcementOf(deps, o.caller, [{ projectKey, transitions: approved.map((r) => ({ id: r.scope.transitionId, name: r.scope.transitionName })) }]);
+    const map = await enforcementOf(deps, o.caller, [{ projectKey, transitions: approved.map((r) => ({ id: r.scope.transitionId, name: r.scope.transitionName, toStatusId: r.scope.toStatusId })) }]);
     return map.get(projectKey) ?? [];
   };
   // Only rules in force of OTHER versions make this a later version. Approving more rules of the version that is

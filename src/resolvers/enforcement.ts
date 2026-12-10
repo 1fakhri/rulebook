@@ -1,4 +1,4 @@
-import { checkStates, type WorkflowTransition } from '../domain/enforcement';
+import { checkStateFor, type WorkflowTransition } from '../domain/enforcement';
 import type { RovoDeps } from '../rovo/actions';
 import { AuthzError, type Caller } from '../security/authz';
 import type { EnforcementView } from './editorTypes';
@@ -20,7 +20,8 @@ export type EnforcementDeps = Pick<RovoDeps, 'guarded'> & {
   appId?: string;
 };
 
-type Wanted = { projectKey: string; transitions: { id: string; name: string }[] };
+/** A governed transition: its id, its destination status (the rule's scope.toStatusId) and its name ('' = read it). */
+type Wanted = { projectKey: string; transitions: { id: string; name: string; toStatusId?: string }[] };
 
 const unknown = (w: Wanted): EnforcementView[] => w.transitions.map((t) => ({ transitionId: t.id, transitionName: t.name, state: 'unknown' }));
 
@@ -28,7 +29,7 @@ const unknown = (w: Wanted): EnforcementView[] => w.transitions.map((t) => ({ tr
 export async function enforcementOf(deps: EnforcementDeps, caller: Caller, wanted: Wanted[]): Promise<Map<string, EnforcementView[]>> {
   const out = new Map<string, EnforcementView[]>();
   const asked = wanted
-    .map((w) => ({ ...w, transitions: w.transitions.filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i) }))
+    .map((w) => ({ ...w, transitions: w.transitions.filter((t, i, all) => all.findIndex((x) => x.id === t.id && x.toStatusId === t.toStatusId) === i) }))
     .filter((w) => w.transitions.length > 0);
   for (const w of asked) out.set(w.projectKey, unknown(w));
   const read = deps.getWorkflowTransitions;
@@ -42,8 +43,15 @@ export async function enforcementOf(deps: EnforcementDeps, caller: Caller, wante
         } catch (e) {
           console.warn(`enforcement: workflow of ${w.projectKey} unreadable (${e instanceof Error ? e.name : 'UnknownError'})`);
         }
-        const states = checkStates(transitions, w.transitions.map((t) => t.id), deps.appId);
-        out.set(w.projectKey, w.transitions.map((t) => ({ transitionId: t.id, transitionName: t.name, state: states[t.id] })));
+        out.set(
+          w.projectKey,
+          w.transitions.map((t) => ({
+            transitionId: t.id,
+            // a name not given is the workflow's own (review 16b round 1, finding 3: no second read for it)
+            transitionName: t.name || transitions?.find((x) => x.id === t.id && (t.toStatusId === undefined || x.toStatusId === t.toStatusId))?.name || '',
+            state: checkStateFor(transitions, t.id, deps.appId, t.toStatusId),
+          })),
+        );
       }
       return true;
     });

@@ -429,11 +429,11 @@ describe('listPolicies', () => {
     const { deps } = await setup();
     const reads: string[] = [];
     const ruleTransition = R1.scope.transitionId;
-    Object.assign(deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), [{ id: ruleTransition, name: R1.scope.transitionName, validators: [] }]) });
+    Object.assign(deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), [{ id: ruleTransition, name: R1.scope.transitionName, toStatusId: R1.scope.toStatusId, validators: [] }]) });
     const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
     expect(row.enforcement).toEqual([{ transitionId: ruleTransition, transitionName: R1.scope.transitionName, state: 'missing' }]);
     expect(reads).toEqual([VISIBLE_POLICY.projectKey]);
-    Object.assign(deps, { getWorkflowTransitions: async () => [{ id: ruleTransition, name: 'x', validators: [check] }] });
+    Object.assign(deps, { getWorkflowTransitions: async () => [{ id: ruleTransition, name: 'x', toStatusId: R1.scope.toStatusId, validators: [check] }, { id: ruleTransition, name: 'y', toStatusId: 'other', validators: [] }] });
     expect((await listPolicies({}, CONTEXT, deps)).policies[0].enforcement?.[0].state).toBe('runs');
     // Not an admin of the project: no workflow read, no field.
     reads.length = 0;

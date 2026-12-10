@@ -422,10 +422,10 @@ async function policyEnforcement(
   const admin = await adminProjects(deps, caller, candidates.map((p) => p.projectKey!));
   const mine = candidates.filter((p) => admin.has(p.projectKey!));
   const rulesOf = new Map(mine.map((p) => [p.id, (rulesBy.get(p.id) ?? []).filter((r) => r.status === 'active')] as const));
-  const byProject = new Map<string, { id: string; name: string }[]>();
+  const byProject = new Map<string, { id: string; name: string; toStatusId?: string }[]>();
   for (const p of mine) {
     const list = byProject.get(p.projectKey!) ?? [];
-    for (const r of rulesOf.get(p.id) ?? []) list.push({ id: r.scope.transitionId, name: r.scope.transitionName });
+    for (const r of rulesOf.get(p.id) ?? []) list.push({ id: r.scope.transitionId, name: r.scope.transitionName, toStatusId: r.scope.toStatusId });
     byProject.set(p.projectKey!, list);
   }
   const states = await enforcementOf(deps, caller, [...byProject].map(([projectKey, transitions]) => ({ projectKey, transitions })));

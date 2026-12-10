@@ -152,12 +152,14 @@ export async function getTransitionCatalog(projectKey: string, project?: Project
  * transition run Rulebook policy check?" (src/domain/enforcement.ts). Same read and scoping as getTransitionCatalog.
  */
 export async function getWorkflowTransitions(projectKey: string): Promise<WorkflowTransition[]> {
-  const { workflows } = await projectWorkflows(projectKey);
+  const { workflows, statusId } = await projectWorkflows(projectKey);
   const out: WorkflowTransition[] = [];
   for (const wf of workflows) {
     for (const t of wf.transitions ?? []) {
       if (!t.id) continue;
-      out.push({ id: String(t.id), name: t.name ?? '', validators: Array.isArray(t.validators) ? t.validators : [] });
+      // the destination status id, resolved as the transition catalog does (the copy's identity with the id)
+      const toStatusId = t.toStatusReference ? statusId.get(t.toStatusReference) || undefined : undefined;
+      out.push({ id: String(t.id), name: t.name ?? '', ...(toStatusId ? { toStatusId: String(toStatusId) } : {}), validators: Array.isArray(t.validators) ? t.validators : [] });
     }
   }
   return out;

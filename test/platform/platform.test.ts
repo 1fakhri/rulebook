@@ -15,7 +15,7 @@ import { getApprovals } from '../../src/platform/jsm';
 import { canUserReadPage, canViewPage, getPageStorage, getPageVersions, listSpaces } from '../../src/platform/confluence';
 import { PlatformError } from '../../src/platform/http';
 import {
-  MAX_FIELDS, ProjectLookupError, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog,
+  MAX_FIELDS, ProjectLookupError, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getSpaceKey, getTransitionCatalog, getWorkflowTransitions,
 } from '../../src/platform/catalogs';
 import { buildEvidence } from '../../src/domain/evidence';
 import { evaluateRule } from '../../src/domain/evaluate';
@@ -354,6 +354,27 @@ describe('catalogs (Task 8)', () => {
     expect(urlOf(requestJira, 1)).toBe('/rest/api/3/workflows');
     expect((requestJira.mock.calls[1][1] as { method: string }).method).toBe('POST');
     expect(bodyOf(1)).toEqual({ projectAndIssueTypes: [{ projectId: '10042', issueTypeId: '1' }, { projectId: '10042', issueTypeId: '2' }] });
+  });
+
+  it('getWorkflowTransitions keeps each copy\'s destination status, resolved as the catalog does (review 16b round 1)', async () => {
+    const check = { ruleKey: 'forge:expression-validator', parameters: { key: 'x' } };
+    requestJira
+      .mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce(ok({
+        statuses: [{ id: '10002', statusReference: 'ref-approved' }, { id: '10009', statusReference: 'ref-closed' }],
+        workflows: [
+          { id: 'wf-a', scope: { type: 'PROJECT', project: { id: '10042' } }, transitions: [{ id: '21', name: 'Approve', type: 'DIRECTED', toStatusReference: 'ref-approved', validators: [check] }] },
+          { id: 'wf-b', scope: { type: 'PROJECT', project: { id: '10042' } }, transitions: [
+            { id: '21', name: 'Close', type: 'DIRECTED', toStatusReference: 'ref-closed' },
+            { id: '41', name: 'Broken', type: 'DIRECTED', toStatusReference: 'ref-unknown' },
+          ] },
+        ],
+      }));
+    expect(await getWorkflowTransitions('RFS')).toEqual([
+      { id: '21', name: 'Approve', toStatusId: '10002', validators: [check] },
+      { id: '21', name: 'Close', toStatusId: '10009', validators: [] },
+      { id: '41', name: 'Broken', validators: [] },
+    ]);
   });
 
   it("getTransitionCatalog excludes another project's workflow and global workflows this project doesn't use", async () => {

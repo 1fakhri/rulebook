@@ -635,7 +635,7 @@ describe('draftPending', () => {
 describe('UI gate 2 J-B1: approve says whether Jira runs Rulebook policy check', () => {
   const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
   const check = { ruleKey: 'forge:expression-validator', parameters: { key: `ari:cloud:ecosystem::extension/${APP}/env-1/static/rulebook-validator` } };
-  const approveOne = async (workflow: (k: string) => Promise<{ id: string; name: string; validators: unknown[] }[]>) => {
+  const approveOne = async (workflow: (k: string) => Promise<{ id: string; name: string; toStatusId?: string; validators: unknown[] }[]>) => {
     const t = setup();
     await t.seed();
     const reads: string[] = [];
@@ -646,14 +646,23 @@ describe('UI gate 2 J-B1: approve says whether Jira runs Rulebook policy check',
   };
 
   it('runs: the governed transition carries our validator in every workflow', async () => {
-    const { out, reads, guarded } = await approveOne(async () => [{ id: '31', name: 'Pay refund', validators: [check] }]);
+    const { out, reads, guarded } = await approveOne(async () => [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [check] }]);
     expect(out.enforcement).toEqual([{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }]);
     expect(reads).toEqual(['PAY']);
     expect(guarded).toEqual(['read']);
   });
 
+  it("review 16b round 1: another workflow's '31' to another status doesn't count against the rule's own", async () => {
+    const other = { id: '31', name: 'Close', toStatusId: '10009', validators: [] };
+    const { out } = await approveOne(async () => [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [check] }, other]);
+    expect(out.enforcement).toEqual([{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }]);
+    // and the reverse: the rule's own copy lacks the check while the other one has it
+    const flipped = await approveOne(async () => [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [] }, { ...other, validators: [check] }]);
+    expect(flipped.out.enforcement?.[0].state).toBe('missing');
+  });
+
   it('missing: the transition has no Rulebook check', async () => {
-    const { out } = await approveOne(async () => [{ id: '31', name: 'Pay refund', validators: [] }]);
+    const { out } = await approveOne(async () => [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [] }]);
     expect(out.enforcement?.[0].state).toBe('missing');
   });
 

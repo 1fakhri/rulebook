@@ -36,3 +36,23 @@ describe('Rulebook policy check on a workflow (UI gate 2 J-B1)', () => {
     expect(checkStates(wf, ['31', '21', '31', '99'], APP)).toEqual({ '31': 'runs', '21': 'missing', '99': 'unknown' });
   });
 });
+
+// Review fix round 1 (finding 2): transition ids are numbered per workflow. The validator matches a rule on the
+// destination status plus the transition id, so the check is read on exactly those copies.
+describe('the check is read on the transition the rule governs: its id AND its destination status', () => {
+  const to = (id: string, toStatusId: string, validators: WorkflowTransition['validators']): WorkflowTransition => ({ id, name: `T${id}`, toStatusId, validators });
+
+  it("id '21' leading to two different statuses: only the rule's own copy counts", () => {
+    // Workflow A: 21 -> Approved (10002) carries the check. Workflow B: 21 -> Closed (10009), another transition.
+    const wf = [to('21', '10002', [OURS]), to('21', '10009', [])];
+    expect(checkStateFor(wf, '21', APP, '10002')).toBe('runs');
+    expect(checkStateFor(wf, '21', APP, '10009')).toBe('missing');
+    // A status no copy leads to: Rulebook can't tell.
+    expect(checkStateFor(wf, '21', APP, '10003')).toBe('unknown');
+  });
+
+  it('every copy to that status must carry it', () => {
+    const wf = [to('21', '10002', [OURS]), to('21', '10002', [NATIVE]), to('21', '10009', [OURS])];
+    expect(checkStateFor(wf, '21', APP, '10002')).toBe('missing');
+  });
+});
