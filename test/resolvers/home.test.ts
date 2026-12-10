@@ -383,6 +383,29 @@ describe('requestApproval', () => {
 });
 
 describe('listPolicies', () => {
+  it('UI gate 2 J-B1: tells project admins, and only them, whether Jira runs the check on the rules in force', async () => {
+    const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
+    const check = { ruleKey: 'forge:expression-validator', parameters: { key: `ari:cloud:ecosystem::extension/${APP}/env-1/static/rulebook-validator` } };
+    const { deps } = await setup();
+    const reads: string[] = [];
+    const ruleTransition = R1.scope.transitionId;
+    Object.assign(deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), [{ id: ruleTransition, name: R1.scope.transitionName, validators: [] }]) });
+    const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
+    expect(row.enforcement).toEqual([{ transitionId: ruleTransition, transitionName: R1.scope.transitionName, state: 'missing' }]);
+    expect(reads).toEqual([VISIBLE_POLICY.projectKey]);
+    Object.assign(deps, { getWorkflowTransitions: async () => [{ id: ruleTransition, name: 'x', validators: [check] }] });
+    expect((await listPolicies({}, CONTEXT, deps)).policies[0].enforcement?.[0].state).toBe('runs');
+    // Not an admin of the project: no workflow read, no field.
+    reads.length = 0;
+    Object.assign(deps, {
+      assertProjectAdmin: async () => { throw new AuthzError(); },
+      getWorkflowTransitions: async (k: string) => (reads.push(k), []),
+    });
+    const [plain] = (await listPolicies({}, CONTEXT, deps)).policies;
+    expect(plain.enforcement).toBeUndefined();
+    expect(reads).toEqual([]);
+  });
+
   it('lists only policies whose page the caller can view (one check per page)', async () => {
     const { deps, viewChecks } = await setup();
     const out = await listPolicies({}, CONTEXT, deps);

@@ -1,4 +1,5 @@
 import { parseSentence } from '../domain/parseFallback';
+import { enforcementOf } from './enforcement';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
 import { PolicyTooLargeError, matchSentences, splitSentences, type Sentence } from '../domain/sentences';
 import { NORMATIVE, buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
@@ -429,6 +430,12 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
       throw new EditorInputError('Only draft rules of the latest version can be approved. Reload to see the current rules.');
     }
   }
+  // Whether Jira runs the check on the approved rules' transitions (the caller is an admin of the project: ownedPolicy).
+  const approvedEnforcement = async () => {
+    const approved = all.filter((r) => ruleIds.includes(r.id) && r.version === o.latest);
+    const map = await enforcementOf(deps, o.caller, [{ projectKey, transitions: approved.map((r) => ({ id: r.scope.transitionId, name: r.scope.transitionName })) }]);
+    return map.get(projectKey) ?? [];
+  };
   // Only rules in force of OTHER versions make this a later version. Approving more rules of the version that is
   // already live adds them to it at once (it retires nothing of its own version).
   const laterVersion = all.some((r) => r.status === 'active' && r.version !== o.latest);
@@ -440,11 +447,11 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
       await deps.repo.supersedeStagings(o.policy.id);
     }
     const staged = await deps.repo.stageRules(o.policy.id, o.latest, ruleIds, o.caller.accountId);
-    return { staged, activated: 0, activatesOnPublish: true };
+    return { staged, activated: 0, activatesOnPublish: true, enforcement: await approvedEnforcement() };
   }
   // First (or already live) version: draft -> active in one statement, so nothing is ever left half-staged.
   const { activated } = await deps.repo.activateDrafts(o.policy.id, o.latest, ruleIds, o.caller.accountId);
-  return { staged: activated, activated, activatesOnPublish: false };
+  return { staged: activated, activated, activatesOnPublish: false, enforcement: await approvedEnforcement() };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

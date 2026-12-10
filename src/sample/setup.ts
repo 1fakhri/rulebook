@@ -1,4 +1,5 @@
 import { route } from '@forge/api';
+import { FORGE_VALIDATOR_RULE, RULEBOOK_CHECK_MODULE, isRulebookCheck } from '../domain/enforcement';
 import { PlatformError, type As, type Method, type Product, type RawRes, type Route } from '../platform/http';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LIMITS, LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
@@ -37,8 +38,8 @@ export const STEP_BUDGET_MS = 12_000;
 export const LEASE_MS = 40_000;
 const MAX_KEYS = 9;
 const MAX_NAMES = 5;
-const VALIDATOR_MODULE = 'rulebook-validator';
-const FORGE_VALIDATOR = 'forge:expression-validator';
+const VALIDATOR_MODULE = RULEBOOK_CHECK_MODULE;
+const FORGE_VALIDATOR = FORGE_VALIDATOR_RULE;
 const TEMPLATE = 'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking';
 const CF = 'com.atlassian.jira.plugin.system.customfieldtypes';
 
@@ -723,8 +724,7 @@ async function reconcileIssues(c: Ctx): Promise<void> {
 
 /** Is this one of the workflow's validators Rulebook's own check (our app id and module key)? */
 function isOurValidator(v: { ruleKey?: string; parameters?: { key?: string } }, appId: string): boolean {
-  const key = v.parameters?.key ?? '';
-  return v.ruleKey === FORGE_VALIDATOR && key.endsWith(`/static/${VALIDATOR_MODULE}`) && key.includes(`/${appId}/`);
+  return isRulebookCheck(v, appId);
 }
 
 /**

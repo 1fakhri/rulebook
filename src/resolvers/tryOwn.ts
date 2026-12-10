@@ -11,6 +11,7 @@ import { PROJECT_KEY, saveDraftVersion, type DraftCandidates, type Input } from 
 import { AuthzError, callerFrom, type Caller } from '../security/authz';
 import { REFUSED, type GuardResult } from '../security/limits';
 import { EditorInputError, asSentences, type EditorDeps } from './editor';
+import { enforcementOf } from './enforcement';
 import { ruleWordsOf } from './home';
 import type { TryCreated, TryDraft, TrySpaces, TryTransitions } from './tryTypes';
 
@@ -353,5 +354,10 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
     }
     return { pageId: page.id, title: page.title, spaceKey, saved: saved.saved, ...(saved.policyVersion ? { policyVersion: saved.policyVersion } : {}), message: saved.message };
   });
-  return settled(out);
+  const created = settled(out);
+  // Whether Jira will run the check on the picked transition (the caller administers the project: checked above).
+  const name = (await deps.getTransitions(c.projectKey).catch(() => [])).find((t) => t.id === c.transitionId)?.name ?? '';
+  const map = await enforcementOf(deps, c.caller, [{ projectKey: c.projectKey, transitions: [{ id: c.transitionId, name }] }]);
+  const enforcement = map.get(c.projectKey)?.[0];
+  return enforcement ? { ...created, enforcement } : created;
 }

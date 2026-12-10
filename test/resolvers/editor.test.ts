@@ -414,7 +414,7 @@ describe('approveRules', () => {
     await seed([candidate(), candidate({ requirement: { group: 'Legal' } })]);
     const ids = (await repo.listRules((await policyOf()).id)).map((r) => r.id);
     const out = await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: ids }, CONTEXT, deps);
-    expect(out).toEqual({ staged: 2, activated: 2, activatesOnPublish: false });
+    expect(out).toMatchObject({ staged: 2, activated: 2, activatesOnPublish: false });
     const active = await repo.listRules((await policyOf()).id, 'active');
     expect(active).toHaveLength(2);
     expect(active.every((r) => r.approvedBy === LEAD && r.approvedAt === NOW)).toBe(true);
@@ -431,7 +431,7 @@ describe('approveRules', () => {
     await seed([candidate({ requirement: { group: 'Legal' } })]);
     const v2 = (await repo.listRules((await policyOf()).id, 'draft')).filter((r) => r.version === 2);
     const out = await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: v2.map((r) => r.id) }, CONTEXT, deps);
-    expect(out).toEqual({ staged: 1, activated: 0, activatesOnPublish: true });
+    expect(out).toMatchObject({ staged: 1, activated: 0, activatesOnPublish: true });
     expect((await repo.listRules((await policyOf()).id, 'active')).map((r) => r.id)).toEqual([v1.id]);
     expect((await repo.listRules((await policyOf()).id, 'staged')).map((r) => r.version)).toEqual([2]);
   });
@@ -537,8 +537,8 @@ describe('fix round 1', () => {
     const { deps, seed, repo, policyOf } = setup();
     await seed([candidate(), candidate({ requirement: { group: 'Legal' } })]);
     const [a, b] = (await repo.listRules((await policyOf()).id)).map((r) => r.id);
-    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [a] }, CONTEXT, deps)).toEqual({ staged: 1, activated: 1, activatesOnPublish: false });
-    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [b] }, CONTEXT, deps)).toEqual({ staged: 1, activated: 1, activatesOnPublish: false });
+    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [a] }, CONTEXT, deps)).toMatchObject({ staged: 1, activated: 1, activatesOnPublish: false });
+    expect(await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [b] }, CONTEXT, deps)).toMatchObject({ staged: 1, activated: 1, activatesOnPublish: false });
     expect((await repo.listRules((await policyOf()).id, 'active')).map((r) => r.id).sort()).toEqual([a, b].sort());
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
     expect(s.rules.active).toHaveLength(2);
@@ -608,5 +608,49 @@ describe('draftPending', () => {
     expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).draftPending).toBe(false);
     await seed();
     expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).draftPending).toBe(true);
+  });
+});
+
+describe('UI gate 2 J-B1: approve says whether Jira runs Rulebook policy check', () => {
+  const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
+  const check = { ruleKey: 'forge:expression-validator', parameters: { key: `ari:cloud:ecosystem::extension/${APP}/env-1/static/rulebook-validator` } };
+  const approveOne = async (workflow: (k: string) => Promise<{ id: string; name: string; validators: unknown[] }[]>) => {
+    const t = setup();
+    await t.seed();
+    const reads: string[] = [];
+    Object.assign(t.deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), workflow(k)) });
+    const [draft] = await t.repo.listRules((await t.policyOf()).id);
+    const out = await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, CONTEXT, t.deps);
+    return { out, reads, guarded: t.guardedCalls };
+  };
+
+  it('runs: the governed transition carries our validator in every workflow', async () => {
+    const { out, reads, guarded } = await approveOne(async () => [{ id: '31', name: 'Pay refund', validators: [check] }]);
+    expect(out.enforcement).toEqual([{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }]);
+    expect(reads).toEqual(['PAY']);
+    expect(guarded).toEqual(['read']);
+  });
+
+  it('missing: the transition has no Rulebook check', async () => {
+    const { out } = await approveOne(async () => [{ id: '31', name: 'Pay refund', validators: [] }]);
+    expect(out.enforcement?.[0].state).toBe('missing');
+  });
+
+  it("unknown, and the approval still succeeds, when the workflow can't be read", async () => {
+    const { out } = await approveOne(async () => {
+      throw new Error('403');
+    });
+    expect(out).toMatchObject({ activated: 1, enforcement: [{ transitionId: '31', state: 'unknown' }] });
+  });
+
+  it('never reads the workflow for a caller who is not an admin of the project', async () => {
+    const t = setup();
+    await t.seed();
+    const reads: string[] = [];
+    Object.assign(t.deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), []) });
+    const [draft] = await t.repo.listRules((await t.policyOf()).id);
+    t.opts.admin = false;
+    await expect(approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, CONTEXT, t.deps)).rejects.toThrow(AuthzError);
+    expect(reads).toEqual([]);
   });
 });

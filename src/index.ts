@@ -4,6 +4,7 @@ import { getAppContext } from '@forge/api';
 import { Queue } from '@forge/events';
 import {
   getAdminProjects, getDateFieldId, getFieldCatalog, getGroupNames, getIssueTypeCatalog, getProjectName, getSpaceKey, getTransitionCatalog,
+  getWorkflowTransitions,
 } from './platform/catalogs';
 import { canCreatePageIn, canUserReadPage, canViewPage, createPage, getPageStorage, listSpaces, pageTitleTaken } from './platform/confluence';
 import {
@@ -123,6 +124,9 @@ const rovoDeps = (): RovoDeps => ({
     getRequestTypeFieldId: getRequestTypeFieldIdCached,
   },
   now: () => new Date(),
+  // UI gate 2 J-B1: does the workflow run Rulebook's check? (as the app; callers are checked as project admins first)
+  getWorkflowTransitions,
+  appId: appIdOf(),
 });
 
 /** Editor and byline resolvers (src/resolvers/editor.ts): same production wiring, plus the admin project picker. */

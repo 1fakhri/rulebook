@@ -32,4 +32,6 @@ export type TryCreated = {
   pageId: string; title: string; spaceKey: string; saved: number; policyVersion?: number; message: string;
   /** A page Rulebook made earlier for this sentence and project in that space: nothing new was created. */
   existing?: true;
+  /** Whether the project's workflow runs "Rulebook policy check" on the picked transition (UI gate 2 J-B1). */
+  enforcement?: { transitionId: string; transitionName: string; state: 'runs' | 'missing' | 'unknown' };
 };

@@ -113,6 +113,11 @@ export type PolicyRow = {
   coverage: { mapped: number; total: number };
   lastChange: string | null;
   decisions30d: number;
+  /**
+   * Per transition its rules in force name: does the project's workflow run "Rulebook policy check" (UI gate 2 J-B1)?
+   * Only for policies in force, and only to admins of the policy's project (the workflow is project configuration).
+   */
+  enforcement?: { transitionId: string; transitionName: string; state: 'runs' | 'missing' | 'unknown' }[];
 };
 
 export type RuleFocus = { policyId: string; ruleId: string } | { hidden: true };

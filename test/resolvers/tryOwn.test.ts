@@ -263,6 +263,15 @@ describe('listCreatableSpaces', () => {
 });
 
 describe('createPolicyFromSentence', () => {
+  it('UI gate 2 J-B1: says whether Jira runs Rulebook policy check on the picked transition', async () => {
+    const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
+    const { deps, order } = setup();
+    Object.assign(deps, { appId: APP, getWorkflowTransitions: async () => [{ id: '31', name: 'Pay refund', validators: [] }] });
+    const out = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
+    expect(out.enforcement).toEqual({ transitionId: '31', transitionName: 'Pay refund', state: 'missing' });
+    expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:draft', 'guarded:read']);
+  });
+
   it('creates the page as the caller, links the project and saves the rule as a draft through the shared save path', async () => {
     const { deps, created, repo, order } = setup();
     const out = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);

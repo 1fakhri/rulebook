@@ -8,6 +8,7 @@ import {
   type RovoDeps,
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
+import { adminProjects, enforcementOf } from './enforcement';
 import { LimitError, REFUSED } from '../security/limits';
 import {
   MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type StoredDecision, type StoredRule,
@@ -425,8 +426,33 @@ async function focusOf(deps: HomeDeps, ruleId: string, visible: Set<string>): Pr
   return { hidden: true };
 }
 
+/**
+ * For the in-force policies of projects the caller administers (at most 5 projects, asked as the caller): whether the
+ * workflow runs Rulebook's check on each transition its rules in force name. One 'read' point; never fails the list.
+ */
+async function policyEnforcement(deps: HomeDeps, caller: ReturnType<typeof callerFrom>, policies: Policy[], inForce: (p: Policy) => boolean) {
+  const candidates = policies.filter((p) => p.projectKey && inForce(p));
+  if (!candidates.length || !deps.getWorkflowTransitions) return new Map<string, PolicyRow['enforcement']>();
+  const admin = await adminProjects(deps, caller, candidates.map((p) => p.projectKey!));
+  const mine = candidates.filter((p) => admin.has(p.projectKey!));
+  const rulesOf = new Map(await Promise.all(mine.map(async (p) => [p.id, await deps.repo.listRules(p.id, 'active')] as const)));
+  const byProject = new Map<string, { id: string; name: string }[]>();
+  for (const p of mine) {
+    const list = byProject.get(p.projectKey!) ?? [];
+    for (const r of rulesOf.get(p.id) ?? []) list.push({ id: r.scope.transitionId, name: r.scope.transitionName });
+    byProject.set(p.projectKey!, list);
+  }
+  const states = await enforcementOf(deps, caller, [...byProject].map(([projectKey, transitions]) => ({ projectKey, transitions })));
+  const out = new Map<string, PolicyRow['enforcement']>();
+  for (const p of mine) {
+    const ids = new Set((rulesOf.get(p.id) ?? []).map((r) => r.scope.transitionId));
+    out.set(p.id, (states.get(p.projectKey!) ?? []).filter((e) => ids.has(e.transitionId)));
+  }
+  return out;
+}
+
 export async function listPolicies(input: Input, context: unknown, deps: HomeDeps): Promise<PolicyList> {
-  callerFrom(context as Record<string, any>);
+  const caller = callerFrom(context as Record<string, any>);
   const focusRuleId = typeof input?.focusRuleId === 'string' && ID.test(input.focusRuleId) ? input.focusRuleId : undefined;
   await deps.prepare?.();
   const all = await deps.repo.listPolicies(MAX_POLICIES_LISTED + 1);
@@ -443,7 +469,13 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
     console.warn(`home: not-checked count unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 
-  const coverage = await Promise.all(visible.map((p) => coverageOf(deps, p.id, stats[p.id]).catch(() => ({ mapped: 0, total: 0 }))));
+  const [coverage, enforcement] = await Promise.all([
+    Promise.all(visible.map((p) => coverageOf(deps, p.id, stats[p.id]).catch(() => ({ mapped: 0, total: 0 })))),
+    policyEnforcement(deps, caller, visible, (p) => (stats[p.id]?.activeRules ?? 0) > 0).catch((e) => {
+      if (isConsentError(e)) throw e;
+      return new Map<string, PolicyRow['enforcement']>();
+    }),
+  ]);
   const policies: PolicyRow[] = visible.map((p, i) => {
     const s = stats[p.id];
     return {
@@ -457,6 +489,7 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
       activeRules: s?.activeRules ?? 0,
       lastChange: s?.lastChange ?? null,
       decisions30d: s?.decisions ?? 0,
+      ...(enforcement.get(p.id)?.length ? { enforcement: enforcement.get(p.id) } : {}),
     };
   });
   return {

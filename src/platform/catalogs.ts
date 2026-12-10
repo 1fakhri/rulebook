@@ -1,4 +1,5 @@
 import { route } from '@forge/api';
+import type { WorkflowTransition, WorkflowValidator } from '../domain/enforcement';
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
 import { confluence, jira, jiraPost, okJson, truncated, type As } from './http';
 
@@ -69,7 +70,7 @@ type BulkWorkflows = {
   workflows?: {
     id?: string;
     scope?: { type?: string; project?: { id?: string } };
-    transitions?: { id?: string; name?: string; type?: string; toStatusReference?: string }[];
+    transitions?: { id?: string; name?: string; type?: string; toStatusReference?: string; validators?: WorkflowValidator[] }[];
   }[];
 };
 
@@ -97,32 +98,42 @@ async function workflowUsedBy(workflowId: string, projectId: string): Promise<bo
   return false;
 }
 
+type OurWorkflows = { workflows: NonNullable<BulkWorkflows['workflows']>; statusId: Map<string, string> };
+
 /**
- * The project's workflow transitions with destination status ids (initial "Create" transitions excluded).
+ * The project's own workflows (read:workflow:jira, as the app; the caller is checked as a project admin first).
  *
  * Project-scoped by construction: bulk `POST /rest/api/3/workflows` with `projectAndIssueTypes` = this project
- * x each of its issue types returns the workflows those pairs use (read:workflow:jira; needs admin, so as the
- * app; the caller is checked first). Defence in depth, every returned workflow must also be this project's: a
- * PROJECT-scoped workflow must name this project id, and a GLOBAL one must list it in its project usages
- * (read:project:jira + read:workflow:jira). Anything else is dropped.
+ * x each of its issue types returns the workflows those pairs use (needs admin, so as the app). Defence in depth, every
+ * returned workflow must also be this project's: a PROJECT-scoped workflow must name this project id, and a GLOBAL one
+ * must list it in its project usages (read:project:jira + read:workflow:jira). Anything else is dropped.
  */
-export async function getTransitionCatalog(projectKey: string, project?: ProjectInfo): Promise<TransitionCatalog> {
+async function projectWorkflows(projectKey: string, project?: ProjectInfo): Promise<OurWorkflows> {
   const info = project ?? (await getProjectInfo(projectKey));
   const pairs = info.issueTypes.slice(0, MAX_ISSUE_TYPE_PAIRS).map((t) => ({ projectId: info.id, issueTypeId: t.id }));
-  if (pairs.length === 0) return [];
+  if (pairs.length === 0) return { workflows: [], statusId: new Map() };
   const body = await okJson<BulkWorkflows>(
     await jiraPost('app', route`/rest/api/3/workflows`, { projectAndIssueTypes: pairs }),
     'getTransitionCatalog',
   );
   const statusId = new Map((body.statuses ?? []).map((s) => [s.statusReference ?? '', s.id ?? '']));
-  const out: TransitionCatalog = [];
-  const seen = new Set<string>();
+  const workflows: OurWorkflows['workflows'] = [];
   for (const wf of body.workflows ?? []) {
     const scopeType = String(wf.scope?.type ?? '').toUpperCase();
     let ours = false;
     if (scopeType === 'PROJECT') ours = String(wf.scope?.project?.id ?? '') === info.id;
     else if (scopeType === 'GLOBAL' && typeof wf.id === 'string' && wf.id !== '') ours = await workflowUsedBy(wf.id, info.id);
-    if (!ours) continue;
+    if (ours) workflows.push(wf);
+  }
+  return { workflows, statusId };
+}
+
+/** The project's workflow transitions with destination status ids (initial "Create" transitions excluded). */
+export async function getTransitionCatalog(projectKey: string, project?: ProjectInfo): Promise<TransitionCatalog> {
+  const { workflows, statusId } = await projectWorkflows(projectKey, project);
+  const out: TransitionCatalog = [];
+  const seen = new Set<string>();
+  for (const wf of workflows) {
     for (const t of wf.transitions ?? []) {
       if (String(t.type ?? '').toLowerCase() === 'initial' || !t.id || !t.name || !t.toStatusReference) continue;
       const toStatusId = statusId.get(t.toStatusReference) ?? '';
@@ -131,6 +142,22 @@ export async function getTransitionCatalog(projectKey: string, project?: Project
       if (seen.has(k)) continue;
       seen.add(k);
       out.push({ id: String(t.id), name: t.name, toStatusId: String(toStatusId) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Every transition of the project's workflows with its validators (one entry per workflow copy), for "does this
+ * transition run Rulebook policy check?" (src/domain/enforcement.ts). Same read and scoping as getTransitionCatalog.
+ */
+export async function getWorkflowTransitions(projectKey: string): Promise<WorkflowTransition[]> {
+  const { workflows } = await projectWorkflows(projectKey);
+  const out: WorkflowTransition[] = [];
+  for (const wf of workflows) {
+    for (const t of wf.transitions ?? []) {
+      if (!t.id) continue;
+      out.push({ id: String(t.id), name: t.name ?? '', validators: Array.isArray(t.validators) ? t.validators : [] });
     }
   }
   return out;

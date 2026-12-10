@@ -87,6 +87,10 @@ export type RovoDeps = {
   getIssueProject(issueKey: string): Promise<string>;
   /** Reads for the check-policy dry run (as the app, like the validator). */
   check: CheckDeps;
+  /** The project's workflow transitions with their validators, as the app (UI gate 2 J-B1; src/resolvers/enforcement.ts). */
+  getWorkflowTransitions?(projectKey: string): Promise<import('../domain/enforcement').WorkflowTransition[]>;
+  /** Rulebook's own app id, to recognise its validator. */
+  appId?: string;
   now(): Date;
 };
 

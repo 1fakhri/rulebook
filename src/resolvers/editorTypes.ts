@@ -131,8 +131,14 @@ export type FieldError = { path: string; message: string };
 export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED' | 'PREVIEW_NOT_DONE' | 'PREVIEW_AGAIN';
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode };
 
+/**
+ * Does the project's workflow run "Rulebook policy check" on the transition (UI gate 2 J-B1)? Only sent to admins of
+ * the project. 'unknown': Rulebook couldn't tell (the UI then shows the step to add it, with the exact path).
+ */
+export type EnforcementView = { transitionId: string; transitionName: string; state: 'runs' | 'missing' | 'unknown' };
+
 /** `staged`: rules approved by this call; `activated`: of those, live now (0 when they wait for the page publish). */
-export type ApproveResult = { staged: number; activated: number; activatesOnPublish: boolean };
+export type ApproveResult = { staged: number; activated: number; activatesOnPublish: boolean; enforcement?: EnforcementView[] };
 /** The editor's cheap drafting poll. */
 export type DraftStatus = { latestVersion: number; source?: 'rovo' | 'fallback'; staging?: StagingView | null };
 export type DraftResult = { saved: number; needsHuman: number; policyVersion?: number; message: string };
