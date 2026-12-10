@@ -56,3 +56,4 @@ static/ui/build/
 static/ui/node_modules/
 static/ui/harness-build/
 static/ui/src/generated/
+scripts/ui/.standin.js
