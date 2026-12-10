@@ -125,7 +125,11 @@ const rovoDeps = (): RovoDeps => ({
 });
 
 /** Editor and byline resolvers (src/resolvers/editor.ts): same production wiring, plus the admin project picker. */
-const editorDeps = (): EditorDeps => ({ ...rovoDeps(), listAdminProjects: getAdminProjects });
+const editorDeps = (): EditorDeps => ({
+  ...rovoDeps(),
+  listAdminProjects: getAdminProjects,
+  getDraftPage: (pageId) => getPageStorage(pageId, { draft: true, as: 'user' }),
+});
 resolver.define('getPolicyState', editorResolver(getPolicyState, editorDeps));
 resolver.define('getDraftStatus', editorResolver(getDraftStatus, editorDeps));
 resolver.define('listAdminProjects', editorResolver(listAdminProjects, editorDeps));

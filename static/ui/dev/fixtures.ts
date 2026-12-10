@@ -209,6 +209,11 @@ export const SCENARIOS: Scenario[] = [
     extension: byline(), responses: { getPolicyState: ok(S.active) },
   },
   {
+    view: 'byline', name: 'page-draft', title: 'Unpublished page edit (Preview impact)', note: 'The page has an unpublished $500 to $300 edit: primary "Preview impact".',
+    extension: byline(),
+    responses: { getPolicyState: ok({ ...S.active, pageDraftDiffers: true, draftSentences: S.active.sentences.map((x) => x.text.replace('$500', '$300')) }) },
+  },
+  {
     view: 'byline', name: 'draft-pending', title: 'Draft differs (Preview impact)', note: 'Primary "Preview impact" when a draft waits.',
     extension: byline(), responses: { getPolicyState: ok(S.pending) },
   },

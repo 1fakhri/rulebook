@@ -70,6 +70,12 @@ export type PolicyState = {
   pageChanged: boolean;
   /** Drafted or staged rules exist that differ from the rules in force (and some rules are in force). */
   draftPending: boolean;
+  /**
+   * The page has an unpublished Confluence draft whose sentences differ from the version in force (read as the caller,
+   * for editors only). The impact preview runs it at once; `draftSentences` holds its sentences.
+   */
+  pageDraftDiffers?: boolean;
+  draftSentences?: string[];
   /** Caller can edit the page and administer the linked project (or, when unlinked, edit the page). */
   canEdit: boolean;
   /** Catalogs for the inline editors: only for a project admin of the linked project, else null (read-only). */

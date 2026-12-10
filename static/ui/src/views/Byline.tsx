@@ -32,6 +32,7 @@ function metaLine(s: PolicyState): string {
     const waiting = s.rules.draft.length + s.rules.staged.length;
     parts.push(p.activeVersion ? `v${p.latestVersion} draft: ${plural(waiting, 'rule')} to review` : `v${p.latestVersion} draft, not in force yet`);
   }
+  if (s.pageDraftDiffers) parts.push('Unpublished edit');
   if (p?.projectKey) parts.push(`Project ${p.projectKey}`);
   return parts.join(' · ');
 }
@@ -139,7 +140,7 @@ export function Byline({ host }: { host: Host }) {
         ? { label: 'Draft without Rovo', run: draftWithoutRovo, busy: 'fallback' as const }
         : { label: 'Turn into rules', run: turnIntoRules, busy: 'primary' as const }
       : null
-    : state.draftPending
+    : state.draftPending || state.pageDraftDiffers
       ? { label: 'Preview impact', run: () => toEditor({ view: 'preview' }), busy: 'open' as const }
       : drafts > 0 && state.canEdit
         ? { label: `Review ${plural(drafts, 'draft rule')}`, run: () => toEditor(), busy: 'open' as const }

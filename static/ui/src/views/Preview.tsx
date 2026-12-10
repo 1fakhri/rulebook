@@ -212,9 +212,10 @@ type PreviewProps = {
 export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: PreviewProps) {
   const s = state;
   const pageId = s.pageId;
-  const differs = s.pageChanged || s.draftPending;
+  // An unpublished Confluence draft that differs from the version in force counts too (the server reads it as the user).
+  const differs = s.pageChanged || s.draftPending || !!s.pageDraftDiffers;
   const allRules = useMemo(() => [...s.rules.draft, ...s.rules.staged, ...s.rules.active], [s]);
-  const pageText = useMemo(() => s.sentences.map((x) => x.text).join('\n'), [s]);
+  const pageText = useMemo(() => (s.draftSentences ?? s.sentences.map((x) => x.text)).join('\n'), [s]);
   const canPreview = s.canEdit && !!s.policy?.projectKey && allRules.length > 0;
 
   const [windowDays, setWindowDays] = useState<number>(30);
@@ -415,7 +416,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         </h2>
         <p className="rb-meta">
           {differs
-            ? 'The page text is below. Change a sentence to see what that edit would do instead. Nothing is saved to the page.'
+            ? `The page ${s.pageDraftDiffers ? 'draft' : 'text'} is below. Change a sentence to see what that edit would do instead. Nothing is saved to the page.`
             : `This page matches ${activeVersion ? `v${activeVersion} in force` : 'its rules'}. Change a sentence below (for example an amount) to see what the edit would have done. One sentence per line; nothing is saved to the page.`}
         </p>
       </div>

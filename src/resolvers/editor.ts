@@ -1,13 +1,15 @@
 import { parseSentence } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
-import { matchSentences, type Sentence } from '../domain/sentences';
+import { PolicyTooLargeError, matchSentences, splitSentences, type Sentence } from '../domain/sentences';
 import { NORMATIVE, buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
 import {
   PageTooLongError, PolicyLinkError, RovoInputError, assertLink, draftFromPage, pageIdOf, projectKeyOf, readPage,
   type Input, type RovoDeps,
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
-import { LimitError } from '../security/limits';
+import { LimitError, REFUSED } from '../security/limits';
+import { PlatformError } from '../platform/http';
+import type { PageStorage } from '../platform/confluence';
 import { StoreError, stagingExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
   RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView, StagingView,
@@ -25,6 +27,8 @@ import type {
 export type EditorDeps = RovoDeps & {
   /** Projects the caller can administer (as the caller, at most 50). */
   listAdminProjects(): Promise<AdminProject[]>;
+  /** The page's current draft (`get-draft=true`), as the caller. Optional: without it no unpublished draft is read. */
+  getDraftPage?(pageId: string): Promise<PageStorage>;
 };
 
 /** A refusal whose message is safe to show as is. */
@@ -185,6 +189,14 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
   // A newer draft waits beside the rules in force (more drafts of the live version itself just add to it).
   const draftPending = activeVersion !== null && activeVersion !== latest && (draft.length > 0 || staged.length > 0);
 
+  // An unpublished Confluence draft that differs from the version in force: the preview runs it at once. Read only for
+  // an editor, with rules in force and nothing else already waiting; one 'read' point; silent fallback on any refusal.
+  let pageDraft: Sentence[] | null = null;
+  if (deps.getDraftPage && canEditPage && activeVersion !== null && !pageChanged && !draftPending) {
+    const inForce = activeVersion === latest ? drafted : asSentences((await deps.repo.getVersion(policy.id, activeVersion))?.sentences ?? []);
+    pageDraft = await unpublishedDraft(deps, caller, pageId, inForce);
+  }
+
   let catalogs: PolicyState['catalogs'] = null;
   if (admin && policy.projectKey) {
     const [fields, transitions, issueTypes, groups] = await Promise.all([
@@ -217,10 +229,33 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
     },
     pageChanged,
     draftPending,
+    ...(pageDraft ? { pageDraftDiffers: true, draftSentences: pageDraft.map((x) => x.text) } : {}),
     // Unlinked: page editors may pick a project (the picker lists only projects they administer).
     canEdit: policy.projectKey ? canEditPage && admin : canEditPage,
     catalogs,
   };
+}
+
+/**
+ * The page's unpublished draft (`get-draft=true`, as the caller) when its sentences differ from `inForce`; null when
+ * there is none, it matches, or it can't be read (400/403/404, too long, the read limiter): the state then reads as
+ * before, never as an error.
+ */
+async function unpublishedDraft(deps: EditorDeps, caller: Caller, pageId: string, inForce: Sentence[]): Promise<Sentence[] | null> {
+  try {
+    const out = await deps.guarded({ user: caller.accountId }, 'read', async () => {
+      const d = await deps.getDraftPage!(pageId);
+      return splitSentences(d.body?.storage?.value ?? '');
+    });
+    if (out === REFUSED) return null;
+    return matchSentences(inForce, out).some((m) => m.kind !== 'same') ? out : null;
+  } catch (e) {
+    if (isConsentError(e)) throw e;
+    if (e instanceof LimitError || e instanceof PolicyTooLargeError) return null;
+    if (e instanceof PlatformError && [400, 403, 404].includes(e.status)) return null;
+    console.warn(`policy state: page draft not read (${e instanceof Error ? e.name : 'UnknownError'})`);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@ import {
 } from '../../src/resolvers/editor';
 import { saveDraftRules } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
-import { createLimiter } from '../../src/security/limits';
+import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { POLICY_XHTML } from '../fixtures/policies';
 
@@ -111,6 +111,77 @@ function setup(initial: Opts = {}) {
 }
 
 describe('getPolicyState', () => {
+  describe('an unpublished Confluence draft', () => {
+    const inForce = async () => {
+      const t = setup();
+      await t.seed();
+      const [draft] = await t.repo.listRules((await t.policyOf()).id);
+      await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, CONTEXT, t.deps);
+      t.order.length = 0;
+      return t;
+    };
+    const edited = POLICY_XHTML.replace('$500', '$300');
+
+    it('a draft that differs from the version in force: pageDraftDiffers and its sentences, one read point', async () => {
+      const { deps, order } = await inForce();
+      const asked: string[] = [];
+      deps.getDraftPage = async (id) => {
+        asked.push(id);
+        return page(edited, id, 8);
+      };
+      const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+      expect(s.pageChanged).toBe(false);
+      expect(s.draftPending).toBe(false);
+      expect(s.pageDraftDiffers).toBe(true);
+      expect(s.draftSentences).toEqual(splitSentences(edited).map((x) => x.text));
+      expect(s.draftSentences!.join(' ')).toContain('$300');
+      expect(asked).toEqual([PAGE_ID]);
+      expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:read']);
+    });
+
+    it('a draft equal to the version in force, or none (the published page comes back): no flag', async () => {
+      const { deps } = await inForce();
+      deps.getDraftPage = async (id) => page(POLICY_XHTML, id);
+      const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+      expect(s.pageDraftDiffers).toBeUndefined();
+      expect(s.draftSentences).toBeUndefined();
+    });
+
+    it('falls back silently on 400/403/404 and over the read limit', async () => {
+      for (const status of [400, 403, 404]) {
+        const { deps } = await inForce();
+        deps.getDraftPage = async () => {
+          throw new PlatformError(status, 'getPageStorage');
+        };
+        const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+        expect(s.pageDraftDiffers).toBeUndefined();
+        expect(s.rules.active).toHaveLength(1);
+      }
+      const { deps } = await inForce();
+      deps.getDraftPage = async (id) => page(edited, id);
+      deps.guarded = async () => {
+        throw new LimitError();
+      };
+      expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).pageDraftDiffers).toBeUndefined();
+    });
+
+    it('is not read for someone who can only view the page, nor before any rule is in force', async () => {
+      const viewer = await inForce();
+      let asked = 0;
+      viewer.deps.getDraftPage = async (id) => {
+        asked++;
+        return page(edited, id);
+      };
+      viewer.opts.canEdit = false;
+      expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, viewer.deps)).pageDraftDiffers).toBeUndefined();
+      const fresh = setup();
+      await fresh.seed();
+      fresh.deps.getDraftPage = viewer.deps.getDraftPage;
+      expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, fresh.deps)).pageDraftDiffers).toBeUndefined();
+      expect(asked).toBe(0);
+    });
+  });
+
   it('a page without a policy: sentences with ids, zero coverage, no rules', async () => {
     const { deps } = setup();
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
