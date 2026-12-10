@@ -1,3 +1,4 @@
+import { queueErrorText } from '../queue/queueError';
 import { needsActionNotice } from '../domain/ruleWords';
 import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
@@ -134,7 +135,7 @@ async function finish(policy: Policy, staging: Staging, pageVersion: number, dep
   if (staging.unstagedLate) return null; // activated after an unstage: nobody is flagged
   if (opts.deferFlags) {
     if (first) await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
-    await opts.deferFlags(staging.id, pageVersion).catch((e) => console.error(`activation: flag queue refused (${errName(e)})`));
+    await opts.deferFlags(staging.id, pageVersion).catch((e) => console.error(`activation: flag queue refused (${queueErrorText(e)})`));
     return null;
   }
   const flags = await flagOpenAffected(policy, staging, deps);

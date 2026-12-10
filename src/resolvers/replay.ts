@@ -1,3 +1,4 @@
+import { queueErrorText } from '../queue/queueError';
 import { createHash } from 'node:crypto';
 import { fieldsUsed, summarize } from '../domain/replay';
 import type { Rule } from '../domain/rules';
@@ -183,7 +184,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
       await deps.pushReplay(replayId);
     } catch (e) {
       // The queue refused the event: nothing ran, so the attempt is refunded.
-      console.error(`replay push refused (${e instanceof Error ? e.name : 'UnknownError'})`);
+      console.error(`replay push refused (${queueErrorText(e)})`);
       await deps.repo.updateReplay(replayId, { status: 'failed', result: { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 0, error: START_FAILED } }).catch(() => {});
       return REFUSED;
     }
