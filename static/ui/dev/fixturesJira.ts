@@ -189,6 +189,10 @@ const decisionsBy: Responder = (p) => {
 };
 
 const ADMIN_NOT_SET_UP: SampleStatusResult = { state: 'not_set_up', canSetUp: true };
+const SAMPLE_RUNNING = {
+  setupId: 's1', status: 'running', projectKey: 'RFS', group: 'Finance (sample)',
+  progress: { done: 4, total: 10, label: 'Creating the sample refund requests' },
+} as const;
 const SAMPLE_READY: SampleStatusResult = {
   state: 'ready',
   view: {
@@ -349,6 +353,29 @@ export const JIRA_SCENARIOS: Scenario[] = [
     extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
   },
   {
+    ...base, view: 'home', name: 'sample-running', title: 'First run: sample setting up', note: 'After "Set up the sample": progress with the current step.',
+    extension: home(),
+    responses: homeResponses({
+      listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP),
+      sampleStart: ok(SAMPLE_RUNNING), sampleStep: 'pending',
+    }),
+    after: (root) => click(root, 'Set up the sample'),
+  },
+  {
+    ...base, view: 'home', name: 'sample-paused', title: 'First run: sample setup paused', note: 'A step stopped with a plain reason; "Continue setup" resumes.',
+    extension: home(),
+    responses: homeResponses({
+      listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP),
+      sampleStart: ok(SAMPLE_RUNNING),
+      sampleStep: ok({ ...SAMPLE_RUNNING, error: "Jira didn't answer while creating the sample requests. Continue setup to pick up where it stopped." }),
+    }),
+    after: (root) => click(root, 'Set up the sample'),
+  },
+  {
+    ...base, view: 'home', name: 'sample-not-admin', title: 'First run: not a Jira admin', note: 'Only a Jira admin can set up the sample: says so, no button.',
+    extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok({ state: 'not_set_up' }) }),
+  },
+  {
     ...base, view: 'home', name: 'no-policies-sample-ready', title: 'No policies, sample ready', note: 'The sample exists but no page is turned into rules yet: "No policies yet" with both paths.',
     extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(SAMPLE_READY) }),
   },
@@ -368,6 +395,11 @@ export const JIRA_SCENARIOS: Scenario[] = [
     after: async (root) => (await waitFor(() => root.querySelector<HTMLButtonElement>('button[aria-controls="rb-rules-sample-policy"]'))).click(),
   },
   {
+    ...base, view: 'home', name: 'policies-rules-error', title: 'Policy expanded: rules error', note: "A policy's rules didn't load: plain error with retry inside the row.",
+    extension: home(), responses: homeResponses({ getPolicyRules: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } }),
+    after: async (root) => (await waitFor(() => root.querySelector<HTMLButtonElement>('button[aria-controls="rb-rules-sample-policy"]'))).click(),
+  },
+  {
     ...base, view: 'home', name: 'policies-with-warning', title: 'Policies with the not-checked warning', note: '3 transitions in 30 days couldn\'t be checked.',
     extension: home(), responses: homeResponses({ listPolicies: ok({ ...POLICIES, notChecked30d: 3 }) }),
   },
@@ -383,6 +415,26 @@ export const JIRA_SCENARIOS: Scenario[] = [
     ...base, view: 'home', name: 'decisions', title: 'Decisions (audit)', note: 'The audit table with filters in one row.',
     extension: home(), responses: homeResponses(),
     after: (root) => click(root, 'Decisions'),
+  },
+  {
+    ...base, view: 'home', name: 'decisions-loading', title: 'Decisions: loading', note: 'Table skeleton under the filters.',
+    extension: home(), responses: homeResponses({ listDecisions: 'pending' }),
+    after: (root) => click(root, 'Decisions'),
+  },
+  {
+    ...base, view: 'home', name: 'decisions-error', title: 'Decisions: error', note: "The decisions didn't load: plain error with retry; the filters stay.",
+    extension: home(), responses: homeResponses({ listDecisions: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } }),
+    after: (root) => click(root, 'Decisions'),
+  },
+  {
+    ...base, view: 'home', name: 'decisions-more-error', title: 'Decisions: Load more failed', note: 'The rows already shown stay; the error replaces the button.',
+    extension: home(),
+    responses: homeResponses({ listDecisions: (p, n) => (n === 0 ? (decisionsBy as (p: Record<string, unknown>, n: number) => Result<unknown>)(p, n) : { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." }) }),
+    after: async (root) => {
+      await click(root, 'Decisions');
+      await wait(500);
+      await click(root, 'Load more');
+    },
   },
   {
     ...base, view: 'home', name: 'decisions-filtered', title: 'Decisions, filtered', note: 'From the warning: Not checked, last 30 days.',

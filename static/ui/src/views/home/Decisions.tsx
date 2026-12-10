@@ -92,6 +92,8 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  /** A failed "Load more" keeps the rows already shown; the error sits where the button was. */
+  const [moreError, setMoreError] = useState<string | null>(null);
   /** Logged decisions looked at so far (visible or not): the honest "newest N" of the empty state. */
   const [scanned, setScanned] = useState(0);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
@@ -121,6 +123,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
     const id = ++seq.current;
     setRows(null);
     setError(null);
+    setMoreError(null);
     const out = await fetchFrom(f, undefined, id);
     if (id !== seq.current) return;
     if (typeof out === 'string') setError(out);
@@ -138,11 +141,12 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
   const loadMore = async () => {
     if (!cursor) return;
     setMore(true);
+    setMoreError(null);
     const id = seq.current;
     const out = await fetchFrom(filter, cursor, id);
     setMore(false);
     if (id !== seq.current) return;
-    if (typeof out === 'string') setError(out);
+    if (typeof out === 'string') setMoreError(out);
     else {
       setRows((r) => [...(r ?? []), ...out.rows]);
       setCursor(out.cursor);
@@ -205,11 +209,15 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
             No decisions on requests you can view in the newest {scanned.toLocaleString('en-US')}
           </Heading>
           <p className="rb-p">Older decisions may include requests you can view. Load older decisions to keep looking.</p>
-          <div>
-            <Button isLoading={more} onClick={() => void loadMore()}>
-              Load older
-            </Button>
-          </div>
+          {moreError ? (
+            <LoadError error={moreError} what="older decisions" where="Jira" onRetry={() => void loadMore()} />
+          ) : (
+            <div>
+              <Button isLoading={more} onClick={() => void loadMore()}>
+                Load older
+              </Button>
+            </div>
+          )}
         </div>
       ) : rows.length === 0 ? (
         <div className="rb-empty rb-stack-100">
@@ -264,7 +272,8 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
               </tbody>
             </table>
           </div>
-          {cursor && (
+          {cursor && moreError && <LoadError error={moreError} what="older decisions" where="Jira" onRetry={() => void loadMore()} />}
+          {cursor && !moreError && (
             <div>
               <Button isLoading={more} onClick={() => void loadMore()}>
                 Load more
