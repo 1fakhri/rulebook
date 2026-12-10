@@ -1,3 +1,4 @@
+import type { WorkflowTransition } from '../domain/enforcement';
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
@@ -316,6 +317,17 @@ export class MemoryRepo implements Repo {
     return r ? clone(r) : null;
   }
   private leases = new Map<string, string>();
+  private workflows = new Map<string, { json: string; at: string }>();
+  async getWorkflowCache(projectKey: string, notBefore: string) {
+    const c = this.workflows.get(projectKey);
+    return c && c.at >= notBefore ? (JSON.parse(c.json) as WorkflowTransition[]) : null;
+  }
+  async putWorkflowCache(projectKey: string, transitions: WorkflowTransition[], at: string) {
+    this.workflows.set(projectKey, { json: JSON.stringify(transitions), at });
+  }
+  async clearWorkflowCache(projectKey: string) {
+    this.workflows.delete(projectKey);
+  }
   async claimSampleLease(id: string, until: string, now: string) {
     const cur = this.leases.get(id);
     if (cur !== undefined && !(cur < now)) return false;

@@ -232,7 +232,7 @@ describe('migrations', () => {
       expect(m.statement.includes(';'), m.name).toBe(false);
       return match![1];
     });
-    expect(tables.sort()).toEqual(['decisions', 'feedback', 'limits', 'notices', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups', 'stagings']);
+    expect(tables.sort()).toEqual(['decisions', 'feedback', 'limits', 'notices', 'policies', 'policy_versions', 'replays', 'rules', 'sample_setups', 'stagings', 'workflow_cache']);
     expect(new Set(MIGRATIONS.map((m) => m.name)).size).toBe(MIGRATIONS.length);
     // Applied migrations are never edited: later changes are appended, in order, as single ALTER statements.
     expect(MIGRATIONS.slice(0, 7).every((m) => m.statement.startsWith('CREATE TABLE'))).toBe(true);
@@ -241,7 +241,7 @@ describe('migrations', () => {
     // Task 13: a new table, appended as its own migration.
     expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual([
       'v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices', 'v018_notice_commented_at', 'v019_staging_unchecked',
-      'v020_staging_unstaged_late', 'v021_sample_lease',
+      'v020_staging_unstaged_late', 'v021_sample_lease', 'v022_workflow_cache',
     ]);
     // Security gate 2 L6: the sample lease column, claimed with a conditional UPDATE.
     expect(MIGRATIONS[20].statement).toBe('ALTER TABLE sample_setups ADD COLUMN lease_until VARCHAR(32) NULL');

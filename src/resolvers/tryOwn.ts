@@ -361,6 +361,7 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
   });
   const created = settled(out);
   // Whether Jira will run the check on the picked transition (the caller administers the project: checked above).
+  await deps.repo.clearWorkflowCache(c.projectKey).catch(() => {}); // read afresh after a create (N2)
   const map = await enforcementOf(deps, c.caller, [{ projectKey: c.projectKey, transitions: [target] }]);
   const enforcement = map.get(c.projectKey)?.[0];
   return enforcement ? { ...created, enforcement } : created;

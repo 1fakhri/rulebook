@@ -212,4 +212,14 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v021_sample_lease',
     statement: 'ALTER TABLE sample_setups ADD COLUMN lease_until VARCHAR(32) NULL',
   },
+  {
+    // The workflow check state per project, kept 5 minutes (security gate 2 re-check 1, N2): only Rulebook's own
+    // validators are stored, so this holds transition ids, names and destination statuses only.
+    name: 'v022_workflow_cache',
+    statement: `CREATE TABLE IF NOT EXISTS workflow_cache (
+  project_key VARCHAR(32) NOT NULL PRIMARY KEY,
+  transitions_json LONGTEXT NOT NULL,
+  read_at VARCHAR(32) NOT NULL
+)`,
+  },
 ];

@@ -298,9 +298,11 @@ describe('createPolicyFromSentence', () => {
       ]),
     });
     const transitionReads = () => order.filter((o) => o.startsWith('getTransitions')).length;
+    // N2: a cached state from before the create is not trusted: the create invalidates it and reads afresh
+    await deps.repo.putWorkflowCache('PAY', [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [{ ruleKey: 'forge:expression-validator', parameters: { key: `ari:cloud:ecosystem::extension/${APP}/env-1/static/rulebook-validator` } }] }], new Date(NOW).toISOString());
     const out = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
     expect(out.enforcement).toEqual({ transitionId: '31', transitionName: 'Pay refund', state: 'missing' });
-    expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:draft', 'guarded:read']);
+    expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:draft', 'guarded:workflow']); // N2
     // Review 16b round 1, finding 3: the name comes from the guarded draft, so no transition read outside the limiter,
     // and the workflow is read once.
     expect(order).not.toContain('getTransitions:unguarded');

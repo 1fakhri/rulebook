@@ -469,3 +469,19 @@ describe('SqlRepo sample lease (security gate 2 L6)', () => {
     expect(executed[2].query).toBe('UPDATE sample_setups SET lease_until = NULL WHERE id = ?');
   });
 });
+
+describe('SqlRepo workflow cache (security gate 2 re-check 1, N2)', () => {
+  it('reads only a fresh row, upserts, and clears per project with bound values', async () => {
+    const repo = new SqlRepo();
+    selectRows = [];
+    expect(await repo.getWorkflowCache('PAY', '2026-12-11T09:55:00.000Z')).toBeNull();
+    expect(executed[0]).toEqual({ query: 'SELECT transitions_json FROM workflow_cache WHERE project_key = ? AND read_at >= ? LIMIT 1', params: ['PAY', '2026-12-11T09:55:00.000Z'] });
+    const list = [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [] }];
+    selectRows = [{ transitions_json: JSON.stringify(list) }];
+    expect(await repo.getWorkflowCache('PAY', 'x')).toEqual(list);
+    await repo.putWorkflowCache('PAY', list, 'at');
+    expect(executed[2].params).toEqual(['PAY', JSON.stringify(list), 'at']);
+    await repo.clearWorkflowCache('PAY');
+    expect(executed[3]).toEqual({ query: 'DELETE FROM workflow_cache WHERE project_key = ?', params: ['PAY'] });
+  });
+});

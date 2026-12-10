@@ -662,11 +662,23 @@ describe('UI gate 2 J-B1: approve says whether Jira runs Rulebook policy check',
     return { out, reads, guarded: t.guardedCalls };
   };
 
+  it('N2: approving invalidates the cached workflow state of the project and reads it afresh', async () => {
+    const t = setup();
+    await t.seed();
+    const reads: string[] = [];
+    Object.assign(t.deps, { appId: APP, getWorkflowTransitions: async (k: string) => (reads.push(k), [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [check] }]) });
+    await t.repo.putWorkflowCache('PAY', [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [] }], new Date(NOW).toISOString());
+    const [draft] = await t.repo.listRules((await t.policyOf()).id);
+    const out = await approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, CONTEXT, t.deps);
+    expect(out.enforcement).toEqual([{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }]);
+    expect(reads).toEqual(['PAY']);
+  });
+
   it('runs: the governed transition carries our validator in every workflow', async () => {
     const { out, reads, guarded } = await approveOne(async () => [{ id: '31', name: 'Pay refund', toStatusId: '10003', validators: [check] }]);
     expect(out.enforcement).toEqual([{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }]);
     expect(reads).toEqual(['PAY']);
-    expect(guarded).toEqual(['read']);
+    expect(guarded).toEqual(['workflow']); // N2: its own kind, no install bucket
   });
 
   it("review 16b round 1: another workflow's '31' to another status doesn't count against the rule's own", async () => {

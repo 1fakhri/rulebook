@@ -471,6 +471,8 @@ export async function approveRules(input: Input, context: unknown, deps: EditorD
   // Whether Jira runs the check on the approved rules' transitions (the caller is an admin of the project: ownedPolicy).
   const approvedEnforcement = async () => {
     const approved = all.filter((r) => ruleIds.includes(r.id) && r.version === o.latest);
+    // An admin approving may just have added the check: read the workflow afresh (N2 cache invalidated).
+    await deps.repo.clearWorkflowCache(projectKey).catch(() => {});
     const map = await enforcementOf(deps, o.caller, [{ projectKey, transitions: approved.map((r) => ({ id: r.scope.transitionId, name: r.scope.transitionName, toStatusId: r.scope.toStatusId })) }]);
     return map.get(projectKey) ?? [];
   };

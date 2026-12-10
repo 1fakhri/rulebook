@@ -1,3 +1,4 @@
+import type { WorkflowTransition } from '../domain/enforcement';
 import type { Rule } from '../domain/rules';
 
 export type Policy = {
@@ -315,6 +316,10 @@ export interface Repo {
    * (none, or one that ended before `now`). Security gate 2 L6.
    */
   claimSampleLease(id: string, until: string, now: string): Promise<boolean>;
+  /** The project's cached workflow transitions when read at or after `notBefore`, else null (N2). */
+  getWorkflowCache(projectKey: string, notBefore: string): Promise<WorkflowTransition[] | null>;
+  putWorkflowCache(projectKey: string, transitions: WorkflowTransition[], at: string): Promise<void>;
+  clearWorkflowCache(projectKey: string): Promise<void>;
   releaseSampleLease(id: string): Promise<void>;
   /** Latest sample setup (optionally for one project). */
   getSample(projectKey?: string): Promise<SampleSetup | null>;

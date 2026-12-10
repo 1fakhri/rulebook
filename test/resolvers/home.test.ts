@@ -434,6 +434,9 @@ describe('listPolicies', () => {
     expect(row.enforcement).toEqual([{ transitionId: ruleTransition, transitionName: R1.scope.transitionName, state: 'missing' }]);
     expect(reads).toEqual([VISIBLE_POLICY.projectKey]);
     Object.assign(deps, { getWorkflowTransitions: async () => [{ id: ruleTransition, name: 'x', toStatusId: R1.scope.toStatusId, validators: [check] }, { id: ruleTransition, name: 'y', toStatusId: 'other', validators: [] }] });
+    // N2: within 5 minutes the cached state answers, with no workflow read
+    expect((await listPolicies({}, CONTEXT, deps)).policies[0].enforcement?.[0].state).toBe('missing');
+    deps.now = () => new Date(Date.parse(NOW) + 6 * 60_000);
     expect((await listPolicies({}, CONTEXT, deps)).policies[0].enforcement?.[0].state).toBe('runs');
     // Not an admin of the project: no workflow read, no field.
     reads.length = 0;

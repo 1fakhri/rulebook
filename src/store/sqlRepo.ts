@@ -1,3 +1,4 @@
+import type { WorkflowTransition } from '../domain/enforcement';
 import { migrationRunner, sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
@@ -492,6 +493,25 @@ export class SqlRepo implements Repo {
   }
 
   // Forge SQL is one database per installation, so sample_setups needs no installation column.
+  async getWorkflowCache(projectKey: string, notBefore: string) {
+    const rows = await q('SELECT transitions_json FROM workflow_cache WHERE project_key = ? AND read_at >= ? LIMIT 1', projectKey, notBefore);
+    if (!rows[0]) return null;
+    const list = parse(rows[0].transitions_json);
+    return Array.isArray(list) ? (list as WorkflowTransition[]) : null;
+  }
+
+  async putWorkflowCache(projectKey: string, transitions: WorkflowTransition[], at: string) {
+    await exec(
+      `INSERT INTO workflow_cache (project_key, transitions_json, read_at) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE transitions_json = VALUES(transitions_json), read_at = VALUES(read_at)`,
+      projectKey, JSON.stringify(transitions), at,
+    );
+  }
+
+  async clearWorkflowCache(projectKey: string) {
+    await exec('DELETE FROM workflow_cache WHERE project_key = ?', projectKey);
+  }
+
   async claimSampleLease(id: string, until: string, now: string) {
     return (await exec('UPDATE sample_setups SET lease_until = ? WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)', until, id, now)) === 1;
   }

@@ -23,7 +23,9 @@ import { windowStartIso, type Clock, type Repo } from '../store/repo';
  *   change watched by the editor's status poll, plus 40 page loads) fits (test/security/limits.test.ts);
  * - panel (the Jira issue panel's dry run) 240/user/hour AND 5,000/install/hour;
  * - userRead (work done with the caller's own token: listCreatableSpaces, the editor's page-draft read) 60/user/hour
- *   only: it costs no app quota, so no install bucket (security gate 2 L1).
+ *   only: it costs no app quota, so no install bucket (security gate 2 L1);
+ * - workflow (the workflow check state, read as the app only on a 5-minute cache miss) 60/user/hour only: its own
+ *   kind, so admins loading their policies never drain the shared `read` install bucket (security gate 2 N2).
  */
 
 export const LIMIT_MESSAGE = 'Too many tries. Wait a moment and retry.';
@@ -35,7 +37,7 @@ export class LimitError extends Error {
   }
 }
 
-export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback' | 'browse' | 'panel' | 'userRead';
+export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback' | 'browse' | 'panel' | 'userRead' | 'workflow';
 /**
  * Forge SQL is per installation, so the installation bucket key is the constant INSTALL_KEY: every context shape
  * (resolver, Rovo action, ...) lands in the same bucket whatever install id fields it carries.
@@ -60,6 +62,7 @@ export const LIMITS: Record<LimitKind, Spec> = {
   browse: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 3000 }] },
   panel: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 5000 }] },
   userRead: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }] },
+  workflow: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }] },
 };
 
 const isRefused = (r: unknown): r is typeof REFUSED => r === REFUSED;
