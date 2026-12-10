@@ -34,10 +34,11 @@ vi.mock('@forge/sql', () => ({
 }));
 
 describe('index wiring', () => {
-  it('validate fails open when the store is unavailable', async () => {
+  it('validate refuses with the retry message when the store is unavailable (security gate 2 M1(c))', async () => {
     const { validate } = await import('./index');
+    const { STORE_RETRY_MESSAGE } = await import('./validator/governedTransition');
     const out = await validate({ issue: { id: '1', key: 'PAY-1' }, transition: { id: 31, to: { id: '3' } } });
-    expect(out).toEqual({ result: true });
+    expect(out).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
   });
 
   it('validate with no issue key allows the transition', async () => {

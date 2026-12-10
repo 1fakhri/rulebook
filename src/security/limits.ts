@@ -14,9 +14,16 @@ import { windowStartIso, type Clock, type Repo } from '../store/repo';
  * API: `guarded(key, kind, run)` where `run: () => Promise<T | typeof REFUSED>`; the value
  * `run` returns is passed through unchanged. `createLimiter(repo, clock)` is the injectable form for tests.
  *
- * Limits: replay 6/user/hour AND 20/install/hour; draft 30/user/hour; sample 1/install/10 minutes;
- * read (check-policy, read-policy-page: many Jira calls as the app) 60/user/hour AND 600/install/hour;
- * feedback (the preview prompt) 5/user/hour AND 200/install/hour.
+ * Limits (the user bucket is always reserved before the install bucket):
+ * - replay 6/user/hour AND 20/install/hour; draft 30/user/hour AND 300/install/hour; sample 1/install/10 minutes;
+ * - read (check-policy, read-policy-page and other work as the app) 60/user/hour AND 600/install/hour;
+ * - feedback (the preview prompt) 5/user/hour AND 200/install/hour;
+ * - browse (listPolicies, listDecisions, getDraftStatus, getPolicyState: store reads) 240/user/hour AND
+ *   3,000/install/hour. Asked for 120/2,000; raised so that an hour of heavy normal use (two Rovo drafts and a staged
+ *   change watched by the editor's status poll, plus 40 page loads) fits (test/security/limits.test.ts);
+ * - panel (the Jira issue panel's dry run) 240/user/hour AND 5,000/install/hour;
+ * - userRead (work done with the caller's own token: listCreatableSpaces, the editor's page-draft read) 60/user/hour
+ *   only: it costs no app quota, so no install bucket (security gate 2 L1).
  */
 
 export const LIMIT_MESSAGE = 'Too many tries. Wait a moment and retry.';
@@ -28,7 +35,7 @@ export class LimitError extends Error {
   }
 }
 
-export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback';
+export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback' | 'browse' | 'panel' | 'userRead';
 /**
  * Forge SQL is per installation, so the installation bucket key is the constant INSTALL_KEY: every context shape
  * (resolver, Rovo action, ...) lands in the same bucket whatever install id fields it carries.
@@ -46,10 +53,13 @@ type Bucket = { scope: 'user' | 'install'; limit: number };
 type Spec = { windowSeconds: number; buckets: Bucket[] };
 export const LIMITS: Record<LimitKind, Spec> = {
   replay: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 6 }, { scope: 'install', limit: 20 }] },
-  draft: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 30 }] },
+  draft: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 30 }, { scope: 'install', limit: 300 }] },
   sample: { windowSeconds: 600, buckets: [{ scope: 'install', limit: 1 }] },
   read: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }, { scope: 'install', limit: 600 }] },
   feedback: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 5 }, { scope: 'install', limit: 200 }] },
+  browse: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 3000 }] },
+  panel: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 5000 }] },
+  userRead: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }] },
 };
 
 const isRefused = (r: unknown): r is typeof REFUSED => r === REFUSED;
@@ -88,4 +98,16 @@ let defaultLimiter: ReturnType<typeof createLimiter> | null = null;
 export function guarded<T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>): Promise<GuardResult<T>> {
   defaultLimiter ??= createLimiter(new SqlRepo());
   return defaultLimiter.guarded(key, kind, run);
+}
+
+export type GuardFn = <T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>) => Promise<GuardResult<T>>;
+
+/**
+ * `guarded` for a run that has no refusal before its costly step (it starts with the reads it is charged for), so it
+ * never returns REFUSED: the run's value, or the limiter's LimitError. The point is reserved before any read.
+ */
+export async function charged<T>(g: GuardFn, key: LimitKey, kind: LimitKind, run: () => Promise<T>): Promise<T> {
+  const out = await g<T>(key, kind, run);
+  if (out === REFUSED) throw new Error('charged: run returned REFUSED');
+  return out;
 }

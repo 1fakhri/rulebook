@@ -232,7 +232,8 @@ export async function listCreatableSpaces(input: Input, context: unknown, deps: 
       if (isConsent(e)) throw e;
       return false;
     });
-  const out = await deps.guarded({ user: caller.accountId }, 'read', async () => {
+  // Spaces and create permissions are read with the caller's own token: a per-user charge only (security gate 2 L1).
+  const out = await deps.guarded({ user: caller.accountId }, 'userRead', async () => {
     const all = (await deps.listSpaces()).slice(0, 50);
     const allowed: boolean[] = [];
     for (let i = 0; i < all.length; i += CONCURRENCY) {

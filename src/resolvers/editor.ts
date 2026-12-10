@@ -8,7 +8,7 @@ import {
   type Input, type RovoDeps,
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
-import { LimitError, REFUSED } from '../security/limits';
+import { LimitError, REFUSED, charged } from '../security/limits';
 import { PlatformError } from '../platform/http';
 import type { PageStorage } from '../platform/confluence';
 import { StoreError, stagingExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
@@ -134,9 +134,15 @@ export function stagingView(st: Staging | null, activeVersion: number | null, no
 }
 
 export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
-  const startedAt = Date.now();
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
+  // One 'browse' point, reserved before any read (security gate 2 M1(a), L7).
+  await deps.prepare?.();
+  return charged(deps.guarded, { user: caller.accountId }, 'browse', () => policyState(caller, pageId, deps));
+}
+
+async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Promise<PolicyState> {
+  const startedAt = Date.now();
   // The page read (as the caller: no view, no state), the store lookup and the edit check run together; nothing is
   // returned unless the page read succeeds.
   const [{ page, sentences }, policy, canEditPage] = await Promise.all([
@@ -280,7 +286,8 @@ function withinBudget<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
  */
 async function unpublishedDraft(deps: EditorDeps, caller: Caller, pageId: string, inForce: Sentence[]): Promise<Sentence[] | null> {
   try {
-    const out = await deps.guarded({ user: caller.accountId }, 'read', async () => {
+    // The draft is read with the caller's own token: a per-user charge only (security gate 2 L1).
+    const out = await deps.guarded({ user: caller.accountId }, 'userRead', async () => {
       const d = await deps.getDraftPage!(pageId);
       return splitSentences(d.body?.storage?.value ?? '');
     });
@@ -304,10 +311,15 @@ async function unpublishedDraft(deps: EditorDeps, caller: Caller, pageId: string
  * check, no sentences.
  */
 export async function getDraftStatus(input: Input, context: unknown, deps: EditorDeps): Promise<DraftStatus> {
-  callerFrom(context as Record<string, any>);
+  const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
-  if (!(await deps.canViewPage(pageId))) throw new AuthzError();
   await deps.prepare?.();
+  // One 'browse' point, reserved before the page check and the store reads (security gate 2 M1(a)).
+  return charged(deps.guarded, { user: caller.accountId }, 'browse', () => draftStatus(pageId, deps));
+}
+
+async function draftStatus(pageId: string, deps: EditorDeps): Promise<DraftStatus> {
+  if (!(await deps.canViewPage(pageId))) throw new AuthzError();
   const policy = await deps.repo.getPolicyByPage(pageId);
   if (!policy) return { latestVersion: 0, staging: null };
   const latestVersion = await deps.repo.latestVersion(policy.id);

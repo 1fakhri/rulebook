@@ -9,7 +9,7 @@ import {
 } from '../../src/resolvers/home';
 import { HIDDEN_POLICY } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
-import { LimitError } from '../../src/security/limits';
+import { LIMIT_MESSAGE, LimitError } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
 import { NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
@@ -203,7 +203,7 @@ describe('getIssueGovernance', () => {
     expect(out.governedBy.find((g) => g.ruleId === R2.id)!.precheck).toBeUndefined();
   });
 
-  it('the dry run runs under the read limiter; over the limit the panel still answers, with no pre-check', async () => {
+  it('the dry run runs under the panel limiter; over the limit the panel still answers, with no pre-check', async () => {
     const { deps } = await setup();
     const kinds: string[] = [];
     deps.guarded = async (_k, kind, run) => {
@@ -211,7 +211,7 @@ describe('getIssueGovernance', () => {
       return run();
     };
     await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
-    expect(kinds).toEqual(['read']);
+    expect(kinds).toEqual(['panel']);
     deps.guarded = async () => {
       throw new LimitError();
     };
@@ -628,5 +628,58 @@ describe('homeResolver', () => {
     const { deps } = await setup({ decisions: BLOCKED });
     const wrapped = homeResolver(requestApproval, () => deps);
     expect(await wrapped({ payload: { issueKey: 'PAY-1', accountId: CALLER }, context: {} })).toEqual({ ok: false, error: AUTHZ_MESSAGE });
+  });
+});
+
+describe('browse limiter on the home lists (security gate 2 M1(a))', () => {
+  /** A real limiter over its own store, already at the caller's browse cap. */
+  async function overBrowse(deps: HomeDeps) {
+    const { createLimiter, LIMITS } = await import('../../src/security/limits');
+    const counters = new MemoryRepo(() => new Date(NOW));
+    const limiter = createLimiter(counters, () => new Date(NOW));
+    const kinds: string[] = [];
+    deps.guarded = (key, kind, run) => {
+      kinds.push(kind);
+      return limiter.guarded(key, kind, run);
+    };
+    const cap = LIMITS.browse.buckets[0].limit;
+    for (let i = 0; i < cap; i++) await limiter.guarded({ user: CALLER }, 'browse', async () => 'ok');
+    return kinds;
+  }
+
+  it('listPolicies and listDecisions charge one browse point each, before any read', async () => {
+    const { deps, calls } = await setup({ decisions: BLOCKED });
+    const kinds: string[] = [];
+    deps.guarded = async (_k, kind, run) => {
+      kinds.push(`${kind}@${calls.length}`);
+      return run();
+    };
+    await listPolicies({}, CONTEXT, deps);
+    const afterPolicies = calls.length;
+    await listDecisions({}, CONTEXT, deps);
+    expect(afterPolicies).toBeGreaterThan(0);
+    // each charge came before that route's first store call
+    expect(kinds.filter((k) => k.startsWith('browse'))).toEqual(['browse@0', `browse@${afterPolicies}`]);
+    expect(calls.length).toBeGreaterThan(afterPolicies);
+  });
+
+  it('over the limit: the limit copy, and no store read, page check or issue search', async () => {
+    const { deps, calls, viewChecks, searches } = await setup({ decisions: BLOCKED });
+    await overBrowse(deps);
+    for (const fn of [listPolicies, listDecisions]) {
+      const res = await homeResolver(fn as never, () => deps)({ payload: {}, context: CONTEXT });
+      expect(res).toEqual({ ok: false, error: LIMIT_MESSAGE });
+    }
+    expect(calls).toEqual([]);
+    expect(viewChecks).toEqual([]);
+    expect(searches).toEqual([]);
+  });
+
+  it('a bad cursor is refused before the limiter (input checks are never charged)', async () => {
+    const { deps } = await setup();
+    const kinds = await overBrowse(deps);
+    kinds.length = 0;
+    await expect(listDecisions({ cursor: '!!' }, CONTEXT, deps)).rejects.toThrow(HomeInputError);
+    expect(kinds).toEqual([]);
   });
 });

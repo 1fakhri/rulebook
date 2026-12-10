@@ -136,7 +136,8 @@ describe('getPolicyState', () => {
       expect(s.draftSentences).toEqual(splitSentences(edited).map((x) => x.text));
       expect(s.draftSentences!.join(' ')).toContain('$300');
       expect(asked).toEqual([PAGE_ID]);
-      expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:read']);
+      // one browse point for the state, one per-user point for the draft read with the caller's token (gate 2 L1)
+      expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:browse', 'guarded:userRead']);
     });
 
     it('a draft read slower than its budget: the rules come back without it (never an error)', async () => {
@@ -168,9 +169,11 @@ describe('getPolicyState', () => {
       }
       const { deps } = await inForce();
       deps.getDraftPage = async (id) => page(edited, id);
-      deps.guarded = async () => {
-        throw new LimitError();
-      };
+      const real = deps.guarded;
+      deps.guarded = (async (key, kind, run) => {
+        if (kind === 'userRead') throw new LimitError();
+        return real(key, kind, run);
+      }) as typeof deps.guarded;
       expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps)).pageDraftDiffers).toBeUndefined();
     });
 
@@ -585,7 +588,7 @@ describe('getDraftStatus', () => {
     const spies = [vi.spyOn(deps, 'getFields'), vi.spyOn(deps, 'getTransitions'), vi.spyOn(deps, 'getIssueTypes'), vi.spyOn(deps, 'getGroups'), vi.spyOn(deps, 'getPage')];
     expect(await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, deps)).toEqual({ latestVersion: 1, source: 'rovo', staging: null });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
-    expect(order).toEqual([]); // no editPage / projectAdmin / limiter
+    expect(order).toEqual(['guarded:browse']); // no editPage / projectAdmin; one browse point (gate 2 M1(a))
   });
 
   it("refuses a page the caller can't view, an anonymous caller and a bad page id", async () => {
@@ -652,5 +655,36 @@ describe('UI gate 2 J-B1: approve says whether Jira runs Rulebook policy check',
     t.opts.admin = false;
     await expect(approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: [draft.id] }, CONTEXT, t.deps)).rejects.toThrow(AuthzError);
     expect(reads).toEqual([]);
+  });
+});
+
+describe('browse limiter on the editor reads (security gate 2 M1(a), L7)', () => {
+  /** Fills the caller's browse bucket in the test's own limiter store. */
+  async function fill(repo: MemoryRepo) {
+    const { LIMITS } = await import('../../src/security/limits');
+    const limiter = createLimiter(repo, () => new Date(NOW));
+    for (let i = 0; i < LIMITS.browse.buckets[0].limit; i++) await limiter.guarded({ user: LEAD }, 'browse', async () => 'ok');
+  }
+
+  it('getPolicyState and getDraftStatus over the limit: the limit copy, and no page, permission or store read', async () => {
+    const { deps, repo, seed } = setup();
+    await seed();
+    await fill(repo);
+    const spies = [
+      vi.spyOn(deps, 'getPage'), vi.spyOn(deps, 'canViewPage'), vi.spyOn(deps, 'assertCanEditPage'), vi.spyOn(deps, 'getFields'),
+      vi.spyOn(repo, 'getPolicyByPage'), vi.spyOn(repo, 'listRules'), vi.spyOn(repo, 'latestStaging'),
+    ];
+    for (const fn of [getPolicyState, getDraftStatus]) {
+      const res = await editorResolver(fn as never, () => deps)({ payload: { pageId: PAGE_ID }, context: CONTEXT });
+      expect(res).toEqual({ ok: false, error: new LimitError().message });
+    }
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('a bad page id is refused before the limiter', async () => {
+    const { deps, guardedCalls } = setup();
+    await expect(getPolicyState({ pageId: 'abc' }, CONTEXT, deps)).rejects.toThrow(/page id/);
+    await expect(getDraftStatus({ pageId: 'abc' }, CONTEXT, deps)).rejects.toThrow(/page id/);
+    expect(guardedCalls).toEqual([]);
   });
 });

@@ -214,6 +214,17 @@ describe('listTryTransitions', () => {
 });
 
 describe('listCreatableSpaces', () => {
+  it("charges only the caller's own bucket (userRead: work done with the caller's token, no install bucket; gate 2 L1)", async () => {
+    const { deps, order, repo } = setup();
+    await listCreatableSpaces({}, CONTEXT, deps);
+    expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:userRead']);
+    const { LIMITS } = await import('../../src/security/limits');
+    const { windowStartIso } = await import('../../src/store/repo');
+    expect(LIMITS.userRead.buckets.some((b) => b.scope === 'install')).toBe(false);
+    // no install-wide counter was touched
+    expect(await repo.reserveLimit('userRead:install:install', windowStartIso(new Date(NOW), 3600))).toBe(1);
+  });
+
   it('lists only spaces where the caller can create pages, defaulting to the linked policy space', async () => {
     const { deps, repo } = setup();
     expect(await listCreatableSpaces({}, CONTEXT, deps)).toEqual({ spaces: [{ id: '200', key: 'OPS', name: 'Operations' }], defaultSpaceId: '200' });

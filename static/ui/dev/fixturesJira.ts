@@ -10,6 +10,8 @@ import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fix
 import { SAMPLE_GROUP, SAMPLE_SEED, generateSample } from '../../../src/sample/data';
 import { policyTitle } from '../../../src/domain/trySentence';
 
+/** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
+const LIMIT_COPY = 'Too many tries. Wait a moment and retry.';
 const NOW = Date.now();
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -604,6 +606,15 @@ export const JIRA_SCENARIOS: Scenario[] = [
   {
     ...base, view: 'home', name: 'error', title: 'Error', note: 'SectionMessage with retry.',
     extension: home(), responses: homeResponses({ listPolicies: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } }),
+  },
+  {
+    ...base, view: 'home', name: 'over-limit', title: 'Over the browse limit', note: 'listPolicies refused by the browse limiter (security gate 2 M1(a)): the limit copy in the shell, with retry.',
+    extension: home(), responses: homeResponses({ listPolicies: { ok: false, error: LIMIT_COPY } }),
+  },
+  {
+    ...base, view: 'home', name: 'decisions-over-limit', title: 'Decisions: over the browse limit', note: 'listDecisions refused by the browse limiter: the limit copy under the filters, with retry.',
+    extension: home(), responses: homeResponses({ listDecisions: { ok: false, error: LIMIT_COPY } }),
+    after: (root) => click(root, 'Decisions'),
   },
   {
     ...base, view: 'home', name: 'needs-access', title: 'Needs access (consent)', note: "Forge's NEEDS_AUTHENTICATION.",

@@ -29,9 +29,9 @@ import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePa
 import { sentencesWithEdit } from '../draftDiff';
 import { stagedFlag, stagedMessage } from '../stageCopy';
 
-const POLL_MS = 5000;
-/** A staged change is watched this long for its publish (the page event can take a few minutes to arrive). */
-const STAGED_WATCH_MS = 20 * 60_000;
+// A staged change is watched STAGED_WATCH_MS for its publish (the page event can take a few minutes to arrive). Polls
+// slow down after the first 2 minutes (pollSchedule.ts): they share the browse limiter with page loads.
+import { POLL_MS, STAGED_WATCH_MS, pollDue } from '../pollSchedule';
 
 type FlagItem = { id: number; title: string; description: string };
 
@@ -152,12 +152,14 @@ export function Editor({ host }: { host: Host }) {
   // While Rovo drafts: a cheap status poll (latest version only); one full load when a newer version lands.
   useEffect(() => {
     if (!drafting || !pageId) return;
+    let tick = 0;
     const t = window.setInterval(() => {
       if (Date.now() - drafting.at > DRAFTING_TTL_MS) {
         clearDrafting(pageId);
         setDrafting(null);
         return;
       }
+      if (!pollDue(++tick, Date.now() - drafting.at)) return;
       void safe(api.getDraftStatus(pageId)).then((res) => {
         if (res.ok && res.data.latestVersion > drafting.fromVersion) void load(true);
       });
@@ -171,8 +173,10 @@ export function Editor({ host }: { host: Host }) {
   useEffect(() => {
     if (!pageId || !staging || staging.state !== 'staged') return;
     const since = Date.now();
+    let tick = 0;
     const t = window.setInterval(() => {
       if (Date.now() - since > STAGED_WATCH_MS) return window.clearInterval(t);
+      if (!pollDue(++tick, Date.now() - since)) return;
       void safe(api.getDraftStatus(pageId)).then((res) => {
         const next = res.ok ? res.data.staging : undefined;
         if (next === undefined) return;

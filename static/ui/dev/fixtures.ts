@@ -197,6 +197,10 @@ export const SCENARIOS: Scenario[] = [
     extension: byline(), responses: { getPolicyState: ok(S.empty) },
   },
   {
+    view: 'byline', name: 'over-limit', title: 'Over the browse limit', note: 'getPolicyState refused by the browse limiter (security gate 2 M1(a)): the limit copy with retry.',
+    extension: byline(), responses: { getPolicyState: { ok: false, error: 'Too many tries. Wait a moment and retry.' } },
+  },
+  {
     view: 'byline', name: 'error', title: 'Error', note: 'Error SectionMessage with retry.',
     extension: byline(), responses: { getPolicyState: { ok: false, error: "Rulebook couldn't do that right now. Try again in a moment." } },
   },
@@ -229,6 +233,10 @@ export const SCENARIOS: Scenario[] = [
 
   // ---------------- editor
   { view: 'editor', name: 'loading', title: 'Loading', note: 'Sentence and per-card skeletons.', extension: editor(), responses: { getPolicyState: 'pending' } },
+  {
+    view: 'editor', name: 'over-limit', title: 'Over the browse limit', note: 'getPolicyState refused by the browse limiter (security gate 2 M1(a)): the limit copy with retry.',
+    extension: editor(), responses: { getPolicyState: { ok: false, error: 'Too many tries. Wait a moment and retry.' } },
+  },
   {
     view: 'editor', name: 'error', title: 'Error', note: 'Error SectionMessage with retry.',
     extension: editor(), responses: { getPolicyState: { ok: false, error: "You don't have permission for this." } },

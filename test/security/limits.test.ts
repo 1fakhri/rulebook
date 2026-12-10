@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { LIMIT_MESSAGE, LimitError, REFUSED, createLimiter } from '../../src/security/limits';
+import { LIMITS, LIMIT_MESSAGE, LimitError, REFUSED, createLimiter, type LimitKind } from '../../src/security/limits';
+import { DRAFTING_TTL_MS } from '../../static/ui/src/prefs';
+import { STAGED_WATCH_MS, pollsWithin } from '../../static/ui/src/pollSchedule';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
 
@@ -45,6 +47,55 @@ describe('limiter', () => {
     for (let i = 0; i < 30; i++) await guarded(k('u1'), 'draft', ok);
     await expect(guarded(k('u1'), 'draft', ok)).rejects.toThrow(LimitError);
     expect(await guarded(k('u2'), 'draft', ok)).toBe('done');
+  });
+
+  /** Fills `kind` to its user cap for enough users to reach the install cap; returns the caps used. */
+  async function userThenInstall(kind: LimitKind) {
+    const { repo, guarded } = setup();
+    const [user, install] = LIMITS[kind].buckets;
+    expect(user.scope).toBe('user');
+    for (let i = 0; i < user.limit; i++) await guarded(k('u0'), kind, ok);
+    await expect(guarded(k('u0'), kind, ok)).rejects.toThrow(LimitError);
+    const w = windowStartIso(T0, LIMITS[kind].windowSeconds);
+    // the refused try never reached the install bucket
+    expect(await repo.reserveLimit(`${kind}:install:install`, w)).toBe(user.limit + 1);
+    await repo.refundLimit(`${kind}:install:install`, w);
+    let used = user.limit;
+    for (let u = 1; used < install.limit; u++) {
+      for (let i = 0; i < user.limit && used < install.limit; i++, used++) await guarded(k(`u${u}`), kind, ok);
+    }
+    await expect(guarded(k('fresh'), kind, ok)).rejects.toThrow(LIMIT_MESSAGE);
+    expect(await repo.reserveLimit(`${kind}:user:fresh`, w)).toBe(1); // its user point was handed back
+    return { user: user.limit, install: install.limit };
+  }
+
+  it('draft has an install bucket after the user bucket (security gate 2 L7)', async () => {
+    expect(LIMITS.draft.buckets.map((b) => b.scope)).toEqual(['user', 'install']);
+    expect(await userThenInstall('draft')).toEqual({ user: 30, install: 300 });
+  });
+
+  it('browse is per user, then per install (security gate 2 M1(a))', async () => {
+    expect(await userThenInstall('browse')).toEqual({ user: LIMITS.browse.buckets[0].limit, install: LIMITS.browse.buckets[1].limit });
+  });
+
+  it('browse covers an hour of heavy normal use: two Rovo drafts and a staged change watched, plus 40 page loads', () => {
+    const heavyHour = 2 * pollsWithin(DRAFTING_TTL_MS) + pollsWithin(STAGED_WATCH_MS) + 40;
+    expect(LIMITS.browse.windowSeconds).toBe(3600);
+    expect(heavyHour).toBeLessThanOrEqual(LIMITS.browse.buckets[0].limit);
+    // and the install cap holds at least ten such users
+    expect(10 * heavyHour).toBeLessThanOrEqual(LIMITS.browse.buckets[1].limit);
+  });
+
+  it('panel is 240/user/hour, then 5,000/install/hour (security gate 2 L1)', async () => {
+    expect(await userThenInstall('panel')).toEqual({ user: 240, install: 5000 });
+  });
+
+  it("userRead (work done with the caller's own token) has a user bucket only (security gate 2 L1)", async () => {
+    expect(LIMITS.userRead.buckets).toEqual([{ scope: 'user', limit: 60 }]);
+    const { guarded } = setup();
+    for (let i = 0; i < 60; i++) await guarded(k('u1'), 'userRead', ok);
+    await expect(guarded(k('u1'), 'userRead', ok)).rejects.toThrow(LimitError);
+    for (let u = 2; u <= 20; u++) expect(await guarded(k(`u${u}`), 'userRead', ok)).toBe('done');
   });
 
   it('read is 60/user/hour, then 600/install/hour; the user bucket is reserved first', async () => {

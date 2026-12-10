@@ -8,7 +8,7 @@ import {
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { adminProjects, enforcementOf } from './enforcement';
-import { LimitError, REFUSED } from '../security/limits';
+import { LimitError, REFUSED, charged } from '../security/limits';
 import {
   MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type StoredDecision, type StoredRule,
 } from '../store/repo';
@@ -256,11 +256,12 @@ export async function getIssueGovernance(input: Input, context: unknown, deps: H
     deps.repo.listActiveRulesForProject(projectKey),
     deps.repo.listDecisions({ issueKey, limit: HISTORY_LIMIT }),
   ]);
-  // The dry run reads the issue, its history, approvals and groups as the app: one 'read' point per panel load. Over
-  // the limit the panel still answers from the store (every project rule listed, no pre-check).
+  // The dry run reads the issue, its history, approvals and groups as the app: one 'panel' point per panel load (its
+  // own kind, sized to panel traffic: security gate 2 L1). Over the limit the panel still answers from the store
+  // (every project rule listed, no pre-check).
   let dry: Awaited<ReturnType<typeof governingOutcomes>>;
   try {
-    const out = await deps.guarded({ user: caller.accountId }, 'read', () =>
+    const out = await deps.guarded({ user: caller.accountId }, 'panel', () =>
       governingOutcomes(deps, issueKey, projectKey, listed.rules, deps.now().toISOString()),
     );
     dry = out === REFUSED ? { outcomes: [], failed: 0, unchecked: listed.rules } : out;
@@ -431,6 +432,11 @@ export async function listPolicies(input: Input, context: unknown, deps: HomeDep
   const caller = callerFrom(context as Record<string, any>);
   const focusRuleId = typeof input?.focusRuleId === 'string' && ID.test(input.focusRuleId) ? input.focusRuleId : undefined;
   await deps.prepare?.();
+  // One 'browse' point, reserved before any read (security gate 2 M1(a)).
+  return charged(deps.guarded, { user: caller.accountId }, 'browse', () => policyList(caller, focusRuleId, deps));
+}
+
+async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: string | undefined, deps: HomeDeps): Promise<PolicyList> {
   const all = await deps.repo.listPolicies(MAX_POLICIES_LISTED + 1);
   const truncated = all.length > MAX_POLICIES_LISTED;
   const since = cutoffIso(deps.now(), 30);
@@ -521,13 +527,21 @@ export function decodeCursor(v: unknown): { at: string; id: string } | undefined
 }
 
 export async function listDecisions(input: Input, context: unknown, deps: HomeDeps): Promise<DecisionPage> {
-  callerFrom(context as Record<string, any>);
+  const caller = callerFrom(context as Record<string, any>);
   const policyId = typeof input?.policyId === 'string' && ID.test(input.policyId) ? input.policyId : undefined;
   const result = RESULTS.find((r) => r === input?.result) as DecisionResultView | undefined;
   const from = isoOf(input?.from);
   const to = isoOf(input?.to);
   const before = decodeCursor(input?.cursor);
   await deps.prepare?.();
+  // One 'browse' point, reserved before any read (security gate 2 M1(a)); input checks above are never charged.
+  return charged(deps.guarded, { user: caller.accountId }, 'browse', () => decisionPage(deps, { policyId, result, from, to, before }));
+}
+
+async function decisionPage(
+  deps: HomeDeps,
+  { policyId, result, from, to, before }: { policyId?: string; result?: DecisionResultView; from?: string; to?: string; before?: { at: string; id: string } },
+): Promise<DecisionPage> {
   if (policyId) {
     // Filtering by a policy the caller can't see would reveal which issues it governs: refused like any hidden policy.
     const policy = await deps.repo.getPolicy(policyId);
