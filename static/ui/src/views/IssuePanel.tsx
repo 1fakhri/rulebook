@@ -83,6 +83,8 @@ function Precheck({ transitionName, precheck }: { transitionName: string; preche
 }
 
 function Evidence({ d }: { d: DecisionView }) {
+  // A hidden policy's decision names fields by id only ("customfield_10050"): those aren't shown, the rule stays private.
+  const fieldValues = d.fieldValues.filter((f) => f.name !== f.id && !/^customfield_\d+$/.test(f.name));
   return (
     <dl className="rb-evidence">
       <dt>Approvals</dt>
@@ -103,12 +105,12 @@ function Evidence({ d }: { d: DecisionView }) {
           </ul>
         )}
       </dd>
-      {d.fieldValues.length > 0 && (
+      {fieldValues.length > 0 && (
         <>
           <dt>Values at check time</dt>
           <dd>
             <ul className="rb-plain-list rb-stack-050">
-              {d.fieldValues.map((f) => (
+              {fieldValues.map((f) => (
                 <li key={f.id}>
                   <span className="rb-meta-inline">{f.name}: </span>
                   <span className="rb-num">{f.value}</span>

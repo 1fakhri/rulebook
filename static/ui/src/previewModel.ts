@@ -310,3 +310,13 @@ export function commentCounter(length: number): { over: boolean; text: string } 
     ? { over: true, text: `${length} of ${FEEDBACK_MAX} characters: shorten it to send` }
     : { over: false, text: `${length} of ${FEEDBACK_MAX} characters` };
 }
+
+/**
+ * A replayed request's reason in plain words: the evaluator's "…is required, but only 0 valid approvals were found."
+ * reads "…is required, and none was found." (stored reasons stay as the evaluator wrote them; decisions parse them).
+ */
+export function readableReason(reason: string): string {
+  return reason
+    .replace(/, but only 0 valid approvals? (?:was|were) found\./, ', and none was found.')
+    .replace(/, but only (\d+) valid approvals? (?:was|were) found\./, (_m, n: string) => `, but only ${n} ${n === '1' ? 'was' : 'were'} found.`);
+}

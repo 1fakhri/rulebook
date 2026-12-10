@@ -65,6 +65,10 @@ export function AddPolicy({ appearance = 'primary' }: { appearance?: 'primary' |
               <li>
                 <span className="rb-strong">Pick the Jira project, review each rule beside its sentence, and approve.</span> The policy then appears here.
               </li>
+              <li>
+                <span className="rb-strong">In Jira, add the validator “Rulebook policy check”</span> to that transition in the project's workflow, so Jira
+                runs the check. The sample project has it already.
+              </li>
             </ol>
             <p className="rb-meta">Nothing is enforced until you approve. You need edit access to the page and admin rights on the Jira project.</p>
             <div className="rb-modal-actions">

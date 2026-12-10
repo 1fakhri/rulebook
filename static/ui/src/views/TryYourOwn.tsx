@@ -365,6 +365,7 @@ function RuleResult(props: {
     void openEditorFromJira(host, pageId).catch(() => {});
   };
   const options: Option[] = spaces.state === 'ready' ? spaces.data.spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.id })) : [];
+  const transitionName = (d: TryDraft) => (d.rule ? d.rule.scope.transitionName : 'the transition');
   const completedStep = draft.completed ? draft.sentence.slice(draft.sentence.lastIndexOf(' before ') + 1).replace(/[.!]+$/, '') : null;
 
   return (
@@ -410,7 +411,8 @@ function RuleResult(props: {
           >
             <p className="rb-p">
               “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
-              {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force.
+              {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force. Jira
+              checks {project.key} where its workflow runs the validator “Rulebook policy check”: add it to {transitionName(draft)} if it isn't there.
             </p>
           </SectionMessage>
         ) : spaces.state === 'loading' ? (

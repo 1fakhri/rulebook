@@ -16,7 +16,7 @@ import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components
 import { RESULT_APPEARANCE, RESULT_LABEL, plural, shortDate } from '../format';
 import { openPage, type Host } from '../host';
 import {
-  editGroup, groupRows, headlineFigures, headlineParts, headlineText, outcomeOf, progressText, runKey, windowChange,
+  editGroup, groupRows, headlineFigures, headlineParts, headlineText, outcomeOf, progressText, readableReason, runKey, windowChange,
   type HeadlinePart, type PreviewSource,
 } from '../previewModel';
 import type { PolicyState, ReplayRowView, ReplayView, Result, StageResult, StagingView, StartReplayResult } from '../types';
@@ -155,7 +155,7 @@ function Rows({ rows, host, open, planField }: { rows: ReplayRowView[]; host: Ho
                           <Lozenge appearance={RESULT_APPEARANCE[r.after]}>{RESULT_LABEL[r.after]}</Lozenge>
                         </span>
                       )}
-                      <span className="rb-reason-text">{r.reason}</span>
+                      <span className="rb-reason-text">{readableReason(r.reason)}</span>
                     </span>
                   </td>
                 </tr>
@@ -530,7 +530,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
               <StagingStatus staging={stagedView} />
               <p className="rb-meta">
                 {stagedView.state === 'active'
-                  ? `Jira checks v${stagedView.version} at ${s.policy?.projectKey ?? 'the project'}'s transitions now.`
+                  ? `v${stagedView.version} is in force in ${s.policy?.projectKey ?? 'the project'} now.`
                   : stagedView.expired
                     ? STAGING_EXPIRED
                     : differs
@@ -580,7 +580,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
             <p className="rb-p rb-strong">Stage this change</p>
             <p className="rb-meta" id="rb-stage-help">
               {`It goes live as v${nextVersion} when the page is published with this text.`}
-              {openCount ? ` The ${plural(openCount, 'open request')} it affects then get a comment.` : ''}
+              {openCount ? ` The ${plural(openCount, 'open request')} it affects then ${openCount === 1 ? 'gets' : 'get'} a comment.` : ''}
               {notPreviewedCount ? ` ${plural(notPreviewedCount, 'sentence')} ${notPreviewedCount === 1 ? "wasn't" : "weren't"} previewed: ${notPreviewedCount === 1 ? 'its rule stays' : 'their rules stay'} as before.` : ''}
               {replaces}
             </p>
@@ -635,7 +635,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       >
         <p className="rb-p">
           {narrow
-            ? `${startError.error} Pick a shorter window: the preview replays every request in it.`
+            ? 'The preview replays every request in the window, up to 1,000. Pick a shorter window.'
             : tooManyOpen
               ? `${startError.error} Close or resolve older open requests in the project, then try again.`
               : startError.error}

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type M
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { RESULT_LABEL, shortDate } from '../format';
 import {
-  OUTCOME_LABEL, TICK_HEIGHT, layoutStrip, nearestTick, outcomeCounts, type Outcome, type StripTick,
+  OUTCOME_LABEL, TICK_HEIGHT, layoutStrip, nearestTick, outcomeCounts, readableReason, type Outcome, type StripTick,
 } from '../previewModel';
 import type { ReplayRowView, ReplayVerdict } from '../types';
 
@@ -26,7 +26,7 @@ const verdictWord = (v: ReplayVerdict) => RESULT_LABEL[v];
 
 export function tickSummary(r: ReplayRowView): string {
   const amount = r.amount !== undefined ? `, ${valueWords(r.amount, r.amountField ?? 'Amount')}` : '';
-  return `${r.key}, ${shortDate(`${r.date}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${r.reason}`;
+  return `${r.key}, ${shortDate(`${r.date}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${readableReason(r.reason)}`;
 }
 
 function TickMark({ outcome, x, w, pitch }: { outcome: Outcome; x: number; w: number; pitch: number }) {
@@ -94,7 +94,7 @@ function Tooltip({ tick, left, top }: { tick: StripTick; left: number; top: numb
         <span className="rb-subtle">under the edit:</span> <strong>{verdictWord(r.after)}</strong>
       </p>
       <p className="rb-strip-tip-line rb-subtle">{approvers.length ? `Approved by ${approvers.join(', ')}` : 'No approval at the time'}</p>
-      <p className="rb-strip-tip-reason">{r.reason}</p>
+      <p className="rb-strip-tip-reason">{readableReason(r.reason)}</p>
     </div>
   );
 }

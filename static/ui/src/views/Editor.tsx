@@ -298,7 +298,7 @@ export function Editor({ host }: { host: Host }) {
       if (res.data.activatesOnPublish) {
         pushFlag(`${plural(n, 'rule')} staged for v${latest}`, `They go live in ${projectKey} the next time this page is published.`);
       } else {
-        pushFlag(`${plural(n, 'rule')} in force`, `Jira checks them at ${projectKey}'s transitions from now on (${s.title} v${latest}).`);
+        pushFlag(`${plural(n, 'rule')} in force`, `Jira checks them from now on wherever ${projectKey}'s workflow runs the Rulebook policy check (${s.title} v${latest}).`);
       }
       await load(true);
     }
