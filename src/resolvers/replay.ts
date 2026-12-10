@@ -12,7 +12,7 @@ import {
 } from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { planReplayRules } from '../rules/replayPlan';
-import { AuthzError, callerFrom } from '../security/authz';
+import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { REFUSED, charged } from '../security/limits';
 import { DEFAULT_REPLAY_RETENTION_DAYS, newId, type Replay } from '../store/repo';
 import { EditorInputError, asSentences, nextVersionOf, ownedPolicy, stripMeta, type EditorDeps } from './editor';
@@ -256,14 +256,24 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
   if (replay.status === 'failed' && rows.length === 0 && failedIn.length === 0) return view;
   const visible = await visibleOf(deps, [...rows.map((r) => r.key), ...failedIn.flatMap((f) => f.keys)]);
   const shown = rows.filter((r) => visible.has(r.key));
-  const failed = failedIn
-    .map((f) => ({ reason: f.reason, keys: f.keys.filter((k) => visible.has(k)) }))
-    .filter((f, i) => f.keys.length > 0 || failedIn[i].keys.length === 0);
+  // Each chunk keeps its own "some keys hidden" mark before empty chunks are dropped (no index shift).
+  const chunks = failedIn.map((f) => {
+    const keys = f.keys.filter((k) => visible.has(k));
+    return { reason: f.reason, keys, hid: keys.length < f.keys.length, wasEmpty: f.keys.length === 0 };
+  });
+  const failed = chunks.filter((f) => f.keys.length > 0 || f.wasEmpty).map(({ reason, keys }) => ({ reason, keys }));
+  // The stored figure counts requests the caller may not view: only for a page editor who administers the project
+  // now; anyone else gets the open affected requests they can view (security gate 2 re-check 1, N1).
+  const openAffected = storedOpenAffected(result);
+  const owner = await ownedPolicy({ pageId: policy.pageId }, context, deps).then(() => true, (e) => {
+    if (isConsentError(e)) throw e;
+    return false;
+  });
   view.result = {
     ...summarize(shown),
     rows: shown,
-    someHidden: shown.length < rows.length || failed.some((f, i) => f.keys.length < failedIn[i].keys.length),
-    openAffectedCount: storedOpenAffected(result).length,
+    someHidden: shown.length < rows.length || chunks.some((f) => f.hid),
+    openAffectedCount: owner ? openAffected.length : openAffected.filter((k) => visible.has(k)).length,
     rules: (Array.isArray(stored.newRules) ? stored.newRules : []).map((r) => ({ id: r.id, rule: ruleWordsOf(r) as ReplayRuleWords })),
     notRead: result.partial === true ? failed.reduce((n, f) => n + f.keys.length, 0) : 0,
     failed,

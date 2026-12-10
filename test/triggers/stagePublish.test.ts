@@ -379,6 +379,42 @@ describe('stage and activate on publish', () => {
 });
 
 describe('UI gate 2 C-B1a: one source for "open requests affected" and the target version', () => {
+  it('N1: the stored count only for a caller who is page editor and project admin now; otherwise the visible open affected rows', async () => {
+    const t = await setup();
+    const rows = [row('RFS-1', true, 'pass', 'block'), row('RFS-2', true, 'pass', 'block'), row('RFS-3', true, 'pass', 'pass'), row('RFS-4', false, 'pass', 'block')];
+    const replayId = await t.preview(rows);
+    const hiddenKey = 'RFS-2';
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== hiddenKey));
+    const stored = rows.filter((r) => r.open && r.after === 'block' && r.before === 'pass').map((r) => r.key);
+    const visibleOnly = stored.filter((k) => k !== hiddenKey).length;
+    expect((await getReplay({ replayId }, CONTEXT, t.deps)).result!.openAffectedCount).toBe(stored.length);
+    for (const who of [{ canEdit: false, admin: true }, { canEdit: true, admin: false }]) {
+      Object.assign(t.site, who);
+      expect((await getReplay({ replayId }, CONTEXT, t.deps)).result!.openAffectedCount).toBe(visibleOnly);
+    }
+  });
+
+  it('someHidden: a failed chunk with hidden keys counts even when an earlier chunk was dropped entirely', async () => {
+    const t = await setup();
+    const rows = [row('RFS-1', true, 'pass', 'block')];
+    const replayId = await t.preview(rows);
+    const result: StoredReplayResult = {
+      rows, partial: true, processed: 1, elapsedMs: 1,
+      failed: [{ keys: ['RFS-8'], reason: 'a' }, { keys: ['RFS-9'], reason: 'b' }, { keys: ['RFS-10', 'RFS-11'], reason: 'c' }],
+    };
+    await t.repo.updateReplay(replayId, { status: 'done', result });
+    // RFS-8 (whole first chunk) and RFS-11 hidden; RFS-9 and RFS-10 visible
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== 'RFS-8' && k !== 'RFS-11'));
+    const view = (await getReplay({ replayId }, CONTEXT, t.deps)).result!;
+    expect(view.failed).toEqual([{ keys: ['RFS-9'], reason: 'b' }, { keys: ['RFS-10'], reason: 'c' }]);
+    expect(view.someHidden).toBe(true);
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== 'RFS-8'));
+    // only a whole chunk hidden: still hidden rows
+    expect((await getReplay({ replayId }, CONTEXT, t.deps)).result!.someHidden).toBe(true);
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys);
+    expect((await getReplay({ replayId }, CONTEXT, t.deps)).result!.someHidden).toBe(false);
+  });
+
   it('the replay stores the count once; getReplay, stageChange and the staging all read it, even with hidden rows', async () => {
     const t = await setup();
     const rows = [row('RFS-1', true, 'pass', 'block'), row('RFS-2', true, 'pass', 'block'), row('RFS-3', true, 'pass', 'pass'), row('RFS-4', false, 'pass', 'block')];
