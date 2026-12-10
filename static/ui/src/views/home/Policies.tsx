@@ -182,7 +182,7 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
               <th scope="col" className="rb-num-col">Rules in force</th>
               <th scope="col">Coverage</th>
               <th scope="col">Last change</th>
-              <th scope="col" className="rb-num-col">Decisions, 30 days (site-wide)</th>
+              <th scope="col" className="rb-num-col">Decisions, 30 days</th>
               <th scope="col">Policy page</th>
             </tr>
           </thead>
@@ -252,7 +252,7 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
                       )}
                     </td>
                     <td data-label="Last change">{p.lastChange ? shortDate(p.lastChange) : <span className="rb-subtlest">–</span>}</td>
-                    <td data-label="Decisions, 30 days (site-wide)" className="rb-num-col rb-num">{p.decisions30d}</td>
+                    <td data-label="Decisions, 30 days" className="rb-num-col rb-num">{p.decisions30d}</td>
                     <td data-label="Policy page">
                       <a
                         className="rb-link"

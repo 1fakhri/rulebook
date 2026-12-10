@@ -592,7 +592,9 @@ span.rb-stack-075 {
 .rb-table-wrap {
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-medium);
-  overflow: hidden;
+  /* A table wider than the frame scrolls inside its own box; the page never scrolls sideways. */
+  overflow-x: auto;
+  max-width: 100%;
 }
 .rb-table {
   width: 100%;
@@ -607,7 +609,10 @@ span.rb-stack-075 {
   background: var(--ds-surface-sunken);
   padding: var(--ds-space-100) var(--ds-space-150);
   border-bottom: 1px solid var(--ds-border);
-  white-space: nowrap;
+  vertical-align: bottom;
+  /* Headers wrap between words instead of widening the table. */
+  white-space: normal;
+  overflow-wrap: normal;
 }
 .rb-table td {
   padding: var(--ds-space-150);
@@ -1818,7 +1823,6 @@ html[data-color-mode='dark'] .rb-strip {
 
 /* Issue panel pre-check: "If moved to Pay refund now: would be blocked: ..." (the dry run) */
 .rb-precheck {
-  margin: 0;
   font: var(--ds-font-body);
   color: var(--ds-text);
 }
