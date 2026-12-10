@@ -3,7 +3,7 @@ import { ruleWordsOf } from './home';
 import { createHash } from 'node:crypto';
 import { fieldsUsed, summarize } from '../domain/replay';
 import type { Rule } from '../domain/rules';
-import { MAX_BODY_BYTES, PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
+import { MAX_BODY_BYTES, PolicyTooLargeError, splitSentences, textKey, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
 import {
@@ -103,11 +103,13 @@ export const ruleHash = (rules: Rule[]) =>
 /** Done replays are reused this long after their last write; a queued or running one while it isn't stale. */
 export const REUSE_DONE_MS = 15 * 60_000;
 
-/** What was previewed: the page, its sentences (sorted, normalised: moving a sentence changes nothing), the rules in
- * force and the window. */
+/**
+ * What was previewed: the page, its text (textKey: the same definition staging and activation use, so a reused preview
+ * always stages a text that can activate; security gate 2 §7), the rules in force and the window.
+ */
 export function replayInputHash(pageId: string, windowDays: number, sentences: Sentence[], active: Rule[]): string {
-  const texts = sentences.map((s) => s.text.toLowerCase().replace(/\s+/g, ' ').trim()).sort();
-  return createHash('sha256').update(JSON.stringify({ pageId, windowDays, texts, rules: ruleHash(active) })).digest('hex');
+  const text = textKey(sentences);
+  return createHash('sha256').update(JSON.stringify({ pageId, windowDays, text, rules: ruleHash(active) })).digest('hex');
 }
 
 function reusedResult(prior: Replay, now: number): StartReplayResult | null {

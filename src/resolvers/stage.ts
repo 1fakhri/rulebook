@@ -1,5 +1,5 @@
 import type { Rule } from '../domain/rules';
-import { matchSentences } from '../domain/sentences';
+import { matchSentences, sameText, textKey } from '../domain/sentences';
 import { storedOpenAffected, type ReplayInput, type StoredReplayResult } from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { buildRule, candidateOf, type Catalogs } from '../rules/builder';
@@ -116,7 +116,7 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
       n = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
       await deps.repo.createStaging({
         id: stagingId, policyId: o.policy.id, version, replayId, stagedBy: caller.accountId, stagedAt: now.toISOString(),
-        basePageVersion: page.version.number, expected: draft.map((s) => s.id), openAffected, changedRuleIds, notPreviewed, status: 'staged',
+        basePageVersion: page.version.number, expected: textKey(draft), openAffected, changedRuleIds, notPreviewed, status: 'staged',
       });
     } catch (e) {
       // Roll the half-written version back; the earlier staged set was never touched.
@@ -133,7 +133,7 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
   const out: StageResult = { version, staged, notPreviewed: notPreviewed.length, openAffected: openAffected.length };
   // The page may already say exactly this (published before previewing): it goes live now, and the open requests are
   // flagged by the flag consumer (never inside this call).
-  if (published.length === draft.length && published.every((s, i) => s.id === draft[i].id)) {
+  if (sameText(published, draft)) {
     const settled = await settlePublished(o.policy, { version: page.version.number, sentences: published }, {
       repo: deps.repo, check: deps.check, postComment: deps.postComment, addLabel: deps.addLabel, now: deps.now,
     }, { atStage: true, deferFlags: deps.pushFlags });

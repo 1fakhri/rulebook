@@ -228,6 +228,31 @@ describe('stage and activate on publish', () => {
     expect(state.pageChanged).toBe(false);
   });
 
+  it('§7: reorder two sentences after a preview, then preview, stage and publish: the reordered text activates', async () => {
+    const t = await setup();
+    const first = await t.preview(); // the edit as first drafted
+    const ps = EDITED.match(/<p>.*?<\/p>/g)!;
+    const REORDERED = [ps[ps.length - 1], ...ps.slice(1, -1), ps[0]].join('');
+    const ids = (body: string) => splitSentences(body).map((x) => x.id);
+    expect(ids(REORDERED)).not.toEqual(ids(EDITED));
+    expect([...ids(REORDERED)].sort()).toEqual([...ids(EDITED)].sort()); // the same sentences, another order
+    t.site.draft = REORDERED;
+    const replayId = await t.preview();
+    expect(replayId).not.toBe(first); // a different text: never the earlier preview reused
+    await stageChange({ replayId }, CONTEXT, t.deps);
+    expect(await t.publish(REORDERED)).toMatchObject({ kind: 'activated', version: 2 });
+    expect(await t.versions()).toEqual({ active: [2], staged: [] });
+  });
+
+  it('§7: the same text previewed twice (whitespace and case aside) reuses the preview and still activates', async () => {
+    const t = await setup();
+    const first = await t.preview();
+    t.site.draft = EDITED.replace('<p>', '<p>  ');
+    expect(await t.preview()).toBe(first);
+    await stageChange({ replayId: first }, CONTEXT, t.deps);
+    expect(await t.publish(t.site.draft)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+
   it('flags exactly openAffected', async () => {
     const t = await setup();
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);

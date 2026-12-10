@@ -1,6 +1,6 @@
 import { queueErrorText } from '../queue/queueError';
 import { needsActionNotice } from '../domain/ruleWords';
-import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
+import { PolicyTooLargeError, sameText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { NEEDS_ACTION_LABEL } from '../platform/jira';
 import { asSentences } from '../resolvers/editor';
@@ -101,7 +101,6 @@ export type PublishOutcome =
 export { stagingExpired };
 
 const emptyFlags = (): FlagReport => ({ flagged: [], already: [], skipped: [], failed: [], unchecked: [] });
-const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const errName = (e: unknown) => (e instanceof Error ? e.name : 'UnknownError');
 
 /** The sentences of a storage body, or null when it can't be read as a policy (too large): never "the same". */
@@ -189,8 +188,7 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
   if (w.staging && stagingExpired(w.staging, deps.now())) return { kind: 'expired', version: w.version };
   if (opts.atStage ? page.version < w.base : page.version <= w.base) return { kind: 'not-newer', pageVersion: page.version };
 
-  const ids = page.sentences?.map((s) => s.id);
-  if (!ids || !sameList(ids, w.expected)) {
+  if (!page.sentences || !sameText(page.sentences, w.expected)) {
     if (w.staging) await repo.markPublishedDiffers(w.staging.id, page.version);
     return { kind: 'differs', pageVersion: page.version, version: w.version };
   }

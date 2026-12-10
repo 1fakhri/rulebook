@@ -45,6 +45,20 @@ export function sentenceId(text: string): string {
   return createHash('sha1').update(normalizeSentence(text)).digest('hex').slice(0, 10);
 }
 
+/**
+ * THE definition of "the same text" (security gate 2 §7), used by preview reuse, staging and activation alike: the
+ * same sentences in the same order. A sentence is its id (a hash of its normalised text: case, whitespace and a final
+ * period aside), so moving a sentence makes a different text.
+ */
+export function textKey(sentences: Pick<Sentence, 'id'>[]): string[] {
+  return sentences.map((s) => s.id);
+}
+export function sameText(a: Pick<Sentence, 'id'>[], b: Pick<Sentence, 'id'>[] | string[]): boolean {
+  const x = textKey(a);
+  const y = b.map((s) => (typeof s === 'string' ? s : s.id));
+  return x.length === y.length && x.every((id, i) => id === y[i]);
+}
+
 const ABBREVIATIONS = new Set([
   'e.g', 'i.e', 'approx', 'inc', 'ltd', 'co', 'corp', 'vs', 'mr', 'mrs', 'ms', 'dr', 'st', 'est', 'dept', 'incl', 'cf', 'fig',
 ]);
