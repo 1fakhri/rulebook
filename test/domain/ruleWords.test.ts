@@ -61,6 +61,18 @@ describe('activation notice wording (Task 14)', () => {
     expect(nowPhrase([amount, plan])).toBe('Amount is over $300 and Customer plan is Pro');
     expect(nowPhrase([])).toBe('every request');
   });
+  it('L3: a string condition value is capped at 100 characters in the comment; numbers are untouched', async () => {
+    const { COMMENT_VALUE_CHARS } = await import('../../src/domain/ruleWords');
+    const long = 'P'.repeat(COMMENT_VALUE_CHARS + 50);
+    const text = needsActionNotice(2, 3, rule([amount, { ...plan, value: long }]));
+    expect(text).not.toContain(long);
+    expect(text).toContain(`${'P'.repeat(COMMENT_VALUE_CHARS)}...`);
+    const list = needsActionNotice(2, 3, rule([{ ...plan, op: 'in' as never, value: [long, 'Gold'] as never }]));
+    expect(list).not.toContain(long);
+    expect(list).toContain('Gold');
+    const short = needsActionNotice(2, 3, rule([amount, plan]));
+    expect(short).toBe(`A Rulebook policy changed to v2 (§3 now ${nowPhrase([amount, plan])}): this request needs Finance approval before Pay refund.`);
+  });
   it('builds the brief\'s sentence from data', () => {
     expect(needsActionNotice(2, 3, rule([amount]))).toBe(
       'A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund.',

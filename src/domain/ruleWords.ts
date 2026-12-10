@@ -148,9 +148,17 @@ export function nowPhrase(conditions: CondWords[]): string {
  * "A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund."
  */
 export const NEUTRAL_POLICY = 'A Rulebook policy';
+/** How much of a string condition value an issue comment shows (security gate 2 L3: free text, read by every issue viewer). */
+export const COMMENT_VALUE_CHARS = 100;
+const capValue = (v: string) => ([...v].length > COMMENT_VALUE_CHARS ? `${[...v].slice(0, COMMENT_VALUE_CHARS).join('')}...` : v);
+
 export function needsActionNotice(version: number, sentenceNumber: number | null, rule: Pick<RuleShape, 'conditions' | 'requirement' | 'scope'>): string {
   const n = rule.requirement.minCount;
   const what = `${n === 1 ? '' : `${n} `}${rule.requirement.group} approval${n === 1 ? '' : 's'}`;
-  const where = sentenceNumber ? `§${sentenceNumber} now ${nowPhrase(rule.conditions)}` : `now ${nowPhrase(rule.conditions)}`;
+  const conditions = rule.conditions.map((c) => ({
+    ...c,
+    value: typeof c.value === 'string' ? capValue(c.value) : Array.isArray(c.value) ? c.value.map((x) => (typeof x === 'string' ? capValue(x) : x)) : c.value,
+  })) as typeof rule.conditions;
+  const where = sentenceNumber ? `§${sentenceNumber} now ${nowPhrase(conditions)}` : `now ${nowPhrase(conditions)}`;
   return `${NEUTRAL_POLICY} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}.`;
 }

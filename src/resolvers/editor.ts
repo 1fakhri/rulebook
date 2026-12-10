@@ -145,6 +145,13 @@ export function approvedExpiredView(
   return { version: latest, state: 'staged', stagedAt: version.publishedAt, notPreviewed: 0, openAffected: 0, expired: true };
 }
 
+/** A staging view without its counts, for anyone but a page editor who administers the project (security gate 2 L3). */
+export function withoutCounts(v: StagingView | null): StagingView | null {
+  if (!v) return v;
+  const { notPreviewed: _n, openAffected: _o, flagged: _f, unchecked: _u, ...rest } = v;
+  return rest;
+}
+
 export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
@@ -247,7 +254,9 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
   console.log(`policy state: ${Date.now() - startedAt} ms${draftMs ? ` (page draft ${draftMs} ms)` : ''}`);
 
   return {
-    staging: stagingView(latestStaging, activeVersion, deps.now()) ?? approvedExpiredView(latestStaging, staged, latest, version, deps.now()),
+    staging: ((v: StagingView | null) => (canEditPage && admin ? v : withoutCounts(v)))(
+      stagingView(latestStaging, activeVersion, deps.now()) ?? approvedExpiredView(latestStaging, staged, latest, version, deps.now()),
+    ),
     pageId,
     title: page.title,
     pageVersion: page.version.number,
@@ -341,7 +350,8 @@ async function draftStatus(pageId: string, deps: EditorDeps): Promise<DraftStatu
   const activeVersion = staging?.status === 'active'
     ? Math.max(0, ...(await deps.repo.listRules(policy.id, 'active')).map((r) => r.version)) || null
     : null;
-  return { latestVersion, ...(version?.source ? { source: version.source } : {}), staging: stagingView(staging, activeVersion, deps.now()) };
+  // The cheap poll answers any page viewer: never the counts (security gate 2 L3); the full state reload has them.
+  return { latestVersion, ...(version?.source ? { source: version.source } : {}), staging: withoutCounts(stagingView(staging, activeVersion, deps.now())) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

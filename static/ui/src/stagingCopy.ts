@@ -19,7 +19,8 @@ export function stagingDisplay(s: StagingView): StagingDisplay {
 export function stagingText(s: StagingView): string {
   if (s.state === 'active') {
     if (s.unstagedLate) return `Unstage arrived after publish; v${s.version} is in force.`;
-    const base = `v${s.version} active · ${plural(s.flagged ?? 0, 'request')} flagged`;
+    if (s.flagged === undefined) return `v${s.version} active`; // counts are for page editors who administer the project
+    const base = `v${s.version} active · ${plural(s.flagged, 'request')} flagged`;
     return s.unchecked ? `${base} · ${s.unchecked} not checked` : base;
   }
   if (s.expired) return `v${s.version} won't go live · staged more than 14 days ago`;

@@ -223,7 +223,9 @@ describe('stage and activate on publish', () => {
     const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     expect(state.staging).toMatchObject({ version: 2, state: 'active', flagged: 2 });
     expect(state.staging).not.toHaveProperty('publishedDiffers');
-    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'active', flagged: 2 });
+    const polled = (await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging;
+    expect(polled).toMatchObject({ state: 'active' });
+    expect(polled).not.toHaveProperty('flagged');
     expect(state.policy?.activeVersion).toBe(2);
     expect(state.pageChanged).toBe(false);
   });
@@ -264,6 +266,21 @@ describe('stage and activate on publish', () => {
     expect(reads).toEqual([]);
     expect(await t.versions()).toEqual({ active: [1], staged: [] });
     expect(await t.repo.latestStaging('pol1')).toBeNull();
+  });
+
+  it('L3: staging counts reach only a page editor who administers the project', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await t.publish(EDITED);
+    const full = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(full).toMatchObject({ state: 'active', flagged: 2, openAffected: 2, notPreviewed: 0 });
+    for (const who of [{ canEdit: false, admin: true }, { canEdit: true, admin: false }, { canEdit: false, admin: false }]) {
+      Object.assign(t.site, who);
+      const st = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+      expect(st).toMatchObject({ version: 2, state: 'active' });
+      for (const k of ['flagged', 'unchecked', 'openAffected', 'notPreviewed']) expect(st).not.toHaveProperty(k);
+      expect(stagingText(st)).toBe('v2 active');
+    }
   });
 
   it('flags exactly openAffected', async () => {
@@ -379,7 +396,8 @@ describe('UI gate 2 C-B1a: one source for "open requests affected" and the targe
     expect(out.version).toBe(before.policy!.nextVersion);
     const after = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     expect(after.staging).toMatchObject({ version: out.version, openAffected: expected });
-    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ version: out.version, openAffected: expected });
+    // the cheap poll (any page viewer) never carries the counts (security gate 2 L3)
+    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).not.toHaveProperty('openAffected');
   });
 
   it('the flow: stage card, staged message, Flag, byline and active line all say the same version and count', async () => {

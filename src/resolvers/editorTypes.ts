@@ -94,10 +94,14 @@ export type StagingView = {
   version: number;
   state: 'staged' | 'active';
   stagedAt: string;
-  /** Sentences the preview couldn't read as rules (their rules were carried over as they were). */
-  notPreviewed: number;
+  /**
+   * Sentences the preview couldn't read as rules (their rules were carried over as they were). This and the other
+   * counts (openAffected, flagged, unchecked) are given only to a page editor who administers the linked project: they
+   * count issues the viewer may not be able to see (security gate 2 L3).
+   */
+  notPreviewed?: number;
   /** Open requests the preview said the change would stop. */
-  openAffected: number;
+  openAffected?: number;
   /** The page was published (this page version) with text that differs from what was previewed. */
   publishedDiffers?: number;
   activatedAt?: string;
