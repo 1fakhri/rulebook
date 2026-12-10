@@ -288,6 +288,21 @@ describe('createPolicyFromSentence', () => {
     expect(again.saved).toBe(1);
   });
 
+  it('the same sentence, project and space again (a reload): opens the earlier page, creates nothing', async () => {
+    const { deps, created } = setup();
+    const first = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
+    const again = await createPolicyFromSentence(input(`  ${TRY_EXAMPLE} `, { spaceId: '200' }), CONTEXT, deps);
+    expect(created).toHaveLength(1);
+    expect(again).toMatchObject({ pageId: first.pageId, title: first.title, spaceKey: 'OPS', saved: 1, existing: true });
+    // Another sentence still gets its own page; an earlier page the caller can no longer view doesn't count.
+    await createPolicyFromSentence(input('Refunds over $900 require Finance approval before Pay refund.', { spaceId: '200' }), CONTEXT, deps);
+    expect(created).toHaveLength(2);
+    deps.canViewPage = async () => false;
+    const hidden = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps).catch((e: Error) => e);
+    expect(created.length).toBeGreaterThanOrEqual(2);
+    expect((hidden as { existing?: true }).existing).toBeUndefined();
+  });
+
   it('a sentence that named no step: the page carries the completed sentence', async () => {
     const { deps, created } = setup();
     await createPolicyFromSentence(input('Refunds over $500 require Finance approval.', { spaceId: '200' }), CONTEXT, deps);

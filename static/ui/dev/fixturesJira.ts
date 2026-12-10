@@ -502,6 +502,15 @@ export const JIRA_SCENARIOS: Scenario[] = [
     },
   },
   {
+    ...base, view: 'home', name: 'try-existing', title: 'Try your own: page made earlier', note: 'After a reload, the same sentence, project and space: the earlier page, nothing created.',
+    extension: home(), responses: tryResponses({ createPolicyFromSentence: ok({ ...TRY_CREATED, existing: true, message: 'Rulebook made a page for this sentence earlier.' }) }),
+    after: async (root) => {
+      await tryDraft('Refunds over $500 require Finance approval before Pay refund.')(root);
+      await click(root, 'Create policy page');
+      await wait(400);
+    },
+  },
+  {
     ...base, view: 'home', name: 'try-needs-human', title: 'Try your own: needs a human', note: 'Soft wording: the plain reason and the phrasing tip.',
     extension: home(), responses: tryResponses(), after: tryDraft('Large refunds should usually get a second look from Finance before Pay refund.'),
   },

@@ -402,18 +402,25 @@ function RuleResult(props: {
         {created.state === 'done' ? (
           <SectionMessage
             appearance="success"
-            title="Policy page created"
+            title={created.page.existing ? 'You already made a page for this sentence' : 'Policy page created'}
             actions={[
               <SectionMessageAction key="open" onClick={() => open(created.page.pageId)}>
                 Open in the editor
               </SectionMessageAction>,
             ]}
           >
-            <p className="rb-p">
-              “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
-              {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force. Jira
-              checks {project.key} where its workflow runs the validator “Rulebook policy check”: add it to {transitionName(draft)} if it isn't there.
-            </p>
+            {created.page.existing ? (
+              <p className="rb-p">
+                “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''} already holds this sentence for {project.key}, so
+                Rulebook didn't create another page. Open it in the editor to review its rules.
+              </p>
+            ) : (
+              <p className="rb-p">
+                “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
+                {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force. Jira
+                checks {project.key} where its workflow runs the validator “Rulebook policy check”: add it to {transitionName(draft)} if it isn't there.
+              </p>
+            )}
           </SectionMessage>
         ) : spaces.state === 'loading' ? (
           <div className="rb-stack-100" role="status" aria-label="Loading your Confluence spaces">

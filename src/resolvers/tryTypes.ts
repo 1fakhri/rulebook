@@ -28,4 +28,8 @@ export type TrySpace = { id: string; key: string; name: string };
 export type TrySpaces = { spaces: TrySpace[]; defaultSpaceId: string | null };
 
 /** createPolicyFromSentence: the new page (open the editor with `?pageId=`) and the saved draft. */
-export type TryCreated = { pageId: string; title: string; spaceKey: string; saved: number; policyVersion?: number; message: string };
+export type TryCreated = {
+  pageId: string; title: string; spaceKey: string; saved: number; policyVersion?: number; message: string;
+  /** A page Rulebook made earlier for this sentence and project in that space: nothing new was created. */
+  existing?: true;
+};
