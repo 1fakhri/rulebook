@@ -6,7 +6,8 @@ import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';
 import { RuleSentence } from '../../components/RuleSentence';
-import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, shortDate } from '../../format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, dateTime, resultCounts, shortDate } from '../../format';
+import { SkeletonLine } from '../../components/Skeleton';
 import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
 import { TableSkeleton } from './TableSkeleton';
@@ -14,13 +15,10 @@ import { TableSkeleton } from './TableSkeleton';
 type Option<T extends string> = { label: string; value: T };
 type Range = 'any' | '1d' | '7d' | '30d' | '90d';
 
+/** The filter's categories are the lozenges' and the headline's (UI gate 2 J-M10). */
 const RESULT_OPTIONS: Option<DecisionResultView | 'all'>[] = [
   { label: 'All results', value: 'all' },
-  { label: 'Blocked', value: 'block' },
-  { label: 'Passed', value: 'pass' },
-  { label: 'Not checked, refused', value: 'indeterminate' },
-  { label: 'Not checked, let through', value: 'not_checked' },
-  { label: 'Override', value: 'override' },
+  ...RESULT_CATEGORIES.map((c) => ({ label: c.label, value: c.result })),
 ];
 const RANGE_OPTIONS: Option<Range>[] = [
   { label: 'Any time', value: 'any' },
@@ -48,40 +46,50 @@ const toInput = (f: Filter, cursor?: string): DecisionFilterInput => ({
   ...(cursor ? { cursor } : {}),
 });
 
-/** The citation, then THE rule sentence with only the outcome clause added (or the plain reason without a rule). */
+/**
+ * The outcome first, on its own line; then the citation and THE rule sentence in subtle text (UI gate 2 J-M11). The
+ * wording of the rule is unchanged (gate 1 R2). At 390 the rule body is dropped (CSS), the citation stays.
+ */
 function RuleCell({ d }: { d: DecisionView }) {
   return (
-    <div className="rb-stack-050">
+    <div className="rb-dec-cell">
+      <p className="rb-dec-outcome">{d.reason}</p>
       {d.cite?.visible !== false && <span className="rb-meta">{d.cite ? `${d.cite.policy} ${citation(d.cite)}` : 'Not matched to a rule'}</span>}
-      {d.rule ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
+      {d.rule && (
+        <div className="rb-dec-rule">
+          <RuleSentence rule={d.rule} size="small" />
+        </div>
+      )}
     </div>
   );
 }
 
-/** "Newest 12 decisions you can view, since Dec 4: 3 blocked · 8 passed · 1 not checked." From the loaded rows only. */
-function Headline({ rows, more }: { rows: DecisionView[]; more: boolean }) {
-  const count = (pred: (d: DecisionView) => boolean) => rows.filter(pred).length;
-  const blocked = count((d) => d.result === 'block');
-  const passed = count((d) => d.result === 'pass');
-  const unchecked = count((d) => d.result === 'not_checked' || d.result === 'indeterminate');
-  const since = rows.length ? shortDate(rows[rows.length - 1].at) : '';
+/** The headline's period: the date filter's words when one is set, else "since <oldest loaded>" (UI gate 2 J-m3). */
+const RANGE_WORDS: Record<Exclude<Range, 'any'>, string> = { '1d': 'in the last 24 hours', '7d': 'in the last 7 days', '30d': 'in the last 30 days', '90d': 'in the last 90 days' };
+
+/** "Newest 12 decisions on requests you can view, in the last 30 days: 3 blocked · 8 passed · 1 refused, not checked." */
+function Headline({ rows, more, range }: { rows: DecisionView[]; more: boolean; range: Range }) {
+  const period = range !== 'any' ? `, ${RANGE_WORDS[range]}` : rows.length ? `, since ${shortDate(rows[rows.length - 1].at)}` : '';
+  const counts = resultCounts(rows.map((d) => d.result));
   return (
     <p className="rb-headline">
       {more ? 'Newest ' : ''}
       <strong className="rb-figure">{rows.length}</strong> {rows.length === 1 ? 'decision' : 'decisions'} on requests you can view
-      {since ? `, since ${since}` : ''}: <strong className="rb-figure">{blocked}</strong> blocked · <strong className="rb-figure">{passed}</strong> passed
-      {unchecked ? (
-        <>
-          {' '}
-          · <strong className="rb-figure">{unchecked}</strong> not checked
-        </>
-      ) : null}
+      {period}:{' '}
+      {counts.map((c, i) => (
+        <span key={c.result}>
+          {i > 0 ? ' · ' : ''}
+          <strong className="rb-figure">{c.count}</strong> {c.word}
+        </span>
+      ))}
       .
     </p>
   );
 }
 
-export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow[]; preset: DecisionFilterInput; onConsent: () => void }) {
+export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
+  policies: PolicyRow[]; preset: DecisionFilterInput; onConsent: () => void; onOpenPolicies?: () => void;
+}) {
   const initial: Filter = {
     policyId: preset.policyId ?? 'all',
     result: preset.result ?? 'all',
@@ -156,10 +164,19 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
 
   const policyOptions: Option<string>[] = [{ label: 'All policies', value: 'all' }, ...policies.map((p) => ({ label: p.title, value: p.id }))];
   const filtered = filter.policyId !== 'all' || filter.result !== 'all' || filter.range !== 'any';
+  // nothing logged at all: filters have nothing to narrow (UI gate 2 J-m3)
+  const none = rows !== null && rows.length === 0 && !cursor && !filtered && !error;
 
   return (
     <div className="rb-stack-200">
-      {rows && rows.length > 0 && !error && <Headline rows={rows} more={!!cursor} />}
+      {/* the headline row stays in place while loading and when a filter finds nothing, so the filters don't jump */}
+      {error || none ? null : rows === null ? (
+        <div className="rb-headline-skel" aria-hidden="true">
+          <SkeletonLine width={420} height={14} subtle />
+        </div>
+      ) : (
+        <Headline rows={rows} more={!!cursor} range={filter.range} />
+      )}
       <div className="rb-filters" role="group" aria-label="Filter decisions">
         <div className="rb-filter">
           <label className="rb-label" htmlFor="rb-f-policy">
@@ -171,6 +188,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
             value={policyOptions.find((o) => o.value === filter.policyId) ?? policyOptions[0]}
             onChange={(o) => setFilter((f) => ({ ...f, policyId: o?.value ?? 'all' }))}
             spacing="compact"
+            isDisabled={none}
           />
         </div>
         <div className="rb-filter">
@@ -183,6 +201,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
             value={RESULT_OPTIONS.find((o) => o.value === filter.result) ?? RESULT_OPTIONS[0]}
             onChange={(o) => setFilter((f) => ({ ...f, result: o?.value ?? 'all' }))}
             spacing="compact"
+            isDisabled={none}
           />
         </div>
         <div className="rb-filter">
@@ -195,6 +214,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
             value={RANGE_OPTIONS.find((o) => o.value === filter.range) ?? RANGE_OPTIONS[0]}
             onChange={(o) => setFilter((f) => ({ ...f, range: o?.value ?? 'any' }))}
             spacing="compact"
+            isDisabled={none}
           />
         </div>
       </div>
@@ -202,7 +222,7 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
       {error ? (
         <LoadError error={error} what="the decisions" where="Jira" onRetry={() => void load(filter)} />
       ) : rows === null ? (
-        <TableSkeleton label="Loading decisions" columns={5} />
+        <TableSkeleton label="Loading decisions" columns={5} tallColumn={2} />
       ) : rows.length === 0 && cursor ? (
         <div className="rb-empty rb-stack-100">
           <Heading size="small" as="h3">
@@ -229,11 +249,15 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
               ? 'Try a wider date range or another result.'
               : 'Rulebook logs a decision each time someone moves a request through a transition a policy in force names.'}
           </p>
-          {filtered && (
+          {filtered ? (
             <div>
               <Button onClick={() => setFilter({ policyId: 'all', result: 'all', range: 'any' })}>Clear filters</Button>
             </div>
-          )}
+          ) : onOpenPolicies ? (
+            <div className="rb-row">
+              <Button onClick={onOpenPolicies}>Open Policies</Button>
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
@@ -244,8 +268,8 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
                 <tr>
                   <th scope="col">Request</th>
                   <th scope="col">Result</th>
-                  <th scope="col">Rule and outcome</th>
-                  <th scope="col">Moved by</th>
+                  <th scope="col">Outcome and rule</th>
+                  <th scope="col">Who</th>
                   <th scope="col">Time</th>
                 </tr>
               </thead>
@@ -260,10 +284,11 @@ export function Decisions({ policies, preset, onConsent }: { policies: PolicyRow
                     <td data-label="Result">
                       <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
                     </td>
-                    <td data-label="Rule" className="rb-cell-wide">
+                    <td data-label="Outcome" className="rb-cell-wide">
                       <RuleCell d={d} />
                     </td>
-                    <td data-label="Moved by">{d.actor ?? <span className="rb-subtlest">Unknown</span>}</td>
+                    {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
+                    <td data-label="Who">{d.actor ?? <span className="rb-subtlest">Unknown</span>}</td>
                     <td data-label="Time" className="rb-nowrap">
                       {dateTime(d.at)}
                     </td>

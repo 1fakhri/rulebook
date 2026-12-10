@@ -22,9 +22,11 @@ type Props = {
   embedded?: boolean;
   /** The status the home already loaded (skips the first sampleStatus call). */
   initial?: SampleStatusResult | null;
+  /** "Try one sentence" (first run): the way on for someone who can't set up the sample. */
+  onTry?: () => void;
 };
 
-export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props) {
+export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }: Props) {
   const [status, setStatus] = useState<SampleStatusResult | null>(initial);
   const [view, setView] = useState<SampleView | null>(initial?.view ?? null);
   const [error, setError] = useState<string | null>(initial?.view?.error ?? null);
@@ -99,18 +101,25 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props
     void router.navigate(siteUrl ? `${siteUrl}${path}` : path);
   };
 
-  // Not an admin: no ids or links, just whether there is a sample.
+  // Not an admin: no ids or links, just whether there is a sample. One heading (the card's), and a way on (UI gate 2 J-M2).
   if (loaded && status && !status.view && !status.canSetUp) {
     return (
-      <section className={`${embedded ? '' : 'rb-sample '}rb-stack-100`} aria-label="Sample data">
-        <Heading size={embedded ? 'xsmall' : 'small'} as={embedded ? 'h3' : 'h2'}>
-          {status.state === 'ready' ? 'A sample is set up on this site' : 'Try Rulebook on sample data'}
-        </Heading>
+      <section className={`${embedded ? '' : 'rb-sample '}rb-stack-150`} aria-label="Sample data">
+        {!embedded && (
+          <Heading size="small" as="h2">
+            {status.state === 'ready' ? 'A sample is set up on this site' : 'Set up the sample'}
+          </Heading>
+        )}
         <p className="rb-p">
           {status.state === 'ready'
-            ? 'Look for the Refunds (sample) project and the "Sample: Refund & Payments Policy" page.'
-            : 'A Jira admin can set up a sample project and policy page here.'}
+            ? 'A sample is set up on this site: look for the Refunds (sample) project and the "Sample: Refund & Payments Policy" page.'
+            : 'Only a Jira admin can create the sample. Ask your admin, or try one sentence of your own.'}
         </p>
+        {onTry && (
+          <div className="rb-row">
+            <Button onClick={onTry}>Try one sentence</Button>
+          </div>
+        )}
       </section>
     );
   }
@@ -128,10 +137,10 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props
           {done ? 'The sample is ready' : 'Try Rulebook on sample data'}
         </Heading>
       )}
-      {!done && (
+      {!done && !(p && (running || resumable)) && (
         <p className="rb-p">
           Creates a Refunds (sample) project with 145 labelled refund requests and their approval history, a policy page in
-          Confluence, and the {group} group with you in it.{embedded ? '' : ' Takes about four minutes.'}
+          Confluence, and the {group} group with you in it. Takes about four minutes.
         </p>
       )}
       {done && view?.counts && (
@@ -143,8 +152,12 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props
 
       {p && (running || resumable) && (
         <div className="rb-stack-100">
+          {/* "Step 2 of 12: Creating the workflow" (UI gate 2 J-m5); a paused bar is neutral, not brand blue */}
+          <p className="rb-p rb-strong" aria-live="polite">
+            {p.step && p.steps ? `Step ${p.step} of ${p.steps}: ${p.label}` : p.label}
+          </p>
           <div
-            className="rb-progress"
+            className={`rb-progress${running ? '' : ' rb-progress--paused'}`}
             role="progressbar"
             aria-label="Sample setup progress"
             aria-valuemin={0}
@@ -153,9 +166,7 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props
           >
             <div className="rb-progress-fill" style={{ width: `${pct}%` }} />
           </div>
-          <p className="rb-meta" aria-live="polite">
-            {p.label} ({pct}%)
-          </p>
+          <p className="rb-meta">{running ? `${pct}% done. You can leave this page; setup carries on when you come back.` : `${pct}% done. Paused.`}</p>
         </div>
       )}
 
@@ -171,9 +182,9 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null }: Props
       ))}
 
       <div className="rb-row">
-        {!done && (
-          <Button appearance="primary" isDisabled={!loaded || running} onClick={() => void run()}>
-            {running ? 'Setting up…' : resumable ? 'Continue setup' : 'Set up the sample'}
+        {!done && !running && (
+          <Button appearance="primary" isDisabled={!loaded} onClick={() => void run()}>
+            {resumable ? 'Continue setup' : 'Set up the sample'}
           </Button>
         )}
         {view?.links?.page && (

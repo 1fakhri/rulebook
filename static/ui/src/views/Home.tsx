@@ -32,18 +32,24 @@ const NAV: { id: HomeView; label: string; title: string; line: string }[] = [
   { id: 'settings', label: 'Settings', title: 'Settings', line: 'How Rulebook is set up on this site.' },
 ];
 
+/** The nav is static, so it renders for real while the policies load (UI gate 2 J-m4). */
 function HomeSkeleton() {
   return (
     <div className="rb-home-layout" aria-busy="true">
       <nav className="rb-nav" aria-label="Rulebook">
-        {NAV.map((n) => (
-          <span key={n.id} className="rb-nav-skel">
-            <SkeletonLine width="70%" height={12} subtle />
-          </span>
-        ))}
+        <ul className="rb-plain-list">
+          {NAV.map((n, i) => (
+            <li key={n.id}>
+              <button type="button" className="rb-nav-item" aria-current={i === 0 ? 'page' : undefined} disabled>
+                {n.label}
+              </button>
+            </li>
+          ))}
+        </ul>
       </nav>
-      <div className="rb-home-main">
-        <TableSkeleton label="Loading policies" columns={6} />
+      <div className="rb-home-main rb-stack-200">
+        <SkeletonLine width={240} height={20} />
+        <TableSkeleton label="Loading policies" columns={8} />
       </div>
     </div>
   );
@@ -81,6 +87,15 @@ export function Home({ host }: { host: Host }) {
   // caller who can't view any policy still reaches Decisions.
   const firstRun = !leftOnboarding && list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
+  /** The view's title and line: in every state, errors and needs-access included (UI gate 2 J-m2). */
+  const viewHeader = (
+    <header className="rb-stack-050">
+      <Heading size="medium" as="h2">
+        {current.title}
+      </Heading>
+      <p className="rb-meta">{current.line}</p>
+    </header>
+  );
   /** Needs-access and errors keep the page shell: the header and the nav stay, the message takes the main area. */
   const shell = (main: JSX.Element) => (
     <div className="rb-home-layout">
@@ -95,7 +110,10 @@ export function Home({ host }: { host: Host }) {
           ))}
         </ul>
       </nav>
-      <div className="rb-home-main">{main}</div>
+      <div className="rb-home-main rb-stack-200">
+        {viewHeader}
+        {main}
+      </div>
     </div>
   );
 
@@ -137,12 +155,7 @@ export function Home({ host }: { host: Host }) {
           </ul>
         </nav>
         <div className="rb-home-main rb-stack-200">
-          <header className="rb-stack-050">
-            <Heading size="medium" as="h2">
-              {current.title}
-            </Heading>
-            <p className="rb-meta">{current.line}</p>
-          </header>
+          {viewHeader}
           {view === 'policies' && (
             <>
               {list.focus && 'hidden' in list.focus && <RuleHidden />}
@@ -150,6 +163,7 @@ export function Home({ host }: { host: Host }) {
                 host={host}
                 list={list}
                 sample={sample}
+                onTry={() => setView('try')}
                 onSeeNotChecked={() => {
                   setPreset({ result: 'not_checked', from: new Date(Date.now() - 30 * 86_400_000).toISOString() });
                   setView('decisions');
@@ -157,8 +171,17 @@ export function Home({ host }: { host: Host }) {
               />
             </>
           )}
-          {view === 'decisions' && <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={onConsent} />}
-          {view === 'try' && <TryYourOwn host={host} sample={sample} onConsent={onConsent} />}
+          {view === 'decisions' && (
+            <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={onConsent} onOpenPolicies={() => setView('policies')} />
+          )}
+          {view === 'try' && (
+            <TryYourOwn
+              host={host}
+              sample={sample}
+              onConsent={onConsent}
+              onBack={leftOnboarding ? () => setLeftOnboarding(false) : undefined}
+            />
+          )}
           {view === 'settings' && <Settings host={host} sample={sample} onConsent={onConsent} />}
         </div>
       </div>
@@ -172,11 +195,14 @@ export function Home({ host }: { host: Host }) {
         <Heading size="large" as="h1">
           {firstRun ? 'Put a policy in force' : 'Rulebook'}
         </Heading>
-        <p className="rb-meta">
-          {firstRun
-            ? 'Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.'
-            : 'Policies in force across your Jira projects, and every decision they made.'}
-        </p>
+        {/* neutral until the first-run check resolves (UI gate 2 J-m4) */}
+        {list !== null && (
+          <p className="rb-meta">
+            {firstRun
+              ? 'Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.'
+              : 'Policies in force across your Jira projects, and every decision they made.'}
+          </p>
+        )}
       </header>
       {body}
     </div>

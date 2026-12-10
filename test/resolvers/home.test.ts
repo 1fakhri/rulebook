@@ -255,7 +255,7 @@ describe('getIssueGovernance', () => {
     expect(block.approvals).toEqual([{ displayName: 'Dana Cho', at: minutesAgo(45), inGroup: false }]);
     expect(block.fieldValues).toEqual([{ id: 'customfield_amount', name: 'Refund amount', value: '$750' }, { id: 'customfield_tier', name: 'Customer tier', value: 'Standard' }]);
     expect(block.actor).toBe('Lee Lead');
-    expect(hidden.reason).toBe(`Checked against ${HIDDEN_POLICY} v1 §${N_EXEMPT}: passed.`);
+    expect(hidden.reason).toBe(`Passed a Rulebook policy (v1 §${N_EXEMPT}).`);
     expect(JSON.stringify(out)).not.toContain(SECRET_REASON);
 
     expect(out.canRequestApproval).toBe(true);
@@ -518,7 +518,7 @@ describe('listDecisions (audit)', () => {
     });
     const blocks = await listDecisions({ result: 'block', from: daysAgo(7) }, CONTEXT, deps);
     expect(blocks.decisions.map((d) => d.at)).toEqual([daysAgo(1), daysAgo(2)]);
-    expect(blocks.decisions[0].reason).toBe(`Checked against ${HIDDEN_POLICY} v1 §${N_EXEMPT}: blocked.`);
+    expect(blocks.decisions[0].reason).toBe(`Blocked by a Rulebook policy (v1 §${N_EXEMPT}).`); // UI gate 2 J-m12
     expect(blocks.decisions[0].cite?.policy).toBe(HIDDEN_POLICY);
     expect(JSON.stringify(blocks)).not.toContain(SECRET_REASON);
     const byPolicy = await listDecisions({ policyId: VISIBLE_POLICY.id, to: daysAgo(2.5) }, CONTEXT, deps);

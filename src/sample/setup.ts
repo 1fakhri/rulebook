@@ -878,9 +878,9 @@ const CONFIG_STEPS = STEPS.findIndex((s) => s.key === 'issues');
 
 export function progressOf(d: SampleDetails): SampleProgress {
   const total = CONFIG_STEPS + 2 * n(d) + 1;
-  if (d.status === 'done') return { done: total, total, label: 'The sample is ready' };
+  if (d.status === 'done') return { done: total, total, label: 'The sample is ready', step: STEPS.length, steps: STEPS.length };
   const done = Math.min(d.step, CONFIG_STEPS) + d.issueKeys.filter(Boolean).length + d.historyDone + (d.step > STEPS.length - 1 ? 1 : 0);
-  return { done: Math.min(done, total), total, label: STEPS[d.step]?.label(d) ?? 'Finishing' };
+  return { done: Math.min(done, total), total, label: STEPS[d.step]?.label(d) ?? 'Finishing', step: Math.min(d.step + 1, STEPS.length), steps: STEPS.length };
 }
 
 /** When a new setup may start after this one (the 'sample' limiter: once per installation per 10 minutes). */

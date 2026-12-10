@@ -43,3 +43,40 @@ export function needsHumanText(reason: string): string {
   if (/^(is|has|contains|relies)\b/.test(r)) return `The sentence ${r}.`;
   return `${r.charAt(0).toUpperCase()}${r.slice(1)}.`;
 }
+
+/** Why Draft rule is disabled, beside the buttons (UI gate 2 J-M4); null when it isn't, or the counter already says why. */
+export function draftHint(text: string, projectKey: string | null, transitionId: string | null): string | null {
+  if (counterState(text).over) return null;
+  const missing = [text.trim() === '' && 'a sentence', !projectKey && 'a project', !transitionId && 'a transition'].filter((x): x is string => !!x);
+  if (missing.length === 0) return null;
+  const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`;
+  return `${text.trim() === '' ? 'Add' : 'Choose'} ${list} to draft.`;
+}
+
+/**
+ * A sentence that named no step is completed with " before <transition>" (and the policy page carries it). The quote
+ * shows what was written, with the added words as an insertion (UI gate 2 J-M7). Null when nothing was added.
+ */
+export function addedStep(written: string, sentence: string): { written: string; added: string } | null {
+  const strip = (s: string) => s.trim().replace(/[.!]+$/, '');
+  const w = strip(written);
+  const s = strip(sentence);
+  if (s === w || !s.startsWith(w)) return null;
+  const added = s.slice(w.length).trim();
+  return added ? { written: w, added } : null;
+}
+
+const PERMISSION = "You don't have permission for this.";
+const GENERIC = /couldn't do that right now/i;
+
+/** A failed draft names what failed and says the sentence is kept (UI gate 2 J-M13). */
+export function tryErrorCopy(error: string, projectKey: string | null) {
+  const title = "Rulebook couldn't draft this sentence";
+  if (error.trim() === PERMISSION) {
+    return { title, body: `You need Administer projects on ${projectKey ?? 'the project'} to draft against it. Your sentence is kept.`, retry: false, tone: 'warning' as const };
+  }
+  if (GENERIC.test(error)) {
+    return { title, body: `Jira didn't answer while Rulebook read ${projectKey ? `${projectKey}'s` : 'the project’s'} fields, groups and transitions. Your sentence is kept.`, retry: true, tone: 'error' as const };
+  }
+  return { title, body: `${error.trim().replace(/\.?$/, '.')} Your sentence is kept.`, retry: true, tone: 'error' as const };
+}

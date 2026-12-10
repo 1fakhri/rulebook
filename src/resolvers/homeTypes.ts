@@ -51,7 +51,7 @@ export type DecisionView = {
   result: DecisionResultView;
   /**
    * The outcome clause read after the rule sentence ("No Finance approval found."), or a plain explanation when the
-   * decision wasn't checked; neutral ("Checked against A Rulebook policy v1 §3: blocked.") when the page is hidden.
+   * decision wasn't checked; neutral ("Blocked by a Rulebook policy (v1 §3).") when the page is hidden.
    */
   reason: string;
   /** The rule, for THE rule sentence: only when the citation is visible. */

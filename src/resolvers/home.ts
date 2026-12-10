@@ -63,15 +63,18 @@ export const CANT_COMMENT_MESSAGE = "You can't comment on this request, so Ruleb
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 const RESULTS: DecisionResult[] = ['pass', 'block', 'not_applicable', 'indeterminate', 'not_checked', 'override'];
-/** How a result reads in a neutral (page-gated) reason. */
-export const RESULT_WORDS: Record<DecisionResult, string> = {
-  pass: 'passed',
-  block: 'blocked',
-  not_applicable: 'did not apply',
-  indeterminate: "couldn't be checked, so it was refused",
-  not_checked: "not checked, so Rulebook let it through",
-  override: 'overridden',
-};
+/** How a result reads in a neutral (page-gated) reason: "Blocked by a Rulebook policy (v2 §2 §3)." (UI gate 2 J-m12) */
+export function hiddenReason(result: DecisionResult, cite?: string): string {
+  const p = `a Rulebook policy${cite ? ` (${cite})` : ''}`;
+  switch (result) {
+    case 'block': return `Blocked by ${p}.`;
+    case 'pass': return `Passed ${p}.`;
+    case 'not_applicable': return `${p.charAt(0).toUpperCase()}${p.slice(1)} didn't apply.`;
+    case 'indeterminate': return `Refused: ${p} couldn't be checked.`;
+    case 'not_checked': return `Let through: ${p} couldn't be checked.`;
+    default: return `Overridden past ${p}.`;
+  }
+}
 /** Most severe first: a check's result is its most severe decision. */
 const SEVERITY: DecisionResult[] = ['block', 'indeterminate', 'not_checked', 'override', 'pass', 'not_applicable'];
 
@@ -177,8 +180,8 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
     // Rule details (transition, group, field names, the rule) come only with a visible citation: they are policy content.
     const shown = cite?.visible === true;
     let reason = outcomeClause(d, shown ? rule : undefined);
-    if (cite && !cite.visible) reason = `Checked against ${HIDDEN_POLICY} ${citeText(cite)}: ${RESULT_WORDS[d.result]}.`;
-    else if (!cite && d.policyId && !(await citer.policy(d.policyId)).visible) reason = `Checked against ${HIDDEN_POLICY}: ${RESULT_WORDS[d.result]}.`;
+    if (cite && !cite.visible) reason = hiddenReason(d.result, citeText(cite));
+    else if (!cite && d.policyId && !(await citer.policy(d.policyId)).visible) reason = hiddenReason(d.result);
     const fieldNames = new Map<string, string>();
     if (shown) for (const c of [...(rule?.conditions ?? []), ...(rule?.exceptions ?? [])] as Condition[]) fieldNames.set(c.fieldId, c.fieldName);
     const fieldValues: FieldValueView[] = Object.entries(d.evidence?.fieldValues ?? {})

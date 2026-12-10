@@ -472,7 +472,8 @@ span.rb-stack-075 {
   background: transparent;
   color: var(--ds-text);
   font: var(--ds-font-body);
-  font-weight: var(--ds-font-weight-semibold);
+  /* a button: the ADS default button weight (UI gate 2 J-m13) */
+  font-weight: var(--ds-font-weight-medium);
   padding: var(--ds-space-050) var(--ds-space-050) var(--ds-space-050) 0;
   border-radius: var(--ds-radius-small);
   cursor: pointer;
@@ -1860,10 +1861,11 @@ html[data-color-mode='dark'] .rb-strip {
   text-align: left;
   font: var(--ds-font-body);
   color: var(--ds-text);
+  /* an ADS subtle button that wraps (UI gate 2 J-M4: no dashed drop-zone box) */
   background: var(--ds-background-neutral-subtle);
-  border: 1px dashed var(--ds-border-bold);
-  border-radius: var(--ds-radius-medium);
-  padding: var(--ds-space-100) var(--ds-space-150);
+  border: none;
+  border-radius: var(--ds-radius-small);
+  padding: var(--ds-space-075) var(--ds-space-150);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -1941,4 +1943,91 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-pair > .rb-coach::before {
   top: auto;
   bottom: -6px;
+}
+
+/* Quote -> rule (UI gate 2 J-M8): one composition, one connector, fixed gaps */
+.rb-q2r {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-100);
+  min-width: 0;
+}
+.rb-q2r-link {
+  margin: 0;
+  padding-left: var(--ds-space-150);
+}
+
+/* A paused sample setup: a neutral bar, not brand blue (UI gate 2 J-m5) */
+.rb-progress--paused .rb-progress-fill {
+  background: var(--ds-background-neutral-bold);
+}
+
+/* An empty state with steps or a message: everything left-aligned, one alignment (UI gate 2 J-M1) */
+.rb-empty.rb-empty--start {
+  text-align: left;
+  max-width: 640px;
+  margin-left: 0;
+  padding: var(--ds-space-200) 0;
+}
+.rb-empty.rb-empty--start .rb-row {
+  justify-content: flex-start;
+}
+
+/* Policies cards at 390 (UI gate 2 J-M12): a full-width title row (chevron + name), the label/value grid below it */
+@media (max-width: 599px) {
+  .rb-table .rb-policy-name {
+    display: flex;
+    width: 100%;
+    align-items: flex-start;
+  }
+  .rb-table .rb-policy-name .rb-expand {
+    display: inline-flex;
+    width: auto;
+    flex: none;
+  }
+  .rb-table .rb-policy-name > a {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+/* Decisions (UI gate 2 J-M11): outcome first at body medium; citation and rule below in subtle text */
+.rb-dec-cell {
+  display: grid;
+  gap: var(--ds-space-050);
+  min-width: 0;
+}
+.rb-dec-outcome {
+  margin: 0;
+  font: var(--ds-font-body);
+  font-weight: var(--ds-font-weight-medium);
+  color: var(--ds-text);
+  overflow-wrap: break-word;
+}
+.rb-dec-rule .rb-rs {
+  color: var(--ds-text-subtle);
+}
+.rb-dec-rule .rb-rs-token {
+  font-weight: var(--ds-font-weight-medium);
+}
+.rb-headline-skel {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 599px) {
+  .rb-dec-rule {
+    display: none;
+  }
+}
+
+/* Panel (UI gate 2 J-M9): the forecast as a status row; "not in Finance" at body size in danger text */
+.rb-precheck-row {
+  margin: 0;
+  align-items: baseline;
+}
+.rb-not-in {
+  font: var(--ds-font-body);
+  color: var(--ds-text-danger);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_TRY_CHARS, TRY_EXAMPLE } from '../../../src/domain/trySentence';
-import { canDraft, counterState, namedTransition, needsHumanText } from './tryModel';
+import { canDraft, counterState, namedTransition, needsHumanText, draftHint, addedStep, tryErrorCopy } from './tryModel';
 
 describe('Try your own counter', () => {
   it('counts live and stays within the limit at exactly 500', () => {
@@ -45,5 +45,34 @@ describe('Try your own needs-a-human copy', () => {
     expect(needsHumanText('it names the step “Pay refund”, but you picked “Approve refund”. Pick that transition, or change the sentence')).toMatch(
       /^It names the step .* change the sentence\.$/,
     );
+  });
+});
+
+describe('Try your own (UI gate 2 J-M4, J-M7, J-M13)', () => {
+  it('says why Draft is disabled', () => {
+    expect(draftHint('', null, null)).toBe('Add a sentence, a project and a transition to draft.');
+    expect(draftHint('Refunds over $500 need Finance approval.', 'RFS', null)).toBe('Choose a transition to draft.');
+    expect(draftHint('Refunds over $500 need Finance approval.', null, null)).toBe('Choose a project and a transition to draft.');
+    expect(draftHint('x', 'RFS', '31')).toBeNull();
+    expect(draftHint('x'.repeat(501), 'RFS', '31')).toBeNull();
+  });
+  it('splits a completed sentence into what was written and what Rulebook added', () => {
+    const sentence = 'Every refund over $50 needs Support leads approval before Approve refund.';
+    expect(addedStep('Every refund over $50 needs Support leads approval.', sentence)).toEqual({
+      written: 'Every refund over $50 needs Support leads approval',
+      added: 'before Approve refund',
+    });
+    expect(addedStep(sentence, sentence)).toBeNull();
+  });
+  it('names what failed and keeps the sentence', () => {
+    const generic = tryErrorCopy("Rulebook couldn't do that right now. Try again in a moment.", 'RFS');
+    expect(generic).toEqual({
+      title: "Rulebook couldn't draft this sentence",
+      body: "Jira didn't answer while Rulebook read RFS's fields, groups and transitions. Your sentence is kept.",
+      retry: true,
+      tone: 'error',
+    });
+    expect(tryErrorCopy("You don't have permission for this.", 'RFS')).toMatchObject({ retry: false, tone: 'warning' });
+    expect(tryErrorCopy('No group named Legal.', 'RFS').body).toBe('No group named Legal. Your sentence is kept.');
   });
 });

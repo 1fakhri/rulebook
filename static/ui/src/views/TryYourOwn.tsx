@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@atlaskit/button/new';
 import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
@@ -9,12 +9,12 @@ import { TRY_EXAMPLE, TRY_TIP, plainSentence, policyTitle } from '../../../../sr
 import { api, consentSafe } from '../api';
 import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
-import { PolicyQuote } from '../components/PolicyQuote';
-import { RuleSentence } from '../components/RuleSentence';
+import { Enforcement } from '../components/Enforcement';
+import { QuoteToRule } from '../components/QuoteToRule';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { openEditorFromJira, openRovoSentence, type Host } from '../host';
 import { STATUS_APPEARANCE, STATUS_LABEL } from '../format';
-import { canDraft, counterState, namedTransition, needsHumanText } from '../tryModel';
+import { addedStep, canDraft, counterState, draftHint, namedTransition, needsHumanText, tryErrorCopy } from '../tryModel';
 import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
 
 /**
@@ -40,7 +40,14 @@ const EXAMPLE_RULE = {
   scope: { transitionName: 'Pay refund' },
 };
 
-export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: SampleStatusResult | null; onConsent?: () => void }) {
+/** Every state of the view at one width, with space.200 between blocks (UI gate 2 J-m1). */
+const Frame = ({ children }: { children: ReactNode }) => <div className="rb-try rb-stack-200">{children}</div>;
+
+export function TryYourOwn({ host, sample, onConsent, onBack }: {
+  host: Host; sample: SampleStatusResult | null; onConsent?: () => void;
+  /** Arrived from the first-run screen: a way back to it (UI gate 2 J-M4). */
+  onBack?: () => void;
+}) {
   const [needsAccess, setNeedsAccess] = useState(false);
   const safe = useMemo(
     () =>
@@ -59,6 +66,8 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
   const [pickedByHand, setPickedByHand] = useState(false);
   const [result, setResult] = useState<Result>({ state: 'idle' });
   const [rovoNote, setRovoNote] = useState<RovoNote>(null);
+  /** Rovo isn't on this site: Draft with Rovo stays off for this visit, with the reason beside it (UI gate 2 J-M6). */
+  const [rovoOff, setRovoOff] = useState(false);
   /** Creatable spaces per project, for this visit: listing them asks Confluence once per space, so once is enough. */
   const spacesCache = useRef(new Map<string, TrySpaces>());
   /**
@@ -105,7 +114,8 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
   const transitionList = useMemo(() => (transitions?.state === 'ready' ? transitions.data.transitions : []), [transitions]);
   useEffect(() => {
     if (pickedByHand || transitionList.length === 0) return;
-    const named = namedTransition(text, transitionList);
+    // one governed transition: it is the one (UI gate 2 J-M4)
+    const named = transitionList.length === 1 ? transitionList[0].id : namedTransition(text, transitionList);
     if (named) setTransitionId(named);
   }, [text, transitionList, pickedByHand]);
 
@@ -128,24 +138,53 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
 
   const draftWithRovo = async () => {
     if (!projectKey) return;
-    setRovoNote(await openRovoSentence(text.trim(), projectKey, transitionName));
+    const note = await openRovoSentence(text.trim(), projectKey, transitionName);
+    if (note === 'unavailable') {
+      // fall back on its own: the strict draft appears under the note (UI gate 2 J-M6)
+      setRovoOff(true);
+      if (ready) await draft();
+      setRovoNote('unavailable');
+    } else setRovoNote(note);
   };
+  const useExample = () => {
+    setText(TRY_EXAMPLE);
+    // the example names its step ("before Pay refund"): let it pick the transition again
+    setPickedByHand(false);
+  };
+  const hint = draftHint(text, projectKey, transitionId);
+  const drafting = result.state === 'loading';
+  const drafted = result.state === 'done' || result.state === 'error';
 
+  const back = onBack && (
+    <p className="rb-p">
+      <button type="button" className="rb-linkish" onClick={onBack}>
+        ← Back to setup
+      </button>
+    </p>
+  );
   if (needsAccess) {
     return (
-      <NeedsAccess
-        onRetry={() => {
-          setNeedsAccess(false);
-          setAttempt((n) => n + 1);
-        }}
-      />
+      <Frame>
+        {back}
+        <NeedsAccess
+          onRetry={() => {
+            setNeedsAccess(false);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </Frame>
     );
   }
-  if (projects.state === 'loading') return <TrySkeleton />;
+  if (projects.state === 'loading') return <Frame>{back}<TrySkeleton /></Frame>;
   if (projects.state === 'error') {
-    return <LoadError error={projects.error} what="your Jira projects" where="Jira" onRetry={() => setAttempt((n) => n + 1)} />;
+    return (
+      <Frame>
+        {back}
+        <LoadError error={projects.error} what="your Jira projects" where="Jira" onRetry={() => setAttempt((n) => n + 1)} />
+      </Frame>
+    );
   }
-  if (projects.data.length === 0) return <NotAdmin host={host} sample={sample} />;
+  if (projects.data.length === 0) return <Frame>{back}<NotAdmin host={host} sample={sample} /></Frame>;
 
   const projectOptions: Option[] = projects.data.map((p) => ({ label: `${p.name} (${p.key})`, value: p.key }));
   const transitionOptions: Option[] = transitionList.map((t) => ({ label: t.name, value: t.id }));
@@ -153,30 +192,33 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
 
   return (
     <div className="rb-try rb-stack-300">
+      {back}
       <section className="rb-stack-150" aria-labelledby={`${ids.text}-label`}>
         <div className="rb-try-field">
           <label className="rb-label" id={`${ids.text}-label`} htmlFor={ids.text}>
             Policy sentence
           </label>
+          {/* grows with the text up to about 6 lines (UI gate 2 J-m10) */}
           <TextArea
             id={ids.text}
             value={text}
             minimumRows={3}
-            resize="vertical"
+            maxHeight="152px"
+            resize="smart"
             isInvalid={counter.over}
+            isRequired
             placeholder="Paste one sentence, as your policy says it"
-            aria-describedby={`${ids.hint} ${ids.count}`}
+            aria-describedby={counter.error ? `${ids.hint} ${ids.count}` : ids.count}
             onChange={(e) => setText(e.currentTarget.value)}
           />
           <div className="rb-try-under">
+            {/* the view's subtitle already says how it reads the sentence (UI gate 2 J-M4: no duplicate helper) */}
             {counter.error ? (
               <p className="rb-field-error" id={ids.hint}>
                 {counter.error}
               </p>
             ) : (
-              <p className="rb-meta" id={ids.hint}>
-                Rulebook reads it against the project's own fields, groups and transitions.
-              </p>
+              <span />
             )}
             <span className={`rb-try-count${counter.over ? ' is-over' : ''}`} id={ids.count}>
               <span className="rb-visually-hidden">Characters: </span>
@@ -190,10 +232,9 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
 
         {text.trim() === '' && (
           <div className="rb-try-example">
-            <p className="rb-meta">No sentence to hand? Start from this one, then change the amount, group or step:</p>
-            <button type="button" className="rb-try-example-btn" onClick={() => setText(TRY_EXAMPLE)}>
-              <span className="rb-visually-hidden">Use the example: </span>
-              {TRY_EXAMPLE}
+            <p className="rb-meta">No sentence to hand? Start from this one, then change the amount, group or step.</p>
+            <button type="button" className="rb-try-example-btn" onClick={useExample}>
+              Use this example: “{TRY_EXAMPLE}”
             </button>
           </div>
         )}
@@ -240,12 +281,22 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
         </div>
 
         <div className="rb-row">
-          <Button appearance="primary" isDisabled={!ready} isLoading={result.state === 'loading'} onClick={() => void draft()}>
-            Draft rule
+          {/* once a draft is shown, Create policy page is the one primary (UI gate 2 J-M5) */}
+          <Button
+            appearance={drafted ? 'default' : 'primary'}
+            isDisabled={!ready || drafting}
+            isLoading={drafting}
+            onClick={() => void draft()}
+          >
+            {drafted ? 'Redraft' : 'Draft rule'}
           </Button>
-          <Button isDisabled={text.trim() === '' || counter.over || !projectKey} onClick={() => void draftWithRovo()}>
+          <Button isDisabled={text.trim() === '' || counter.over || !projectKey || drafting || rovoOff} onClick={() => void draftWithRovo()}>
             Draft with Rovo
           </Button>
+          {hint ? <span className="rb-meta-inline">{hint}</span> : rovoOff ? <span className="rb-meta-inline">Rovo isn't available on this site.</span> : null}
+          <span className="rb-visually-hidden" aria-live="polite">
+            {drafting ? 'Drafting…' : ''}
+          </span>
         </div>
       </section>
 
@@ -255,14 +306,14 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
         </SectionMessage>
       )}
       {rovoNote === 'unavailable' && (
-        <SectionMessage appearance="information" title="Rovo isn't available here, so Rulebook drafts without it">
-          <p className="rb-p">Draft rule gives Rulebook's own strict reading of the sentence. It drafts only what it can check exactly.</p>
+        <SectionMessage appearance="information" title="Rovo isn't available here, so Rulebook drafted without it">
+          <p className="rb-p">Below is Rulebook's own strict reading of the sentence. It drafts only what it can check exactly.</p>
         </SectionMessage>
       )}
 
       <div aria-live="polite" className="rb-try-result">
         {result.state === 'loading' && <CardSkeleton label="Drafting the rule" />}
-        {result.state === 'error' && <TryError error={result.error} />}
+        {result.state === 'error' && <TryError error={result.error} projectKey={projectKey} onRetry={() => void draft()} />}
         {result.state === 'done' && result.draft.rule && project && transitionId && (
           <RuleResult
             host={host}
@@ -277,17 +328,22 @@ export function TryYourOwn({ host, sample, onConsent }: { host: Host; sample: Sa
           />
         )}
         {result.state === 'done' && result.draft.needsHuman !== undefined && (
-          <NeedsHumanResult reason={result.draft.needsHuman} onUseExample={() => setText(TRY_EXAMPLE)} />
+          <NeedsHumanResult reason={result.draft.needsHuman} onUseExample={useExample} />
         )}
       </div>
     </div>
   );
 }
 
-function TryError({ error }: { error: string }) {
+function TryError({ error, projectKey, onRetry }: { error: string; projectKey: string | null; onRetry: () => void }) {
+  const c = tryErrorCopy(error, projectKey);
   return (
-    <SectionMessage appearance={/permission/i.test(error) ? 'warning' : 'error'} title="Rulebook couldn't draft this sentence">
-      <p className="rb-p">{error}</p>
+    <SectionMessage
+      appearance={c.tone}
+      title={c.title}
+      actions={c.retry ? [<SectionMessageAction key="retry" onClick={onRetry}>Try again</SectionMessageAction>] : undefined}
+    >
+      <p className="rb-p">{c.body}</p>
     </SectionMessage>
   );
 }
@@ -365,8 +421,7 @@ function RuleResult(props: {
     void openEditorFromJira(host, pageId).catch(() => {});
   };
   const options: Option[] = spaces.state === 'ready' ? spaces.data.spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.id })) : [];
-  const transitionName = (d: TryDraft) => (d.rule ? d.rule.scope.transitionName : 'the transition');
-  const completedStep = draft.completed ? draft.sentence.slice(draft.sentence.lastIndexOf(' before ') + 1).replace(/[.!]+$/, '') : null;
+  const added = draft.completed ? addedStep(text, draft.sentence) : null;
 
   return (
     <article className="rb-card rb-try-card rb-stack-200" aria-label="The drafted rule">
@@ -377,51 +432,66 @@ function RuleResult(props: {
         </span>
         <Lozenge appearance={STATUS_APPEARANCE.draft}>{STATUS_LABEL.draft}</Lozenge>
       </div>
-      <div className="rb-try-pair">
-        <PolicyQuote items={[{ key: 's', n: 1, text: draft.sentence }]} />
-        <p className="rb-meta rb-try-becomes">becomes the rule Jira checks</p>
-        <RuleSentence rule={draft.rule} />
-      </div>
-      {completedStep && (
-        <p className="rb-meta">
-          Your sentence named no step, so Rulebook added “{completedStep}” from the transition you picked. The policy page carries it.
-        </p>
-      )}
+      {/* the quote is the sentence as written; words Rulebook adds are an insertion, as the page will carry them (UI gate 2 J-M7) */}
+      <QuoteToRule
+        items={[{
+          key: 's',
+          n: 1,
+          text: added ? (
+            <>
+              {added.written}{' '}
+              <ins className="rb-ins">
+                <span className="rb-visually-hidden">added by Rulebook: </span>
+                {added.added}
+              </ins>
+              .
+            </>
+          ) : draft.sentence,
+          note: added ? `“${added.added}” is from the transition you picked; the policy page carries it.` : undefined,
+          noteTone: 'subtle',
+        }]}
+        rule={draft.rule}
+      />
 
       <section className="rb-try-apply rb-stack-150" aria-labelledby={`${spaceLabelId}-title`}>
         <div className="rb-stack-050">
           <h3 className="rb-section-title" id={`${spaceLabelId}-title`}>
             Put it on a policy page
           </h3>
-          <p className="rb-meta">
+          {/* nothing to create in: the message below says so instead (UI gate 2 J-m8) */}
+          {!(spaces.state === 'ready' && spaces.data.spaces.length === 0 && created.state !== 'done') && <p className="rb-meta">
             Rulebook creates “{policyTitle(project.name)}” with this sentence, links it to {project.key} and saves the rule as a draft. Nothing is
             enforced until you approve it in the editor.
-          </p>
+          </p>}
         </div>
 
         {created.state === 'done' ? (
-          <SectionMessage
-            appearance="success"
-            title={created.page.existing ? 'You already made a page for this sentence' : 'Policy page created'}
-            actions={[
-              <SectionMessageAction key="open" onClick={() => open(created.page.pageId)}>
+          <div className="rb-stack-150">
+            {/* a page already there is information, not a success (UI gate 2 J-m7) */}
+            <SectionMessage
+              appearance={created.page.existing ? 'information' : 'success'}
+              title={created.page.existing ? 'You already made a page for this sentence' : 'Policy page created'}
+            >
+              {created.page.existing ? (
+                <p className="rb-p">
+                  “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''} already holds this sentence for {project.key}, so
+                  Rulebook didn't create another page. Open it in the editor to review its rules.
+                </p>
+              ) : (
+                <p className="rb-p">
+                  “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
+                  {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force.
+                </p>
+              )}
+            </SectionMessage>
+            {/* whether Jira runs the check on that transition (UI gate 2 J-B1) */}
+            <Enforcement list={created.page.enforcement ? [created.page.enforcement] : undefined} />
+            <div className="rb-row">
+              <Button appearance="primary" onClick={() => open(created.page.pageId)}>
                 Open in the editor
-              </SectionMessageAction>,
-            ]}
-          >
-            {created.page.existing ? (
-              <p className="rb-p">
-                “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''} already holds this sentence for {project.key}, so
-                Rulebook didn't create another page. Open it in the editor to review its rules.
-              </p>
-            ) : (
-              <p className="rb-p">
-                “{created.page.title}”{created.page.spaceKey ? ` in ${created.page.spaceKey}` : ''}, with {created.page.saved} draft rule
-                {created.page.saved === 1 ? '' : 's'}. Approve {created.page.saved === 1 ? 'it' : 'them'} in the editor to put the policy in force. Jira
-                checks {project.key} where its workflow runs the validator “Rulebook policy check”: add it to {transitionName(draft)} if it isn't there.
-              </p>
-            )}
-          </SectionMessage>
+              </Button>
+            </div>
+          </div>
         ) : spaces.state === 'loading' ? (
           <div className="rb-stack-100" role="status" aria-label="Loading your Confluence spaces">
             <SkeletonLine width={160} height={12} />
@@ -472,7 +542,7 @@ function NotAdmin({ host, sample }: { host: Host; sample: SampleStatusResult | n
     if (page) void router.navigate(host.siteUrl ? `${host.siteUrl}${page}` : page);
   };
   return (
-    <div className="rb-stack-300">
+    <div className="rb-stack-200">
       <SectionMessage
         appearance="information"
         title="You need to administer a Jira project to draft a rule"
@@ -483,11 +553,11 @@ function NotAdmin({ host, sample }: { host: Host; sample: SampleStatusResult | n
           a project admin to try it, or see a sentence become a rule below{page ? ' and in the sample policy' : ''}.
         </p>
       </SectionMessage>
-      <figure className="rb-preview" aria-label="Example: a policy sentence and the rule Rulebook makes from it">
-        <PolicyQuote items={[{ key: 'ex', n: 1, text: TRY_EXAMPLE }]} />
-        <figcaption className="rb-preview-arrow rb-meta">becomes the rule Jira checks</figcaption>
-        <RuleSentence rule={EXAMPLE_RULE} />
-      </figure>
+      <QuoteToRule
+        label="Example: a policy sentence and the rule Rulebook makes from it"
+        items={[{ key: 'ex', n: 1, text: TRY_EXAMPLE }]}
+        rule={EXAMPLE_RULE}
+      />
     </div>
   );
 }

@@ -7,8 +7,10 @@ import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message'
 import { api, consentSafe } from '../../api';
 import { LinesSkeleton } from '../../components/Skeleton';
 import { LoadError } from '../../components/LoadError';
-import { PolicyQuote, citedItems } from '../../components/PolicyQuote';
-import { RuleSentence } from '../../components/RuleSentence';
+import { citedItems } from '../../components/PolicyQuote';
+import { Enforcement } from '../../components/Enforcement';
+import { QuoteToRule } from '../../components/QuoteToRule';
+import { enforcementSummary } from '../../enforcementCopy';
 import { plural, shortDate } from '../../format';
 import { AddPolicy } from './AddPolicy';
 import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
@@ -40,6 +42,9 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
       {rules.length === 0 ? (
         <p className="rb-meta">No rules in force yet. Review and approve the drafts from the policy page's Rulebook byline.</p>
       ) : (
+        <>
+        {/* whether Jira runs the check where these rules apply (UI gate 2 J-B1; admins only) */}
+        <Enforcement list={policy.enforcement} />
         <ul className="rb-plain-list rb-policy-rules">
           {rules.map((r) => {
             const on = r.id === highlight;
@@ -50,28 +55,27 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
                     <Lozenge appearance="inprogress">Linked rule</Lozenge>
                   </span>
                 )}
-                <PolicyQuote items={citedItems(r.ns, r.sentences, r.id)} label="Cited sentences" />
-                <RuleSentence rule={r.rule} />
+                <QuoteToRule items={citedItems(r.ns, r.sentences, r.id)} rule={r.rule} label="Cited sentences and the rule" />
               </li>
             );
           })}
         </ul>
+        </>
       )}
+      {/* the row already has "Open page" (UI gate 2 J-m15) */}
       <div className="rb-row">
         <Button onClick={() => void openEditorFromJira(host, policy.pageId)}>Open in the rule editor</Button>
-        <Button appearance="subtle" onClick={() => void openConfluencePage(host, policy.pageId)}>
-          Open the policy page
-        </Button>
       </div>
     </div>
   );
 }
 
-export function Policies({ host, list, sample, onSeeNotChecked }: {
+export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
   host: Host;
   list: PolicyList;
   sample: SampleStatusResult | null;
   onSeeNotChecked: () => void;
+  onTry?: () => void;
 }) {
   const focus = list.focus && 'policyId' in list.focus ? list.focus : undefined;
   const [open, setOpen] = useState<Set<string>>(() => new Set(focus ? [focus.policyId] : []));
@@ -104,8 +108,29 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
   if (list.policies.length === 0 && !list.anyPolicies) {
     // Nothing on the site yet (the first-run screen is skipped because a sample exists or is being set up).
     const samplePage = sample?.view?.links?.page;
+    const openSample = () => samplePage && void router.open(host.siteUrl ? `${host.siteUrl}${samplePage}` : samplePage);
+    if (sample?.state === 'ready' && samplePage) {
+      // UI gate 2 J-M1: the end of a 4-minute setup is a success, with one next step
+      const c = sample.view?.counts;
+      return (
+        <div className="rb-empty rb-empty--start rb-stack-200">
+          <SectionMessage appearance="success" title="The sample is ready">
+            <p className="rb-p">
+              Refunds (sample) project, {c ? `${c.past + c.open} requests` : 'its refund requests'}, {sample.view?.group ?? 'Finance (sample)'} group and a
+              policy page. Next, open the page, choose Rulebook in its byline, then Turn into rules.
+            </p>
+          </SectionMessage>
+          <div className="rb-row">
+            <Button appearance="primary" onClick={openSample}>
+              Open the sample policy page
+            </Button>
+            {onTry && <Button onClick={onTry}>Try your own sentence</Button>}
+          </div>
+        </div>
+      );
+    }
     return (
-      <div className="rb-empty rb-stack-200">
+      <div className="rb-empty rb-empty--start rb-stack-200">
         <h3 className="rb-section-title">No policies yet</h3>
         <p className="rb-p">A policy appears here once its Confluence page is turned into rules and you approve them.</p>
         <ol className="rb-steps rb-empty-steps">
@@ -120,8 +145,8 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
         </ol>
         <div className="rb-row">
           {samplePage ? (
-            <Button appearance="primary" onClick={() => void router.open(host.siteUrl ? `${host.siteUrl}${samplePage}` : samplePage)}>
-              Open the sample page
+            <Button appearance="primary" onClick={openSample}>
+              Open the sample policy page
             </Button>
           ) : null}
           <AddPolicy appearance={samplePage ? 'default' : 'primary'} />
@@ -152,8 +177,8 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
           <strong className="rb-figure">{inForce}</strong> of <strong className="rb-figure">{list.policies.length}</strong>{' '}
           {list.policies.length === 1 ? 'policy is' : 'policies are'} in force with{' '}
           <strong className="rb-figure">{rulesInForce}</strong> {rulesInForce === 1 ? 'rule' : 'rules'}, and{' '}
-          <strong className="rb-figure">{decided.toLocaleString('en-US')}</strong> {decided === 1 ? 'decision' : 'decisions'} in the last 30 days
-          <span className="rb-meta-inline"> (site-wide)</span>.
+          <strong className="rb-figure">{decided.toLocaleString('en-US')}</strong> {decided === 1 ? 'decision' : 'decisions'} across the site in the
+          last 30 days.
         </p>
         <AddPolicy />
       </div>
@@ -238,6 +263,7 @@ export function Policies({ host, list, sample, onSeeNotChecked }: {
                       <span className="rb-row rb-row--tight">
                         <span className="rb-num">{p.version ? `v${p.version}` : '–'}</span>
                         {p.inForce ? <Lozenge appearance="success">Active</Lozenge> : <Lozenge>Draft</Lozenge>}
+                        {enforcementSummary(p.enforcement).missing.length > 0 && <Lozenge appearance="warning">Check not added</Lozenge>}
                       </span>
                     </td>
                     <td data-label="Rules in force" className="rb-num-col rb-num">{p.activeRules}</td>

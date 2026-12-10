@@ -52,8 +52,9 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
         <dt>Status</dt>
         <dd>
           <span className="rb-row rb-row--tight">
-            <Lozenge appearance="success">Working</Lozenge>
-            <span className="rb-meta-inline">Rulebook is checking transitions on this site</span>
+            {/* UI gate 2 J-m14: "Active", not "Working" */}
+            <Lozenge appearance="success">Active</Lozenge>
+            <span className="rb-meta-inline">Checking transitions on this site</span>
           </span>
         </dd>
         <dt>Rules in force</dt>

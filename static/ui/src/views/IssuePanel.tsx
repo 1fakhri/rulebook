@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
 import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
@@ -10,7 +10,8 @@ import { showFlag } from '@forge/bridge';
 import { api, consentSafe } from '../api';
 import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
-import { PolicyQuote, citedItems } from '../components/PolicyQuote';
+import { citedItems } from '../components/PolicyQuote';
+import { QuoteToRule } from '../components/QuoteToRule';
 import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
 import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural } from '../format';
@@ -31,9 +32,9 @@ function Outcome({ result }: { result: CheckView['result'] }) {
   return <Lozenge appearance={RESULT_APPEARANCE[result]}>{RESULT_LABEL[result]}</Lozenge>;
 }
 
-/** "Refund policy v2 · §2 §3" as a link to the page when visible; "A Rulebook policy v2 · §2" otherwise. */
+/** "Refund policy v2 §2 §3" as a link to the page when visible; "A Rulebook policy (v2 §2 §3)" otherwise (UI gate 2 J-m12). */
 function PolicyCite({ host, cite }: { host: Host; cite: GovernedRuleView['cite'] }) {
-  const label = `${cite.policy} ${citation(cite)}`;
+  const label = cite.visible ? `${cite.policy} ${citation(cite)}` : `A Rulebook policy (${citation(cite)})`;
   if (!cite.visible || !cite.pageId) return <span className="rb-panel-policy">{label}</span>;
   const pageId = cite.pageId;
   return (
@@ -44,24 +45,29 @@ function PolicyCite({ host, cite }: { host: Host; cite: GovernedRuleView['cite']
   );
 }
 
-function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleView[]; uncertain: boolean }) {
+function Governed({ host, rules, uncertain, action }: {
+  host: Host; rules: GovernedRuleView[]; uncertain: boolean;
+  /** "Request Finance approval", directly under the first forecast that would block (UI gate 2 J-M9). */
+  action?: JSX.Element | null;
+}) {
+  const actionAt = action ? rules.findIndex((g) => g.rule && g.precheck?.verdict === 'block' && g.transitionName) : -1;
   return (
     <section className="rb-stack-100" aria-labelledby="rb-governed">
       <h2 className="rb-section-title" id="rb-governed">
         Governed by
       </h2>
       <ul className="rb-plain-list rb-stack-200">
-        {rules.map((g) => (
-          <li key={g.ruleId} className="rb-stack-100">
+        {rules.map((g, i) => (
+          <li key={g.ruleId} className="rb-stack-150">
             <PolicyCite host={host} cite={g.cite} />
-            {g.cite.visible && <PolicyQuote items={citedItems(g.cite.ns, g.cite.sentences, g.ruleId)} label="Cited sentences" />}
             {g.rule ? (
               <>
-                <RuleSentence rule={g.rule} />
+                <QuoteToRule items={g.cite.visible ? citedItems(g.cite.ns, g.cite.sentences, g.ruleId) : []} rule={g.rule} label="Cited sentences and the rule" />
                 {g.precheck && g.transitionName && <Precheck transitionName={g.transitionName} precheck={g.precheck} />}
+                {i === actionAt && action}
               </>
             ) : (
-              <p className="rb-meta">The policy page isn't shared with you, so Rulebook shows only its section number. Ask the policy owner to see the rule.</p>
+              <p className="rb-meta">The policy page isn't shared with you, so Rulebook shows only its section numbers. Ask the policy owner to share the page.</p>
             )}
           </li>
         ))}
@@ -71,20 +77,29 @@ function Governed({ host, rules, uncertain }: { host: Host; rules: GovernedRuleV
   );
 }
 
-/** "If moved to Pay refund now: would be blocked: no Finance approval yet" (the dry run; nothing is recorded). */
+/**
+ * The forecast as a status row (UI gate 2 J-M9): "If moved to Pay refund now", then a "Would be blocked" lozenge and
+ * the reason ("No Finance approval yet."). A dry run; nothing is recorded.
+ */
 function Precheck({ transitionName, precheck }: { transitionName: string; precheck: NonNullable<GovernedRuleView['precheck']> }) {
-  const [verdict, ...rest] = precheck.text.split(': ');
+  const [, ...rest] = precheck.text.split(': ');
+  const reason = rest.join(': ').trim();
+  const block = precheck.verdict === 'block';
   return (
-    <p className="rb-precheck">
-      If moved to {transitionName} now: <span className="rb-strong">{verdict}</span>
-      {rest.length ? `: ${rest.join(': ')}` : ''}.
-    </p>
+    <div className="rb-precheck rb-stack-050">
+      <p className="rb-meta">If moved to {transitionName} now</p>
+      <p className="rb-row rb-row--tight rb-precheck-row">
+        <Lozenge appearance={block ? 'danger' : 'success'}>{block ? 'Would be blocked' : 'Would pass'}</Lozenge>
+        {reason && <span>{`${reason.charAt(0).toUpperCase()}${reason.slice(1).replace(/\.$/, '')}.`}</span>}
+      </p>
+    </div>
   );
 }
 
 function Evidence({ d }: { d: DecisionView }) {
   // A hidden policy's decision names fields by id only ("customfield_10050"): those aren't shown, the rule stays private.
   const fieldValues = d.fieldValues.filter((f) => f.name !== f.id && !/^customfield_\d+$/.test(f.name));
+  // one label/value style for approvals and every field value (UI gate 2 J-m11)
   return (
     <dl className="rb-evidence">
       <dt>Approvals</dt>
@@ -96,30 +111,22 @@ function Evidence({ d }: { d: DecisionView }) {
             {d.approvals.map((a, i) => (
               <li key={i}>
                 <span className="rb-strong">{a.displayName}</span>
-                <span className="rb-meta-inline">
-                  {a.group ? ` · ${a.group}` : a.inGroup === false && d.group ? ` · not in ${d.group}` : ''}
-                  {a.at ? ` · ${dateTime(a.at)}` : ''}
-                </span>
+                {/* "not in Finance" is the reason the approval didn't count: body size, danger text (UI gate 2 J-M9) */}
+                {a.group ? <span className="rb-meta-inline">{` · ${a.group}`}</span> : a.inGroup === false && d.group ? <span className="rb-not-in">{` · not in ${d.group}`}</span> : null}
+                <span className="rb-meta-inline">{a.at ? ` · ${dateTime(a.at)}` : ''}</span>
               </li>
             ))}
           </ul>
         )}
       </dd>
-      {fieldValues.length > 0 && (
-        <>
-          <dt>Values at check time</dt>
+      {fieldValues.map((f) => (
+        <Fragment key={f.id}>
+          <dt>{f.name}</dt>
           <dd>
-            <ul className="rb-plain-list rb-stack-050">
-              {fieldValues.map((f) => (
-                <li key={f.id}>
-                  <span className="rb-meta-inline">{f.name}: </span>
-                  <span className="rb-num">{f.value}</span>
-                </li>
-              ))}
-            </ul>
+            <span className="rb-num">{f.value}</span>
           </dd>
-        </>
-      )}
+        </Fragment>
+      ))}
     </dl>
   );
 }
@@ -139,16 +146,23 @@ function DecisionBody({ d, evidence, governed }: { d: DecisionView; evidence: bo
   );
 }
 
-function CheckCard({ check, governed }: { check: CheckView; governed: Set<string> }) {
+/** "Sam Okafor tried Pay refund · Dec 10, 5:12 PM": a refused attempt wasn't a move (UI gate 2 J-M9). */
+function whoLine(check: CheckView): string {
   const actor = check.decisions.find((d) => d.actor)?.actor;
+  const transition = check.decisions.find((d) => d.transitionName)?.transitionName;
+  const refused = check.result === 'block' || check.result === 'indeterminate';
+  const what = actor ? (transition ? `${actor} ${refused ? 'tried' : 'moved it through'} ${transition}` : actor) : '';
+  return [what, dateTime(check.at)].filter(Boolean).join(' · ');
+}
+
+function CheckCard({ check, governed }: { check: CheckView; governed: Set<string> }) {
   return (
     <article className="rb-card rb-decision" aria-labelledby="rb-last-decision">
       <div className="rb-card-head">
         <span className="rb-row rb-row--tight">
           <Outcome result={check.result} />
           <span className="rb-meta" id="rb-last-decision">
-            {dateTime(check.at)}
-            {actor ? ` · moved by ${actor}` : ''}
+            {whoLine(check)}
           </span>
         </span>
       </div>
@@ -180,13 +194,13 @@ function History({ checks }: { checks: CheckView[] }) {
         <ol id="rb-history" className="rb-history">
           {checks.map((c) => (
             <li key={c.at} className="rb-history-item">
+              {/* outcome · who · when; the citation is already above (UI gate 2 J-m11) */}
               <div className="rb-row rb-row--tight">
                 <Outcome result={c.result} />
-                <span className="rb-meta">{dateTime(c.at)}</span>
+                <span className="rb-meta">{whoLine(c)}</span>
               </div>
               {c.decisions.map((d) => (
                 <p key={d.id} className="rb-history-line">
-                  {d.cite ? <span className="rb-meta-inline">{`${d.cite.policy} ${citation(d.cite)} · `}</span> : null}
                   {d.reason}
                 </p>
               ))}
@@ -289,10 +303,39 @@ export function IssuePanel({ host }: { host: Host }) {
     }
   };
 
+  const already = requestError && /already requested/i.test(requestError.message);
+  const requestBlock = data.canRequestApproval ? (
+    <div className="rb-stack-100">
+      {requested ? (
+        <p className="rb-row rb-row--tight rb-confirm" role="status">
+          <StatusSuccessIcon label="" color={token('color.icon.success')} />
+          <span>{requested.message}</span>
+        </p>
+      ) : requestError ? (
+        // asked already is information, not a warning (UI gate 2 J-m7)
+        <SectionMessage
+          appearance={already ? 'information' : 'warning'}
+          title={already ? `${group ?? 'Approval'} already asked` : group ? `${group} approval not requested` : 'Approval not requested'}
+          actions={requestError.final ? undefined : [<SectionMessageAction key="again" onClick={() => void request()}>Try again</SectionMessageAction>]}
+        >
+          <p className="rb-p">{already ? `${requestError.message} The comment is in ${issueKey}'s activity.` : requestError.message}</p>
+        </SectionMessage>
+      ) : (
+        <div className="rb-row">
+          <Button appearance="primary" isLoading={busy} onClick={() => void request()}>
+            {group ? `Request ${group} approval` : 'Request approval'}
+          </Button>
+          <span className="rb-meta">Adds a comment to {issueKey} naming the rule.</span>
+        </div>
+      )}
+    </div>
+  ) : null;
+  const underForecast = data.governedBy.some((g) => g.rule && g.precheck?.verdict === 'block' && g.transitionName);
+
   return (
     <div className="rb-panel rb-stack-300">
       {data.governedBy.length > 0 ? (
-        <Governed host={host} rules={data.governedBy} uncertain={data.scopeUncertain} />
+        <Governed host={host} rules={data.governedBy} uncertain={data.scopeUncertain} action={underForecast ? requestBlock : null} />
       ) : (
         <p className="rb-meta">No policy in force covers this request now. Its earlier checks are below.</p>
       )}
@@ -311,31 +354,7 @@ export function IssuePanel({ host }: { host: Host }) {
         )}
       </section>
 
-      {data.canRequestApproval && (
-        <div className="rb-stack-100">
-          {requested ? (
-            <p className="rb-row rb-row--tight rb-confirm" role="status">
-              <StatusSuccessIcon label="" color={token('color.icon.success')} />
-              <span>{requested.message}</span>
-            </p>
-          ) : requestError ? (
-            <SectionMessage
-              appearance="warning"
-              title={group ? `${group} approval not requested` : 'Approval not requested'}
-              actions={requestError.final ? undefined : [<SectionMessageAction key="again" onClick={() => void request()}>Try again</SectionMessageAction>]}
-            >
-              <p className="rb-p">{requestError.message}</p>
-            </SectionMessage>
-          ) : (
-            <div className="rb-row">
-              <Button appearance="primary" isLoading={busy} onClick={() => void request()}>
-                {group ? `Request ${group} approval` : 'Request approval'}
-              </Button>
-              <span className="rb-meta">Adds a comment to {issueKey} naming the rule.</span>
-            </div>
-          )}
-        </div>
-      )}
+      {!underForecast && requestBlock}
 
       <History checks={data.history} />
     </div>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
-import { PolicyQuote } from '../../components/PolicyQuote';
-import { RuleSentence } from '../../components/RuleSentence';
+import { QuoteToRule } from '../../components/QuoteToRule';
+import { checkStep } from '../../enforcementCopy';
 
 const EXAMPLE = {
   conditions: [{ fieldId: 'amount', fieldName: 'Amount', op: '>' as const, value: 500 }],
@@ -53,10 +53,8 @@ export function AddPolicy({ appearance = 'primary' }: { appearance?: 'primary' |
             <ol className="rb-steps">
               <li>
                 <span className="rb-strong">Open the policy page in Confluence.</span> Write each requirement as one sentence:
-                <div className="rb-modal-example rb-stack-100">
-                  <PolicyQuote items={[{ key: 'ex', n: 2, text: 'Refunds over $500 require Finance approval before Pay refund.' }]} />
-                  <p className="rb-meta">becomes</p>
-                  <RuleSentence rule={EXAMPLE} />
+                <div className="rb-modal-example">
+                  <QuoteToRule items={[{ key: 'ex', n: 1, text: 'Refunds over $500 require Finance approval before Pay refund.' }]} rule={EXAMPLE} />
                 </div>
               </li>
               <li>
@@ -66,8 +64,8 @@ export function AddPolicy({ appearance = 'primary' }: { appearance?: 'primary' |
                 <span className="rb-strong">Pick the Jira project, review each rule beside its sentence, and approve.</span> The policy then appears here.
               </li>
               <li>
-                <span className="rb-strong">In Jira, add the validator “Rulebook policy check”</span> to that transition in the project's workflow, so Jira
-                runs the check. The sample project has it already.
+                {/* the same words as first-run Path 2 (UI gate 2 J-B1) */}
+                <span className="rb-strong">Turn on the check.</span> {checkStep()} The sample project has it already.
               </li>
             </ol>
             <p className="rb-meta">Nothing is enforced until you approve. You need edit access to the page and admin rights on the Jira project.</p>

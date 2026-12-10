@@ -6,7 +6,8 @@
 /** 'stale': it finished, but its project was deleted since (a fresh start is offered). */
 export type SampleStatus = 'running' | 'done' | 'failed' | 'stale';
 
-export type SampleProgress = { done: number; total: number; label: string };
+/** `step` of `steps`: the setup step running now (1-based), for "Step 3 of 12: …" (UI gate 2 J-m5). */
+export type SampleProgress = { done: number; total: number; label: string; step?: number; steps?: number };
 
 export type SampleView = {
   setupId: string;
