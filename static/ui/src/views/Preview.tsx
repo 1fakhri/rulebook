@@ -15,6 +15,7 @@ import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
 import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components/StagingStatus';
 import { plural, shortDate } from '../format';
+import { stageCard } from '../stageCopy';
 import { openPage, type Host } from '../host';
 import {
   editGroup, groupRows, headlineFigures, headlineParts, headlineText, openAffectedOf, outcomeOf, progressText, runKey, stripDate, windowChange,
@@ -619,10 +620,9 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       <div className="rb-stack-150">
         <div className="rb-stage-bar">
           <div className="rb-stack-025">
-            <p className="rb-p rb-strong">{`Stage this change as v${nextVersion}`}</p>
+            <p className="rb-p rb-strong">{stageCard(nextVersion, openCount).title}</p>
             <p className="rb-meta" id="rb-stage-help">
-              {'It goes live when the page is published with this text.'}
-              {openCount ? ` The ${plural(openCount, 'open request')} it affects then ${openCount === 1 ? 'gets' : 'get'} a comment.` : ''}
+              {stageCard(nextVersion, openCount).help}
               {replaces}
             </p>
           </div>

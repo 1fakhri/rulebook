@@ -16,6 +16,10 @@ import { createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { onPageUpdated, runFlags, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
 import { dailyPurge } from '../../src/triggers/purge';
+import { summarize } from '../../src/domain/replay';
+import { openAffectedOf } from '../../static/ui/src/previewModel';
+import { stageCard, stagedFlag, stagedMessage } from '../../static/ui/src/stageCopy';
+import { stagingText } from '../../static/ui/src/stagingCopy';
 
 /**
  * Task 14: Stage -> publish. The lead previews $500 -> $300 (a real startReplay over the page draft), stages it, and the
@@ -338,6 +342,42 @@ describe('UI gate 2 C-B1a: one source for "open requests affected" and the targe
     const after = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     expect(after.staging).toMatchObject({ version: out.version, openAffected: expected });
     expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ version: out.version, openAffected: expected });
+  });
+
+  it('the flow: stage card, staged message, Flag, byline and active line all say the same version and count', async () => {
+    const t = await setup();
+    // A run as the consumer stores it: the count computed once over every row (RFS-2 is one the caller can't view).
+    const rows = [row('RFS-1', true, 'pass', 'block'), row('RFS-2', true, 'pass', 'block'), row('RFS-3', true, 'pass', 'pass'), row('RFS-4', false, 'pass', 'block')];
+    const started = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, t.deps);
+    const stored: StoredReplayResult = { rows, failed: [], partial: false, processed: rows.length, elapsedMs: 10, openAffected: summarize(rows).openAffected };
+    await t.repo.updateReplay(started.replayId, { status: 'done', result: stored });
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== 'RFS-2'));
+    const N = stored.openAffected!.length;
+    const words = (n: number) => `${n} open request${n === 1 ? '' : 's'}`;
+
+    // 1. The stage card: THE target version from the server, THE count from the replay.
+    const before = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    const view = await getReplay({ replayId: started.replayId }, CONTEXT, t.deps);
+    const V = before.policy!.nextVersion;
+    const card = stageCard(V, openAffectedOf(view.result!));
+    // 2. Stage it: the Flag.
+    const result = await stageChange({ replayId: started.replayId }, CONTEXT, t.deps);
+    const flag = stagedFlag(result);
+    // 3. The editor's staged message and the byline's line, from the state after staging.
+    const staged = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    const message = stagedMessage(staged, before.policy!.activeVersion);
+    const byline = stagingText(staged);
+    // 4. Publish the previewed text; the flagging runs; the active line.
+    await t.publish(EDITED);
+    await t.deliverFlags();
+    const live = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    const active = stagingText(live);
+
+    for (const text of [card.title, flag.title, message.title, byline, active]) expect(text).toContain(`v${V}`);
+    for (const text of [card.help, flag.description, message.body]) expect(text).toContain(words(N));
+    expect(active).toContain(`${N} request${N === 1 ? '' : 's'} flagged`);
+    expect(result.version).toBe(V);
+    expect(live).toMatchObject({ version: V, state: 'active', flagged: N });
   });
 
   it('a stored count wins over the rows (computed once, at the end of the run)', async () => {

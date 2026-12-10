@@ -27,6 +27,7 @@ import {
 } from '../prefs';
 import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
 import { sentencesWithEdit } from '../draftDiff';
+import { stagedFlag, stagedMessage } from '../stageCopy';
 
 const POLL_MS = 5000;
 /** A staged change is watched this long for its publish (the page event can take a few minutes to arrive). */
@@ -565,15 +566,8 @@ export function Editor({ host }: { host: Host }) {
     </FlagGroup>
   );
   const onStaged = (r: StageResult) => {
-    if (r.activated) {
-      pushFlag(
-        `v${r.version} is live`,
-        r.activated.checking
-          ? `The page already had this text. Rulebook is checking the ${plural(r.activated.checking, 'open request')} it affects.`
-          : 'The page already had this text.',
-      );
-    }
-    else pushFlag(`Staged v${r.version}`, 'It goes live when you publish the page.');
+    const f = stagedFlag(r);
+    pushFlag(f.title, f.description);
     void load(true);
   };
   const unstage = async (): Promise<boolean> => {
@@ -647,7 +641,7 @@ export function Editor({ host }: { host: Host }) {
               appearance={stagedNow.publishedDiffers !== undefined || stagedNow.expired ? 'warning' : 'information'}
               title={stagedNow.expired
                 ? `v${stagedNow.version} expired before it went live`
-                : stagedNow.publishedDiffers !== undefined ? `v${stagedNow.version} didn't go live` : `v${stagedNow.version} is staged`}
+                : stagedNow.publishedDiffers !== undefined ? `v${stagedNow.version} didn't go live` : stagedMessage(stagedNow, activeVersion).title}
               actions={s.canEdit
                 ? [
                   ...(stagedNow.publishedDiffers !== undefined || stagedNow.expired
@@ -662,7 +656,7 @@ export function Editor({ host }: { host: Host }) {
                   ? `v${stagedNow.version} was staged more than 14 days ago, so it won't go live on publish${activeVersion ? `; v${activeVersion} stays in force` : ''}. Preview again to stage the current text.`
                   : stagedNow.publishedDiffers !== undefined
                   ? `Page edit ${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} won't go live${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
-                  : `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.${stagedNow.openAffected ? ` Rulebook then comments on the ${plural(stagedNow.openAffected, 'open request')} the preview flagged.` : ''}${stagedNow.notPreviewed ? ` ${plural(stagedNow.notPreviewed, 'sentence')} ${stagedNow.notPreviewed === 1 ? "wasn't" : "weren't"} previewed; ${stagedNow.notPreviewed === 1 ? 'it is' : 'they are'} under Needs a human.` : ''}`}
+                  : stagedMessage(stagedNow, activeVersion).body}
               </p>
             </SectionMessage>
           )}
