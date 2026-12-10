@@ -29,6 +29,8 @@ export type EditorDeps = RovoDeps & {
   listAdminProjects(): Promise<AdminProject[]>;
   /** The page's current draft (`get-draft=true`), as the caller. Optional: without it no unpublished draft is read. */
   getDraftPage?(pageId: string): Promise<PageStorage>;
+  /** getPolicyState waits this long for the draft read (default PAGE_DRAFT_BUDGET_MS); tests shorten it. */
+  draftBudgetMs?: number;
 };
 
 /** A refusal whose message is safe to show as is. */
@@ -124,12 +126,19 @@ export function stagingView(st: Staging | null, activeVersion: number | null, no
 }
 
 export async function getPolicyState(input: Input, context: unknown, deps: EditorDeps): Promise<PolicyState> {
+  const startedAt = Date.now();
   const caller = callerFrom(context as Record<string, any>);
   const pageId = pageIdOf(input);
-  const { page, sentences } = await readPage(deps, pageId); // as the caller: no view, no state
-  await deps.prepare?.();
-  const policy = await deps.repo.getPolicyByPage(pageId);
-  const canEditPage = await canDo(deps.assertCanEditPage(caller.accountId, pageId));
+  // The page read (as the caller: no view, no state), the store lookup and the edit check run together; nothing is
+  // returned unless the page read succeeds.
+  const [{ page, sentences }, policy, canEditPage] = await Promise.all([
+    readPage(deps, pageId),
+    (async () => {
+      await deps.prepare?.();
+      return deps.repo.getPolicyByPage(pageId);
+    })(),
+    canDo(deps.assertCanEditPage(caller.accountId, pageId)),
+  ]);
   const admin = policy?.projectKey && canEditPage ? await canDo(deps.assertProjectAdmin(caller.accountId, policy.projectKey)) : false;
 
   const current = new Map(sentences.map((s) => [s.id, s]));
@@ -191,22 +200,28 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
 
   // An unpublished Confluence draft that differs from the version in force: the preview runs it at once. Read only for
   // an editor, with rules in force and nothing else already waiting; one 'read' point; silent fallback on any refusal.
-  let pageDraft: Sentence[] | null = null;
-  if (deps.getDraftPage && canEditPage && activeVersion !== null && !pageChanged && !draftPending) {
+  // It runs beside the catalogs and the staging read, within a time budget: the rules never wait on it or fail for it.
+  let draftMs = 0;
+  const draftRead = async (): Promise<Sentence[] | null> => {
+    if (!(deps.getDraftPage && canEditPage && activeVersion !== null && !pageChanged && !draftPending)) return null;
+    const t0 = Date.now();
     const inForce = activeVersion === latest ? drafted : asSentences((await deps.repo.getVersion(policy.id, activeVersion))?.sentences ?? []);
-    pageDraft = await unpublishedDraft(deps, caller, pageId, inForce);
-  }
-
-  let catalogs: PolicyState['catalogs'] = null;
-  if (admin && policy.projectKey) {
+    const out = await withinBudget(unpublishedDraft(deps, caller, pageId, inForce), deps.draftBudgetMs ?? PAGE_DRAFT_BUDGET_MS);
+    draftMs = Date.now() - t0;
+    return out;
+  };
+  const catalogRead = async (): Promise<PolicyState['catalogs']> => {
+    if (!(admin && policy.projectKey)) return null;
     const [fields, transitions, issueTypes, groups] = await Promise.all([
       deps.getFields(), deps.getTransitions(policy.projectKey), deps.getIssueTypes(policy.projectKey), deps.getGroups(),
     ]);
-    catalogs = { fields, transitions, issueTypes, groups };
-  }
+    return { fields, transitions, issueTypes, groups };
+  };
+  const [pageDraft, catalogs, latestStaging] = await Promise.all([draftRead(), catalogRead(), deps.repo.latestStaging(policy.id)]);
+  console.log(`policy state: ${Date.now() - startedAt} ms${draftMs ? ` (page draft ${draftMs} ms)` : ''}`);
 
   return {
-    staging: stagingView(await deps.repo.latestStaging(policy.id), activeVersion, deps.now()),
+    staging: stagingView(latestStaging, activeVersion, deps.now()),
     pageId,
     title: page.title,
     pageVersion: page.version.number,
@@ -234,6 +249,19 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
     canEdit: policy.projectKey ? canEditPage && admin : canEditPage,
     catalogs,
   };
+}
+
+/** How long getPolicyState waits for the unpublished-draft read before answering without it. */
+export const PAGE_DRAFT_BUDGET_MS = 2500;
+
+/** `p`, or null once `ms` have passed (a late rejection is swallowed: the answer has gone without it). */
+function withinBudget<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  p.catch(() => {});
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
 /**

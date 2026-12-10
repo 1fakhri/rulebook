@@ -139,6 +139,15 @@ describe('getPolicyState', () => {
       expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:read']);
     });
 
+    it('a draft read slower than its budget: the rules come back without it (never an error)', async () => {
+      const { deps } = await inForce();
+      deps.draftBudgetMs = 20;
+      deps.getDraftPage = () => new Promise(() => {}); // never answers
+      const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+      expect(s.rules.active.length).toBeGreaterThan(0);
+      expect(s.pageDraftDiffers).toBeUndefined();
+    });
+
     it('a draft equal to the version in force, or none (the published page comes back): no flag', async () => {
       const { deps } = await inForce();
       deps.getDraftPage = async (id) => page(POLICY_XHTML, id);
