@@ -48,6 +48,8 @@ export type PolicyState = {
     projectKey?: string;
     /** Highest drafted policy version (0 when none). */
     latestVersion: number;
+    /** The version a staged change becomes (latest + 1): the one target version every surface shows. */
+    nextVersion: number;
     /** Version of the rules in force, or null when none are active. */
     activeVersion: number | null;
     /** When the rules in force went live (ISO), or null. */

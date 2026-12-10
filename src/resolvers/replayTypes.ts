@@ -76,6 +76,12 @@ export type ReplayView = {
     newlyBlocked: string[];
     newlyAllowed: string[];
     openAffected: string[];
+    /**
+     * THE "open requests affected" figure: stored once with the run, over every row (those the caller can't view
+     * included), the same number stageChange stages. The headline, stage card, staged message, Flag, byline and active
+     * line all read it; `openAffected` above lists only the keys shown.
+     */
+    openAffectedCount: number;
     rows: ReplayRowView[];
     /** Rows left out because the caller can't view those requests. */
     hidden: number;

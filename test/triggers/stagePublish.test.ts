@@ -5,8 +5,8 @@ import { splitSentences } from '../../src/domain/sentences';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { PageStorage } from '../../src/platform/confluence';
 import type { StoredReplayResult } from '../../src/queue/replayConsumer';
-import { editorResolver, fallbackCandidates, getDraftStatus, getPolicyState } from '../../src/resolvers/editor';
-import { PREVIEW_EXPIRED, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
+import { editorResolver, fallbackCandidates, getDraftStatus, getPolicyState, nextVersionOf } from '../../src/resolvers/editor';
+import { PREVIEW_EXPIRED, getReplay, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
 import type { ReplayRowView } from '../../src/resolvers/replayTypes';
 import { STAGE_ALREADY, STAGE_NOT_DONE, STAGE_RACED, STAGE_RULES_CHANGED, UNSTAGE_NOTHING, stageChange, unstageChange, type StageDeps } from '../../src/resolvers/stage';
 import { buildRule } from '../../src/rules/builder';
@@ -316,6 +316,42 @@ describe('stage and activate on publish', () => {
     // An event for another page version, or an unknown staging, is ignored.
     expect(await runFlags('nope', 4, t.trigger)).toBeNull();
     expect(await runFlags((await t.repo.latestStaging('pol1'))!.id, 9, t.trigger)).toBeNull();
+  });
+});
+
+describe('UI gate 2 C-B1a: one source for "open requests affected" and the target version', () => {
+  it('the replay stores the count once; getReplay, stageChange and the staging all read it, even with hidden rows', async () => {
+    const t = await setup();
+    const rows = [row('RFS-1', true, 'pass', 'block'), row('RFS-2', true, 'pass', 'block'), row('RFS-3', true, 'pass', 'pass'), row('RFS-4', false, 'pass', 'block')];
+    const expected = rows.filter((r) => r.open && r.after === 'block' && r.before === 'pass').length;
+    const replayId = await t.preview(rows);
+    // The caller can't view RFS-2: the rows shown drop it, the figure does not.
+    t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== 'RFS-2'));
+    const view = await getReplay({ replayId }, CONTEXT, t.deps);
+    expect(view.result!.openAffectedCount).toBe(expected);
+    const before = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    const out = await stageChange({ replayId }, CONTEXT, t.deps);
+    expect(out.openAffected).toBe(expected);
+    expect(out.version).toBe(before.policy!.nextVersion);
+    const after = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(after.staging).toMatchObject({ version: out.version, openAffected: expected });
+    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ version: out.version, openAffected: expected });
+  });
+
+  it('a stored count wins over the rows (computed once, at the end of the run)', async () => {
+    const t = await setup();
+    const replayId = await t.preview([row('RFS-1', true, 'pass', 'block')]);
+    const stored = (await t.repo.getReplay(replayId))!.result as StoredReplayResult;
+    await t.repo.updateReplay(replayId, { status: 'done', result: { ...stored, openAffected: ['RFS-1', 'RFS-9'] } });
+    expect((await getReplay({ replayId }, CONTEXT, t.deps)).result!.openAffectedCount).toBe(2);
+    expect((await stageChange({ replayId }, CONTEXT, t.deps)).openAffected).toBe(2);
+  });
+
+  it('the next version is latest + 1 (or in force + 1), the same function everywhere', () => {
+    expect(nextVersionOf(0, null)).toBe(1);
+    expect(nextVersionOf(1, 1)).toBe(2);
+    expect(nextVersionOf(2, 1)).toBe(3);
+    expect(nextVersionOf(1, 3)).toBe(4);
   });
 });
 

@@ -1,13 +1,12 @@
-import { summarize } from '../domain/replay';
 import type { Rule } from '../domain/rules';
 import { matchSentences } from '../domain/sentences';
-import type { ReplayInput, StoredReplayResult } from '../queue/replayConsumer';
+import { storedOpenAffected, type ReplayInput, type StoredReplayResult } from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { buildRule, candidateOf, type Catalogs } from '../rules/builder';
 import { AuthzError, callerFrom } from '../security/authz';
 import { DEFAULT_REPLAY_RETENTION_DAYS, StoreError, newId } from '../store/repo';
 import { settlePublished, type ActivationDeps } from '../triggers/pageUpdated';
-import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
+import { EditorInputError, asSentences, nextVersionOf, ownedPolicy, stripMeta, type EditorDeps } from './editor';
 import type { StageResult } from './editorTypes';
 import { PREVIEW_EXPIRED, ruleHash } from './replay';
 
@@ -81,7 +80,7 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
   ]);
   const cat: Catalogs = { sentences: new Map(draft.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
-  const version = Math.max(o.latest, activeVersion ?? 0) + 1;
+  const version = nextVersionOf(o.latest, activeVersion);
   const rules: Rule[] = [];
   ri.newRules.forEach((r, i) => {
     const sentenceIds = r.sentenceIds.map((id) => (draftIds.has(id) ? id : renamed.get(id) ?? id));
@@ -93,7 +92,7 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
   const oldIds = new Set(ri.oldRules.map((r) => r.id));
   const changedRuleIds = rules.filter((r) => !oldIds.has(r.id)).map((r) => r.id);
   const result = replay.result as Partial<StoredReplayResult> | undefined;
-  const openAffected = summarize(Array.isArray(result?.rows) ? result.rows : []).openAffected;
+  const openAffected = storedOpenAffected(result);
   const notPreviewed = Array.isArray(ri.notPreviewed) ? ri.notPreviewed : [];
 
   // The published page as it is now (as the caller): later publishes are compared with this version.

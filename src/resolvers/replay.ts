@@ -6,14 +6,15 @@ import { MAX_BODY_BYTES, PolicyTooLargeError, splitSentences, type Sentence } fr
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
 import {
-  MAX_REPLAY_ISSUES, OLDER_OPEN_NOTE, OPEN_DAYS, STALE_MS, olderOpenJql, openJql, pastJql, windowJql, type ReplayInput, type StoredReplayResult,
+  MAX_REPLAY_ISSUES, OLDER_OPEN_NOTE, OPEN_DAYS, STALE_MS, olderOpenJql, openJql, pastJql, storedOpenAffected, windowJql, type ReplayInput,
+  type StoredReplayResult,
 } from '../queue/replayConsumer';
 import { readPage, type Input } from '../rovo/actions';
 import { planReplayRules } from '../rules/replayPlan';
 import { AuthzError, callerFrom } from '../security/authz';
 import { REFUSED } from '../security/limits';
 import { DEFAULT_REPLAY_RETENTION_DAYS, newId, type Replay } from '../store/repo';
-import { EditorInputError, asSentences, ownedPolicy, stripMeta, type EditorDeps } from './editor';
+import { EditorInputError, asSentences, nextVersionOf, ownedPolicy, stripMeta, type EditorDeps } from './editor';
 import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from './replayTypes';
 
 /**
@@ -144,7 +145,7 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
     deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
   ]);
   const plan = planReplayRules(active, base, sentences, { fields, transitions, issueTypes, groups }, {
-    policyId: o.policy.id, version: Math.max(o.latest, activeVersion ?? 0) + 1, projectKey,
+    policyId: o.policy.id, version: nextVersionOf(o.latest, activeVersion), projectKey,
   });
   if (plan.oldRules.length === 0 && plan.newRules.length === 0) throw new EditorInputError(NOTHING_TO_PREVIEW);
 
@@ -250,6 +251,7 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
     ...summarize(shown),
     rows: shown,
     hidden: rows.length - shown.length,
+    openAffectedCount: storedOpenAffected(result).length,
     failed,
     partial: result.partial === true,
     ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),

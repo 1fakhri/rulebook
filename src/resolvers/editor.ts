@@ -109,6 +109,13 @@ export function coverageText(mapped: number, total: number, needsHuman: number):
   return needsHuman ? `${base} · ${needsHuman} need${needsHuman === 1 ? 's' : ''} a human` : base;
 }
 
+/**
+ * The version a staged change becomes: one more than the latest drafted version (or the version in force, if higher).
+ * THE target version (UI gate 2 C-B1a): getPolicyState sends it as `policy.nextVersion`, and startReplay and
+ * stageChange number the new rules with it.
+ */
+export const nextVersionOf = (latest: number, activeVersion: number | null): number => Math.max(latest, activeVersion ?? 0) + 1;
+
 /** The latest staging while it matters: still staged, or active and still the version in force. */
 export function stagingView(st: Staging | null, activeVersion: number | null, now: Date): StagingView | null {
   if (!st) return null;
@@ -229,6 +236,7 @@ export async function getPolicyState(input: Input, context: unknown, deps: Edito
       id: policy.id,
       ...(policy.projectKey ? { projectKey: policy.projectKey } : {}),
       latestVersion: latest,
+      nextVersion: nextVersionOf(latest, activeVersion),
       activeVersion,
       activeSince: approvedAts[0] ?? null,
       ...(version?.source ? { source: version.source } : {}),

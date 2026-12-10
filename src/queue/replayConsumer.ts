@@ -1,4 +1,4 @@
-import { approverIdsOf, itemFromIssue, replayRules, type BuiltItem, type ChangeHistory, type FieldSpec } from '../domain/replay';
+import { approverIdsOf, itemFromIssue, replayRules, summarize, type BuiltItem, type ChangeHistory, type FieldSpec } from '../domain/replay';
 import type { Rule } from '../domain/rules';
 import type { Sentence } from '../domain/sentences';
 import type { SearchPage } from '../platform/jira';
@@ -70,7 +70,19 @@ export type StoredReplayResult = {
   processed: number;
   elapsedMs: number;
   error?: string;
+  /**
+   * Open requests the edit would newly stop, over ALL rows (hidden or not), computed once when the run finishes. It is
+   * THE figure of "open requests affected": getReplay, stageChange (so the staging, the Flag, the byline and the active
+   * line) all read it (UI gate 2 C-B1a). Absent on replays stored before it: storedOpenAffected derives it the same way.
+   */
+  openAffected?: string[];
 };
+
+/** The stored "open requests affected" of a run (see StoredReplayResult.openAffected). */
+export function storedOpenAffected(result: Partial<StoredReplayResult> | undefined): string[] {
+  if (Array.isArray(result?.openAffected)) return result.openAffected.filter((k): k is string => typeof k === 'string');
+  return summarize(Array.isArray(result?.rows) ? result.rows : []).openAffected;
+}
 
 export type ConsumerDeps = {
   repo: Repo;
@@ -289,7 +301,7 @@ export async function runReplay(replayId: string, deps: ConsumerDeps): Promise<v
         break;
       }
     }
-    const result: StoredReplayResult = { rows, failed, partial, processed, elapsedMs: elapsed() };
+    const result: StoredReplayResult = { rows, failed, partial, processed, elapsedMs: elapsed(), openAffected: summarize(rows).openAffected };
     await deps.repo.updateReplay(replayId, { status: 'done', progress: 100, result });
   } catch (e) {
     console.error(`replay ${replayId} failed (${e instanceof Error ? e.name : 'UnknownError'})`);
