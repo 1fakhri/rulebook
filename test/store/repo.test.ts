@@ -394,3 +394,38 @@ describe('validator lookups (Task 7)', () => {
     expect(await repo.getVersion('p2', 1)).toBeNull();
   });
 });
+
+describe('stored decision evidence is capped (security gate 2 L5)', () => {
+  it('scalars at 200 code points, lists and maps at 20 entries; the result and reason are untouched', async () => {
+    const { EVIDENCE_LIST_ITEMS, EVIDENCE_SCALAR_CHARS } = await import('../../src/store/repo');
+    const repo = new MemoryRepo();
+    const long = '\u{1F600}'.repeat(EVIDENCE_SCALAR_CHARS + 10); // multi-unit code points: counted as code points
+    const many = Array.from({ length: EVIDENCE_LIST_ITEMS + 5 }, (_, i) => `v${i}`);
+    const fieldValues: Record<string, unknown> = { text: long, list: [long, ...many], obj: { deep: long }, n: 7, nil: null };
+    for (let i = 0; i < EVIDENCE_LIST_ITEMS + 5; i++) fieldValues[`f${i}`] = i;
+    await repo.logDecision({
+      issueKey: 'PAY-1', result: 'block', reason: 'kept as is', at: '2026-12-01T00:00:00.000Z',
+      evidence: {
+        fieldValues,
+        approverAccountIds: many,
+        approvals: many.map((m) => ({ accountId: m, displayName: long, at: 't', inGroup: true })),
+        timestamps: { transitionAt: long },
+      },
+    });
+    const [d] = await repo.listDecisions();
+    const ev = d.evidence!;
+    const cp = (s: unknown) => [...String(s)].length;
+    expect(Object.keys(ev.fieldValues!)).toHaveLength(EVIDENCE_LIST_ITEMS);
+    expect(cp(ev.fieldValues!.text)).toBe(EVIDENCE_SCALAR_CHARS);
+    expect((ev.fieldValues!.list as string[])).toHaveLength(EVIDENCE_LIST_ITEMS);
+    expect(cp((ev.fieldValues!.list as string[])[0])).toBe(EVIDENCE_SCALAR_CHARS);
+    expect(typeof ev.fieldValues!.obj).toBe('string');
+    expect(cp(ev.fieldValues!.obj)).toBeLessThanOrEqual(EVIDENCE_SCALAR_CHARS);
+    expect(ev.fieldValues!.n).toBe(7);
+    expect(ev.approverAccountIds).toHaveLength(EVIDENCE_LIST_ITEMS);
+    expect(ev.approvals).toHaveLength(EVIDENCE_LIST_ITEMS);
+    expect(cp(ev.approvals![0].displayName)).toBe(EVIDENCE_SCALAR_CHARS);
+    expect(cp(ev.timestamps!.transitionAt)).toBe(EVIDENCE_SCALAR_CHARS);
+    expect(d).toMatchObject({ result: 'block', reason: 'kept as is' });
+  });
+});

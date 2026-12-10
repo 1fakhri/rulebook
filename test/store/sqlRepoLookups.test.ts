@@ -426,3 +426,32 @@ describe('SqlRepo set queries (security gate 2 M1(b))', () => {
     expect(executed[0].params).toEqual(['p1', 2, 'p2', 1]);
   });
 });
+
+describe('SqlRepo logDecision caps evidence (security gate 2 L5)', () => {
+  it('writes the capped evidence JSON', async () => {
+    const { EVIDENCE_SCALAR_CHARS, capEvidence } = await import('../../src/store/repo');
+    const ev = { fieldValues: { text: 'x'.repeat(EVIDENCE_SCALAR_CHARS * 3) } };
+    await new SqlRepo().logDecision({ issueKey: 'PAY-1', result: 'pass', reason: 'r', at: 'a', evidence: ev });
+    expect(executed[0].params[8]).toBe(JSON.stringify(capEvidence(ev)));
+    expect(String(executed[0].params[8]).length).toBeLessThan(EVIDENCE_SCALAR_CHARS + 50);
+  });
+});
+
+describe('SqlRepo purgeStagings (security gate 2 L5)', () => {
+  it('deletes the old stagings and their notices with bound values; nothing old asks nothing more', async () => {
+    const repo = new SqlRepo(() => new Date('2026-12-10T00:00:00.000Z'));
+    expect(await repo.purgeStagings(90)).toBe(0);
+    expect(executed).toHaveLength(1);
+    executed.length = 0;
+    selectRows = [{ policy_id: 'p1', version: 2 }, { policy_id: 'p2', version: 5 }];
+    affected = 2;
+    expect(await repo.purgeStagings(90)).toBe(2);
+    expect(executed.map((e) => e.query)).toEqual([
+      'SELECT policy_id, version FROM stagings WHERE staged_at < ? LIMIT 200',
+      'DELETE FROM notices WHERE (policy_id = ? AND version = ?) OR (policy_id = ? AND version = ?)',
+      'DELETE FROM stagings WHERE staged_at < ? AND ((policy_id = ? AND version = ?) OR (policy_id = ? AND version = ?))',
+    ]);
+    expect(executed[1].params).toEqual(['p1', 2, 'p2', 5]);
+    expect(executed[2].params).toEqual(['2026-09-11T00:00:00.000Z', 'p1', 2, 'p2', 5]);
+  });
+});

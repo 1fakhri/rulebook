@@ -1,6 +1,6 @@
 import { RuleSchema, type Rule } from '../domain/rules';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
+  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
@@ -226,7 +226,7 @@ export class MemoryRepo implements Repo {
   async logDecision(d: Decision) {
     const id = d.id ?? newId();
     if (this.decisions.some((x) => x.id === id)) throw new StoreError('DUPLICATE', `Decision ${id} already exists`);
-    this.decisions.push(clone({ ...d, id }));
+    this.decisions.push(clone({ ...d, id, evidence: capEvidence(d.evidence) }));
     return id;
   }
   async listDecisions(f: DecisionFilter = {}) {
@@ -338,6 +338,15 @@ export class MemoryRepo implements Repo {
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1))
       .slice(0, 50)
       .map(clone);
+  }
+  async purgeStagings(days: number) {
+    const cut = cutoffIso(this.now(), days);
+    const old = this.stagings.filter((x) => x.stagedAt < cut);
+    for (const st of old) {
+      for (const k of [...this.notices.keys()]) if (k.startsWith(`${st.policyId}|${st.version}|`)) this.notices.delete(k);
+    }
+    this.stagings = this.stagings.filter((x) => x.stagedAt >= cut);
+    return old.length;
   }
   async purgeReplays(days = DEFAULT_REPLAY_RETENTION_DAYS) {
     const cut = cutoffIso(this.now(), days);

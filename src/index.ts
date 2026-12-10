@@ -307,5 +307,5 @@ export const flagConsumer = async (event: unknown): Promise<void> => {
 /** Daily scheduled trigger (manifest `scheduledTrigger` rulebook-daily-purge): old replays and limiter counters. */
 export const purgeDaily = async (): Promise<void> => {
   const out = await dailyPurge({ repo: new SqlRepo(), prepare: ensureSchema });
-  console.log(`daily purge: ${out.replays} replays, ${out.limits} limit counters`);
+  console.log(`daily purge: ${out.replays} replays, ${out.limits} limit counters, ${out.stagings} stagings`);
 };

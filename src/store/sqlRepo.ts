@@ -2,7 +2,7 @@ import { migrationRunner, sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
 import { MIGRATIONS } from './migrations';
 import {
-  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
+  DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
   type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
@@ -383,7 +383,7 @@ export class SqlRepo implements Repo {
          evidence_json, actor_account_id, at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, d.issueKey, nn(d.policyId), nn(d.ruleId), nn(d.ruleVersion), nn(d.policyVersion), d.result, d.reason,
-      JSON.stringify(d.evidence ?? {}), nn(d.actorAccountId), d.at,
+      JSON.stringify(capEvidence(d.evidence)), nn(d.actorAccountId), d.at,
     );
     return id;
   }
@@ -520,6 +520,16 @@ export class SqlRepo implements Repo {
     return rows.map((r: any) => ({
       id: r.id, projectKey: r.project_key, pageId: r.page_id, createdAt: r.created_at, details: r.details_json == null ? undefined : parse(r.details_json),
     }));
+  }
+
+  async purgeStagings(days: number) {
+    const cut = cutoffIso(this.now(), days);
+    const old = await q('SELECT policy_id, version FROM stagings WHERE staged_at < ? LIMIT 200', cut);
+    if (old.length === 0) return 0;
+    // Notices first: a failure leaves the stagings for the next run, never orphaned notices.
+    const where = old.map(() => '(policy_id = ? AND version = ?)').join(' OR ');
+    await exec(`DELETE FROM notices WHERE ${where}`, ...old.flatMap((r) => [r.policy_id, Number(r.version)]));
+    return exec(`DELETE FROM stagings WHERE staged_at < ? AND (${where})`, cut, ...old.flatMap((r) => [r.policy_id, Number(r.version)]));
   }
 
   async purgeReplays(days = DEFAULT_REPLAY_RETENTION_DAYS) {

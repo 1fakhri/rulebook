@@ -49,6 +49,44 @@ export type DecisionEvidence = {
   approvals?: { accountId: string; displayName: string; at: string; inGroup: boolean }[];
 };
 
+/** Caps on stored decision evidence (security gate 2 L5): scalars in code points, lists and maps in entries. */
+export const EVIDENCE_SCALAR_CHARS = 200;
+export const EVIDENCE_LIST_ITEMS = 20;
+
+const capText = (s: string) => {
+  const cps = [...s];
+  return cps.length > EVIDENCE_SCALAR_CHARS ? cps.slice(0, EVIDENCE_SCALAR_CHARS).join('') : s;
+};
+/** One stored value: strings capped, lists cut to 20 capped items, anything else (an object) stored as capped JSON text. */
+function capValue(v: unknown, depth = 0): unknown {
+  if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return v;
+  if (typeof v === 'string') return capText(v);
+  if (Array.isArray(v) && depth === 0) return v.slice(0, EVIDENCE_LIST_ITEMS).map((x) => capValue(x, 1));
+  return capText(JSON.stringify(v) ?? '');
+}
+const capEntries = <T>(o: Record<string, T> | undefined, f: (v: T) => T) =>
+  o ? Object.fromEntries(Object.entries(o).slice(0, EVIDENCE_LIST_ITEMS).map(([k, v]) => [capText(k), f(v)])) : undefined;
+
+/**
+ * Decision evidence as it is stored (both repos, every writer): every scalar at most 200 code points, every list and
+ * map at most 20 entries (security gate 2 L5). The decision itself is never changed by this, only what is kept.
+ */
+export function capEvidence(ev: DecisionEvidence | undefined): DecisionEvidence {
+  if (!ev) return {};
+  return {
+    ...(ev.fieldValues ? { fieldValues: capEntries(ev.fieldValues, (v) => capValue(v)) } : {}),
+    ...(ev.approverAccountIds ? { approverAccountIds: ev.approverAccountIds.slice(0, EVIDENCE_LIST_ITEMS).map((a) => capText(String(a))) } : {}),
+    ...(ev.timestamps ? { timestamps: capEntries(ev.timestamps, (v) => capText(String(v))) } : {}),
+    ...(ev.approvals
+      ? {
+          approvals: ev.approvals.slice(0, EVIDENCE_LIST_ITEMS).map((a) => ({
+            accountId: capText(String(a.accountId)), displayName: capText(String(a.displayName)), at: capText(String(a.at)), inGroup: a.inGroup === true,
+          })),
+        }
+      : {}),
+  };
+}
+
 export type Decision = {
   id?: string;
   issueKey: string;
@@ -324,6 +362,11 @@ export interface Repo {
   releaseNotice(policyId: string, version: number, issueKey: string): Promise<void>;
   /** Deletes limiter counters whose window started more than N days ago; returns the number deleted. */
   purgeLimits(olderThanDays: number): Promise<number>;
+  /**
+   * Deletes stagings staged more than N days ago together with their notices (the same policy and version): they copy
+   * issue keys and page text (security gate 2 L5). Returns the number of stagings deleted.
+   */
+  purgeStagings(olderThanDays: number): Promise<number>;
   /** Stores a user's one feedback row. False when that account already has one (nothing is overwritten). */
   saveFeedback(f: Feedback): Promise<boolean>;
   /** Whether this account has answered or dismissed the feedback prompt. */
@@ -334,6 +377,11 @@ export interface Repo {
 
 export type Clock = () => Date;
 export const DEFAULT_REPLAY_RETENTION_DAYS = 14;
+/**
+ * Stagings (and their notices) older than this are purged by the daily job. Far past the 14-day staging expiry and any
+ * page-event redelivery, so no staging that can still activate, and no notice that still guards a comment, is lost.
+ */
+export const STAGING_RETENTION_DAYS = 90;
 /** Limiter counters older than this are purged by the daily job (the longest window is one hour). */
 export const LIMITS_RETENTION_DAYS = 2;
 export const newId = (): string => globalThis.crypto.randomUUID();

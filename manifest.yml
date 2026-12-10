@@ -139,7 +139,7 @@ modules:
       events:
         - avi:confluence:updated:page
   scheduledTrigger:
-    # Daily purge (src/triggers/purge.ts): replays older than 14 days, limiter counters older than 2 days.
+    # Daily purge (src/triggers/purge.ts): replays older than 14 days, limiter counters older than 2 days, stagings (and their notices) older than 90 days.
     - key: rulebook-daily-purge
       function: daily-purge
       interval: day

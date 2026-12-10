@@ -537,6 +537,27 @@ describe('daily purge', () => {
     t.site.now = new Date(Date.parse(T0) + 15 * 86_400_000);
     expect(await dailyPurge({ repo: t.repo })).toMatchObject({ replays: 1 });
   });
+
+  it('L5: purges a staging older than 90 days together with its notices, never sooner', async () => {
+    const { STAGING_RETENTION_DAYS } = await import('../../src/store/repo');
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await t.publish(EDITED);
+    const at = (d: number) => new Date(Date.parse(T0) + d * 86_400_000);
+    const staleBefore = T0;
+    // the activation's notices guard against a second comment
+    expect(await t.repo.claimNotice('pol1', 2, 'RFS-1', staleBefore)).toBe(false);
+    t.site.now = at(STAGING_RETENTION_DAYS - 1);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ stagings: 0 });
+    expect(await t.repo.latestStaging('pol1')).not.toBeNull();
+    t.site.now = at(STAGING_RETENTION_DAYS + 1);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ stagings: 1 });
+    expect(await t.repo.latestStaging('pol1')).toBeNull();
+    // its notices went with it: the key can be claimed again
+    expect(await t.repo.claimNotice('pol1', 2, 'RFS-1', staleBefore)).toBe(true);
+    // the audit stays: decisions and policy versions are never purged
+    expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
+  });
 });
 
 describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
