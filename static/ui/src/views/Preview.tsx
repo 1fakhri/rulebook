@@ -748,6 +748,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       { key: 'unchanged', title: 'Unchanged', rows: groups.unchanged },
       ...(groups.newlyAllowed.length > 0 ? [{ key: 'allowed' as const, title: 'No longer blocked', rows: groups.newlyAllowed }] : []),
     ];
+    // a loosening edit opens on what it lets through (UI gate 2 C-M12), not on an empty "Newly blocked"
+    if (groups.newlyBlocked.length === 0 && groups.newlyAllowed.length > 0) tabs.unshift(tabs.pop()!);
     const stale = !!stagedView && stagedView.state === 'staged' && (stagedView.publishedDiffers !== undefined || !!stagedView.expired);
     resultsShown = true;
     const body = (

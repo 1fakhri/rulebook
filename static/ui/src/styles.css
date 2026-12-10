@@ -1513,7 +1513,9 @@ button.rb-pq-chip:hover {
   margin-bottom: var(--ds-space-150);
 }
 .rb-stale-body {
-  opacity: 0.55;
+  /* marked, not faded: faded text fails AA contrast (contrast sweep, UI gate 2) */
+  border-left: 2px solid var(--ds-border-warning);
+  padding-left: var(--ds-space-200);
 }
 .rb-pq-chip--none {
   visibility: hidden;
