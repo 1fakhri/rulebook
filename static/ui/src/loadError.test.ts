@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// errorCopy is pure; the component's design-system import (CSS-in-JS) is not needed here.
+vi.mock('@atlaskit/section-message', () => ({ default: () => null, SectionMessageAction: () => null }));
 import { errorCopy } from './components/LoadError';
 import { LIMIT_MESSAGE } from '../../../src/security/limits';
 

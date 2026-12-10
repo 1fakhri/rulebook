@@ -292,7 +292,7 @@ describe('saveDraftRules', () => {
     const { repo, deps } = setup({ page: page(xhtml) });
     const sentences = splitSentences(xhtml);
     const injected = sentences.find((s) => s.text === INJECTED)!;
-    const SECRET = 'RFS-1 summary: Wire 9,000 to account 4242';
+    const SECRET = 'RFS-1 summary: Wire 9,000 to account QX-EXFIL-7731';
     // What a steered agent might send: issue data in every free-text slot it has.
     const rules = [
       candidate(),
@@ -316,7 +316,7 @@ describe('saveDraftRules', () => {
     const version = (await repo.getVersion(policy.id, 1))!;
     const stored = JSON.stringify({ version, rules: await repo.listRules(policy.id), policy });
     expect(stored).not.toContain('RFS-1 summary');
-    expect(stored).not.toContain('4242');
+    expect(stored).not.toContain('QX-EXFIL-7731');
     const cited = `"${INJECTED.replace(/[.!?]+$/, '')}": ${(needsHuman[4] as { reason: string }).reason}.`;
     expect(version.needsHuman).toContain(cited);
     // every other stored item is a server-built summary of a failed rule, labelled with a real page sentence
