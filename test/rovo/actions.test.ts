@@ -742,8 +742,10 @@ describe('H1 round 2: string condition values come from the cited sentence or th
       candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: 'in', value: ['Enterprise', 'Gold'] }] }),
     ]);
     expect(out.saved).toBe(2);
+    // stored canonically: the exact slice of the page sentence, and the options' own spelling
+    const slice = REFUND.text.slice(REFUND.text.toLowerCase().indexOf('finance approval'), REFUND.text.toLowerCase().indexOf('finance approval') + 'finance approval'.length);
     const values = (await storedRules(repo)).map((r) => JSON.stringify(r.exceptions[0].value)).sort();
-    expect(values).toEqual([JSON.stringify(fromSentence), JSON.stringify(['Enterprise', 'Gold'])].sort());
+    expect(values).toEqual([JSON.stringify(slice), JSON.stringify(['Enterprise', 'Gold'])].sort());
   });
 
   it('caps each value at 100 code points and an in list at 20 items (needs a human, no value stored)', async () => {
@@ -757,5 +759,64 @@ describe('H1 round 2: string condition values come from the cited sentence or th
     expect(out.saved).toBe(0);
     expect(out.needsHuman[0]).toContain('longer than 100 characters');
     expect(out.needsHuman[1]).toContain('more than 20 values');
+  });
+});
+
+describe('H1 round 2, tightened (review of the value check)', () => {
+  const ex = (value: unknown, fieldId = 'summary', op = '=') => candidate({ exceptions: [{ fieldId, fieldName: 'x', op, value }] });
+  const AMOUNT = (value: unknown, op = '>') => candidate({ conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op, value }], exceptions: [] });
+
+  it('a substring fragment is rejected; a whole phrase is accepted and stored as the sentence slice', async () => {
+    const { repo, deps } = setup();
+    // "re" and "efunds above" are inside words of REFUND; "Refunds above" is a run of whole tokens
+    const frag = await save(deps, [ex('re'), ex('efunds above'), ex('ds ab')]);
+    expect(frag.saved).toBe(0);
+    for (const n of frag.needsHuman) expect(n).toContain('value not in the sentence');
+    const whole = await save(deps, [ex('REFUNDS  above')]);
+    expect(whole.saved).toBe(1);
+    const stored = (await storedRules(repo)).find((r) => r.exceptions[0]?.fieldId === 'summary')!;
+    const start = REFUND.text.toLowerCase().indexOf('refunds above');
+    expect(stored.exceptions[0].value).toBe(REFUND.text.slice(start, start + 'refunds above'.length));
+  });
+
+  it('a one-character value is rejected even as a whole token', async () => {
+    const xhtml = `<p>Refunds of type A require Finance approval before the refund is paid.</p>`;
+    const { deps } = setup({ page: page(xhtml) });
+    const s = splitSentences(xhtml)[0];
+    const out = await save(deps, [candidate({ sentenceIds: [s.id], exceptions: [{ fieldId: 'summary', fieldName: 'x', op: '=', value: 'A' }] })]);
+    expect(out.saved).toBe(0);
+  });
+
+  it('numbers from the agent must appear in a cited sentence ("$5,000" accepts 5000); others need a human', async () => {
+    const xhtml = `<p>Refunds over $5,000 require Finance approval before the refund is paid.</p>`;
+    const { repo, deps } = setup({ page: page(xhtml) });
+    const s = splitSentences(xhtml)[0];
+    const cite = (c: Record<string, unknown>) => ({ ...c, sentenceIds: [s.id] });
+    const out = await save(deps, [cite(AMOUNT(5000)), cite(AMOUNT(4242)), cite(AMOUNT('5000'))]);
+    expect(out.saved).toBe(2);
+    expect(out.needsHuman).toHaveLength(1);
+    expect(out.needsHuman[0]).toContain('value not in the sentence');
+    expect((await storedRules(repo)).map((r) => r.conditions[0].value)).toEqual([5000, 5000]);
+  });
+
+  it('zero-width, bidi or control characters, or text NFKC would change, are rejected', async () => {
+    const { deps } = setup();
+    for (const v of ['Refunds\u200Babove', 'Refunds above\u202E', 'Refunds\u0085above', '\uFF32efunds above']) {
+      const out = await save(deps, [ex(JSON.parse(`"${v}"`))]);
+      expect(out.saved).toBe(0);
+    }
+  });
+
+  it('caps: more than 5 conditions and exceptions, or an in list over 20, needs a human (never cut)', async () => {
+    const { deps } = setup();
+    const cond = { fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: 'Enterprise' };
+    const six = await save(deps, [candidate({ conditions: [cond, cond, cond], exceptions: [cond, cond, cond] })]);
+    expect(six.saved).toBe(0);
+    expect(six.needsHuman[0]).toContain('more than 5 conditions');
+    const five = await save(deps, [candidate({ conditions: [cond, cond], exceptions: [cond, cond, cond] })]);
+    expect(five.saved).toBe(1);
+    const list = await save(deps, [ex(Array.from({ length: 21 }, () => 'Enterprise'), 'customfield_tier', 'in')]);
+    expect(list.saved).toBe(0);
+    expect(list.needsHuman[0]).toContain('more than 20 values');
   });
 });

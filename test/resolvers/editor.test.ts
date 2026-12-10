@@ -374,19 +374,21 @@ describe('updateRule', () => {
     expect((await repo.listRules((await policyOf()).id))[0].requirement.group).toBe('Finance');
   });
 
-  it('H1 round 2: an edited text value must come from the cited sentence or the field options (inline error, nothing saved)', async () => {
+  it('H1 round 2: an edited value: numbers free, strings an option or plain text of at most 100 code points', async () => {
     const { deps, seed, repo, policyOf } = setup();
     await seed();
     const [draft] = await repo.listRules((await policyOf()).id);
-    const res = await editorResolver(updateRule, () => deps)({
-      payload: { pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions: [{ fieldId: 'customfield_tier', op: '=', value: 'Platinum VIP' }] } },
-      context: CONTEXT,
-    });
-    expect(res).toMatchObject({ ok: false, fieldErrors: [{ path: 'exceptions.0.value', message: 'value not in the sentence' }] });
+    const edit = (exceptions: unknown[], conditions?: unknown[]) =>
+      editorResolver(updateRule, () => deps)({ payload: { pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions, ...(conditions ? { conditions } : {}) } }, context: CONTEXT });
+    for (const bad of ['Platinum\u202E VIP', 'x'.repeat(101), 'Gold\u200B']) {
+      const res = await edit([{ fieldId: 'customfield_tier', op: '=', value: bad }]);
+      expect(res).toMatchObject({ ok: false, fieldErrors: [{ path: 'exceptions.0.value' }] });
+    }
     expect((await repo.listRules((await policyOf()).id))[0].exceptions[0].value).toBe('Enterprise');
-    // an option of the field passes
-    const ok = await updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions: [{ fieldId: 'customfield_tier', op: '=', value: 'Standard' }] } }, CONTEXT, deps);
-    expect(ok.exceptions[0]).toMatchObject({ value: 'Standard' });
+    // an option is stored in its own spelling; plain text is accepted; a number not in the sentence is fine for a person
+    expect((await edit([{ fieldId: 'customfield_tier', op: '=', value: 'standard' }])) ).toMatchObject({ ok: true, data: { exceptions: [{ value: 'Standard' }] } });
+    expect(await edit([{ fieldId: 'customfield_tier', op: '=', value: '  Platinum   VIP ' }])).toMatchObject({ ok: true, data: { exceptions: [{ value: 'Platinum VIP' }] } });
+    expect(await edit([], [{ fieldId: 'customfield_amount', op: '>', value: 1234 }])).toMatchObject({ ok: true, data: { conditions: [{ value: 1234 }] } });
   });
 
   it("refuses another policy's rule (no IDOR through the page id)", async () => {

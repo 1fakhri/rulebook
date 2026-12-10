@@ -33,7 +33,7 @@ Each rule in the rules array is:
   "requirement": { "type": "approval", "group": "<group name>", "minCount": 1, "timing": "before_transition" }
 }
 
-- A text value (with =, != or in) must be copied from the cited sentence, or be one of the field's options; at most 100 characters each and 20 values in a list. Rulebook sends any other value to needsHuman.
+- A text value (with =, != or in) must be whole words copied from the cited sentence (at least 2 characters), or one of the field's options; at most 100 characters each and 20 values in a list. A number must be written in the cited sentence. At most 5 conditions and exceptions in a rule. Rulebook sends anything else to needsHuman.
 - op is one of: > >= < <= = != in. Use > >= < <= only with number fields and a number value. Use "in" with a list of values. Use = and != with one value.
 - conditions must all be true for the rule to apply. exceptions use the same shape; if any exception is true, the rule doesn't apply (use them for "unless ..." clauses).
 - minCount is how many different approvers from the group are needed (1 unless the sentence says otherwise).

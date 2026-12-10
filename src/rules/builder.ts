@@ -40,15 +40,73 @@ export type Built =
   | { rule?: undefined; problems: BuildProblem[]; summary: string };
 export type BuildBase = { policyId: string; version: number; projectKey: string; id?: string };
 /**
- * `valuesFromSentence` (the Rovo agent's drafts and the editor's edits; security gate 2 H1): every string condition
- * value must be one of the field's catalog options, or appear in a cited sentence (normalizeText, the needsHuman quote
- * check's normaliser); at most MAX_VALUE_CHARS code points each and MAX_IN_VALUES in a list. Otherwise the candidate
- * needs a human ("value not in the sentence"), and no value is stored.
+ * Where condition values may come from (security gate 2 H1, tightened after review):
+ * - `agent` (the Rovo agent's drafts): a string value must, after the shared fold (normalizeText: NFKC, case,
+ *   whitespace), equal a whole field option, or be a run of whole tokens of a cited sentence (word-bounded on both sides,
+ *   at least 2 characters). It is stored canonically (the option's own spelling, or the exact slice of the page
+ *   sentence), never as sent. A number must appear in a cited sentence as a number ("5000", "5,000", "$5,000").
+ * - `editor` (a person's edit in the editor): numbers are free; a string is an option (stored in its spelling) or plain
+ *   text of at most 100 code points (whitespace collapsed).
+ * Both: no control, zero-width or bidi characters and nothing NFKC would change; at most 100 code points a value, 20 in
+ * a list, 5 conditions and exceptions in a rule. Otherwise the candidate needs a human, and no value is stored.
  */
-export type BuildOptions = { valuesFromSentence?: boolean };
+export type BuildOptions = { values?: 'agent' | 'editor' };
 export const MAX_VALUE_CHARS = 100;
 export const MAX_IN_VALUES = 20;
+export const MAX_CONDITIONS = 5;
+export const MIN_SENTENCE_VALUE_CHARS = 2;
 export const VALUE_NOT_IN_SENTENCE = 'value not in the sentence';
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
+const WORD = '[\\p{L}\\p{N}]';
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The numbers written in a sentence: "5000", "5,000", "$5,000", "1.5". */
+export function sentenceNumbers(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(/\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\$?\d+(?:\.\d+)?/g)) out.add(Number(m[0].replace(/[$,]/g, '')));
+  return out;
+}
+
+type ValueCheck = { value: unknown } | { problem: string };
+/** One condition value checked and made canonical (see BuildOptions). */
+function checkValue(
+  value: unknown, numeric: boolean, field: { options?: string[] }, mode: 'agent' | 'editor', cited: string[], numbers: Set<number>,
+): ValueCheck {
+  const one = (v: unknown): ValueCheck => {
+    if (typeof v === 'number' || (numeric && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v.replace(/[$,]/g, ''))))) {
+      const n = typeof v === 'number' ? v : Number(String(v).replace(/[$,]/g, ''));
+      if (mode === 'agent' && !numbers.has(n)) return { problem: VALUE_NOT_IN_SENTENCE };
+      return { value: typeof v === 'number' ? v : n };
+    }
+    if (typeof v !== 'string') return { value: v }; // the schema refuses it
+    if (FORBIDDEN.test(v) || v.normalize('NFKC') !== v) return { problem: "a value has characters Rulebook can't accept" };
+    if ([...v].length > MAX_VALUE_CHARS) return { problem: `a value is longer than ${MAX_VALUE_CHARS} characters` };
+    const folded = normalizeText(v);
+    const option = (field.options ?? []).find((o) => normalizeText(o) === folded);
+    if (option !== undefined) return { value: option };
+    const plain = v.replace(/\s+/g, ' ').trim();
+    if (mode === 'editor') return plain ? { value: plain } : { problem: 'a value is empty' };
+    // A run of whole tokens of a cited sentence: starts and ends on a letter or digit, word-bounded on both sides.
+    if ([...plain].length < MIN_SENTENCE_VALUE_CHARS || !new RegExp(`^${WORD}(.*${WORD})?$`, 'u').test(plain)) return { problem: VALUE_NOT_IN_SENTENCE };
+    const re = new RegExp(`(?<!${WORD})${escapeRe(plain)}(?!${WORD})`, 'iu');
+    for (const s of cited) {
+      const m = re.exec(s);
+      if (m) return { value: m[0] }; // the exact slice of the page sentence
+    }
+    return { problem: VALUE_NOT_IN_SENTENCE };
+  };
+  if (Array.isArray(value)) {
+    if (value.length > MAX_IN_VALUES) return { problem: `a list has more than ${MAX_IN_VALUES} values` };
+    const out: unknown[] = [];
+    for (const v of value) {
+      const r = one(v);
+      if ('problem' in r) return r;
+      out.push(r.value);
+    }
+    return { value: out };
+  }
+  return one(value);
+}
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
@@ -62,19 +120,9 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   if (ids.length === 0) return fail('sentenceIds', `Rule ${n} doesn't cite a sentence from the page.`);
   if (!ids.every((id) => typeof id === 'string' && cat.sentences.has(id))) return fail('sentenceIds', UNKNOWN_SENTENCE_MESSAGE);
   const sentenceIds = [...new Set(ids as string[])];
-  const cited = sentenceIds.map((id) => normalizeText(cat.sentences.get(id)!.text));
-  /** Why a condition value can't be used (no value text in the message), or null. */
-  const valueProblem = (value: unknown, field: Catalogs['fields'][number]): string | null => {
-    if (Array.isArray(value) && value.length > MAX_IN_VALUES) return `a list has more than ${MAX_IN_VALUES} values`;
-    const options = new Set((field.options ?? []).map(normalizeText));
-    for (const v of Array.isArray(value) ? value : [value]) {
-      if (typeof v !== 'string') continue; // numbers are the evaluator's own; anything else fails the schema
-      if ([...v].length > MAX_VALUE_CHARS) return `a value is longer than ${MAX_VALUE_CHARS} characters`;
-      const t = normalizeText(v);
-      if (!t || !(options.has(t) || cited.some((s) => s.includes(t)))) return VALUE_NOT_IN_SENTENCE;
-    }
-    return null;
-  };
+  // The cited sentences, for the agent's value check (their page text, and the numbers written in them).
+  const citedTexts = sentenceIds.map((id) => cat.sentences.get(id)!.text);
+  const citedNumbers = new Set(citedTexts.flatMap((t) => [...sentenceNumbers(t)]));
   const label = quote(cat.sentences.get(sentenceIds[0])!.text);
   const problems: BuildProblem[] = [];
   const safe: string[] = [];
@@ -123,19 +171,24 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
         problem(`${what}.${i}.op`, `${field.name} is not a number field, so "${raw.op}" can't be used`);
         return;
       }
-      if (opts.valuesFromSentence) {
-        const bad = valueProblem(raw.value, field);
-        if (bad) {
-          problem(`${what}.${i}.value`, bad);
+      let value: unknown = raw.value;
+      if (opts.values) {
+        const r = checkValue(raw.value, NUMERIC_OPS.includes(raw.op) || field.type === 'number', field, opts.values, citedTexts, citedNumbers);
+        if ('problem' in r) {
+          problem(`${what}.${i}.value`, r.problem);
           return;
         }
+        value = r.value;
       }
-      out.push({ fieldId: field.id, fieldName: field.name, op: raw.op, value: raw.value } as Condition);
+      out.push({ fieldId: field.id, fieldName: field.name, op: raw.op, value } as Condition);
     });
     return out;
   };
   const conditions = conditionsOf(c.conditions, 'conditions');
   const exceptions = conditionsOf(c.exceptions, 'exceptions');
+  if (opts.values && (Array.isArray(c.conditions) ? c.conditions.length : 0) + (Array.isArray(c.exceptions) ? c.exceptions.length : 0) > MAX_CONDITIONS) {
+    problem('rule', `a rule has more than ${MAX_CONDITIONS} conditions and exceptions`);
+  }
 
   const req = isObj(c.requirement) ? c.requirement : {};
   const groupIn = text(req.group);

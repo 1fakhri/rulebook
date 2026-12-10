@@ -47,10 +47,10 @@ export function sentenceId(text: string): string {
 
 /**
  * THE normaliser for comparing agent or editor text with page text (security gate 2 H1): whitespace runs collapsed, the
- * ends trimmed, case folded. Used by the needsHuman quote check and the condition value check alike.
+ * ends trimmed, NFKC and case folded. Used by the needsHuman quote check and the condition value check alike.
  */
 export function normalizeText(s: string): string {
-  return s.replace(/\s+/g, ' ').trim().toLowerCase();
+  return s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /**

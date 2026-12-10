@@ -386,7 +386,7 @@ export async function saveDraftVersion(
   const needsHuman = [...drafted.needsHuman];
   drafted.candidates.forEach((c, i) => {
     // The agent's string values must come from the cited sentence or the field's options (security gate 2 H1).
-    const built = buildRule(c, i + 1, cat, { policyId, version, projectKey }, { valuesFromSentence: source === 'rovo' });
+    const built = buildRule(c, i + 1, cat, { policyId, version, projectKey }, source === 'rovo' ? { values: 'agent' } : {});
     if (built.rule) rules.push(built.rule);
     else needsHuman.push(built.summary);
   });

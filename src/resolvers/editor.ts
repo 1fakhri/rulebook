@@ -429,7 +429,7 @@ export async function updateRule(input: Input, context: unknown, deps: EditorDep
     ]);
     const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
     // Edited string values follow the same rule as the agent's (security gate 2 H1): from the sentence or the options.
-    return buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id }, { valuesFromSentence: true });
+    return buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id }, { values: 'editor' });
   });
   if (!built.rule) throw new RuleEditError(built.problems);
   if (!(await deps.repo.writeDraft(built.rule))) throw new EditorInputError(CHANGED_MEANWHILE);
