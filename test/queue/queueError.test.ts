@@ -16,6 +16,10 @@ describe('queueErrorText', () => {
     expect(queueErrorText(new RateLimitError('Too many events'))).toBe('RateLimitError: Too many events');
     expect(queueErrorText(new TypeError('x'))).toBe('TypeError: x');
     expect(queueErrorText('nope')).toBe('UnknownError');
-    expect(queueErrorText(new Error('y'.repeat(400))).length).toBeLessThanOrEqual(301);
+    expect(queueErrorText(new Error('y'.repeat(900))).length).toBeLessThanOrEqual(501);
+    class WithDetails extends Error {
+      details = { reason: 'x' };
+    }
+    expect(queueErrorText(new WithDetails('400 Bad Request'))).toBe('WithDetails: 400 Bad Request [details {"reason":"x"}]');
   });
 });

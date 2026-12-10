@@ -1,3 +1,4 @@
+import { queueErrorText } from './queue/queueError';
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
 import { Queue } from '@forge/events';
@@ -43,7 +44,23 @@ resolver.define('ping', async () => ({ ok: true }));
  * Health check: proves Forge SQL works live. Jira admins (global ADMINISTER, asked as the caller) get the active rule
  * count, the number of preview feedback answers (count only) and the app version; anyone else gets only `{ok: true}` and nothing touches the store (security review M1(d)).
  */
+// TEMPORARY DIAGNOSTIC (queue push 400 from Confluence): one probe push per function instance and product, logged
+// with the invocation's installContext (a site ARI, no user data). The consumer drops a probe (no replayId) and logs it.
+const probed = new Set<string>();
+async function queueProbe(where: string, context: unknown): Promise<void> {
+  const install = String((context as { installContext?: unknown } | null)?.installContext ?? 'none');
+  if (probed.has(where)) return;
+  probed.add(where);
+  try {
+    const out = await new Queue({ key: REPLAY_QUEUE }).push({ body: { probe: where } });
+    console.log(`queue probe ok from ${where} (${install}) job ${out.jobId}`);
+  } catch (e) {
+    console.error(`queue probe refused from ${where} (${install}): ${queueErrorText(e)}`);
+  }
+}
+
 resolver.define('health', async (req) => {
+  await queueProbe('jira-health', req.context);
   const caller = callerFrom(req.context);
   if (!(await isSiteAdmin(caller.accountId))) return { ok: true };
   await ensureSchema();
@@ -130,7 +147,10 @@ const editorDeps = (): EditorDeps => ({
   listAdminProjects: getAdminProjects,
   getDraftPage: (pageId) => getPageStorage(pageId, { draft: true, as: 'user' }),
 });
-resolver.define('getPolicyState', editorResolver(getPolicyState, editorDeps));
+resolver.define('getPolicyState', async (req: { payload?: unknown; context?: unknown }) => {
+  await queueProbe('confluence-getPolicyState', req.context);
+  return editorResolver(getPolicyState, editorDeps)(req);
+});
 resolver.define('getDraftStatus', editorResolver(getDraftStatus, editorDeps));
 resolver.define('listAdminProjects', editorResolver(listAdminProjects, editorDeps));
 resolver.define('updateRule', editorResolver(updateRule, editorDeps));
@@ -241,6 +261,8 @@ const consumer = new Resolver();
 consumer.define('replay-listener', async (req) => {
   const p = (req?.payload ?? {}) as { replayId?: unknown; body?: { replayId?: unknown } };
   const replayId = p.replayId ?? p.body?.replayId;
+  const probe = (p as { probe?: unknown; body?: { probe?: unknown } }).probe ?? (p as { body?: { probe?: unknown } }).body?.probe;
+  if (typeof probe === 'string') console.log(`queue probe received (${probe.slice(0, 40)})`); // TEMPORARY DIAGNOSTIC
   if (typeof replayId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(replayId)) return;
   await runReplay(replayId, consumerDeps());
 });
