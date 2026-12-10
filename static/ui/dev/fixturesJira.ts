@@ -202,7 +202,7 @@ const SAMPLE_READY: SampleStatusResult = {
     counts: generateSample(SAMPLE_SEED, new Date().toISOString().slice(0, 10)).counts,
   },
 };
-const HEALTH = { ok: true, rulesActive: 2, feedbackAnswers: 3, appVersion: '8.11.0', environment: 'PRODUCTION' } as unknown as Result<unknown>;
+const HEALTH = { ok: true, rulesActive: 2, feedbackAnswers: 3, appVersion: '8.12.0', environment: 'PRODUCTION' } as unknown as Result<unknown>;
 
 // ---- interaction helpers
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
