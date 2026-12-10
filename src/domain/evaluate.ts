@@ -143,7 +143,13 @@ export function evaluateRule(rule: Rule, ev: Evidence): EvalResult {
   }
   return {
     result: 'block',
-    reason: `${lead}${need} is required, but only ${counted.size} valid approval${counted.size === 1 ? ' was' : 's were'} found.`,
+    reason: `${lead}${need} is required, but ${foundWords(counted.size)} found.`,
     missing: `No ${group} approval before ${rule.scope.transitionName}` + (minCount > 1 ? ` (${minCount - counted.size} more needed)` : ''),
   };
+}
+
+/** "no valid approval was", "only 1 valid approval was", "only 2 valid approvals were" (decisions parse "only N"). */
+export function foundWords(n: number): string {
+  if (n === 0) return 'no valid approval was';
+  return `only ${n} valid approval${n === 1 ? ' was' : 's were'}`;
 }

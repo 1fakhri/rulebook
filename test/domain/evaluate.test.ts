@@ -11,7 +11,7 @@ describe('evaluateRule', () => {
     const r = evaluateRule(rule, evidence());
     expect(r.result).toBe('block');
     expect(r.missing).toBe(`No ${rule.requirement.group} approval before ${rule.scope.transitionName}`);
-    expect(r.reason).toBe('When Refund amount is over $500, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.');
+    expect(r.reason).toBe('When Refund amount is over $500, 1 Finance approval before Pay refund is required, but no valid approval was found.');
     expect(r.reason).toContain(rule.requirement.group);
   });
 
@@ -153,5 +153,14 @@ describe('evaluateRule', () => {
       expect(evaluateRule(upper, evidence({ approvals: [financeApproval({ groups: ['Finance'] })] })).result).toBe('pass');
       expect(evaluateRule(rule, evidence({ approvals: [financeApproval({ groups: ['FiNaNcE'] })] })).result).toBe('pass');
     });
+  });
+});
+
+describe('foundWords', () => {
+  it('says no approval for 0 and keeps the plural right', async () => {
+    const { foundWords } = await import('../../src/domain/evaluate');
+    expect(foundWords(0)).toBe('no valid approval was');
+    expect(foundWords(1)).toBe('only 1 valid approval was');
+    expect(foundWords(2)).toBe('only 2 valid approvals were');
   });
 });

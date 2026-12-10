@@ -180,7 +180,7 @@ describe('replay', () => {
     );
     const res = replayRules([rule(500)], [rule(300)], [itemFromIssue(d, CTX())!]);
     expect(res.perItem[0]).toMatchObject({ before: 'block', after: 'block' });
-    expect(res.perItem[0].reason).toContain('only 0 valid approvals were found');
+    expect(res.perItem[0].reason).toContain('no valid approval was found');
   });
 
   it('passes an approval given in time, and newly blocks a request between the two thresholds', () => {
@@ -199,7 +199,7 @@ describe('replay', () => {
     ]);
     expect(res.newlyBlocked).toEqual(['RFS-3']);
     expect(res.perItem[1].reason).toBe(
-      'When Amount is over $300, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.',
+      'When Amount is over $300, 1 Finance approval before Pay refund is required, but no valid approval was found.',
     );
   });
 

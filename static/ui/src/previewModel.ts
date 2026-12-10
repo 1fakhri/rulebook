@@ -312,11 +312,9 @@ export function commentCounter(length: number): { over: boolean; text: string } 
 }
 
 /**
- * A replayed request's reason in plain words: the evaluator's "…is required, but only 0 valid approvals were found."
- * reads "…is required, and none was found." (stored reasons stay as the evaluator wrote them; decisions parse them).
+ * A replayed request's reason as the evaluator words it now: previews stored before the wording change (kept 14 days)
+ * say "but only 0 valid approvals were found."; that reads "but no valid approval was found.".
  */
 export function readableReason(reason: string): string {
-  return reason
-    .replace(/, but only 0 valid approvals? (?:was|were) found\./, ', and none was found.')
-    .replace(/, but only (\d+) valid approvals? (?:was|were) found\./, (_m, n: string) => `, but only ${n} ${n === '1' ? 'was' : 'were'} found.`);
+  return reason.replace(/but only 0 valid approvals were found\./, 'but no valid approval was found.');
 }

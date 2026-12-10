@@ -173,13 +173,12 @@ describe('impact preview model', () => {
 });
 
 describe('readableReason', () => {
-  it('words the approvals found plainly', async () => {
+  it('rewords a stored zero count; other counts stay as the evaluator wrote them', async () => {
     const { readableReason } = await import('./previewModel');
     expect(readableReason('When Amount is over $300, 1 Finance approval before Pay refund is required, but only 0 valid approvals were found.')).toBe(
-      'When Amount is over $300, 1 Finance approval before Pay refund is required, and none was found.',
+      'When Amount is over $300, 1 Finance approval before Pay refund is required, but no valid approval was found.',
     );
-    expect(readableReason('x is required, but only 1 valid approval was found.')).toBe('x is required, but only 1 was found.');
-    expect(readableReason('x is required, but only 2 valid approvals were found.')).toBe('x is required, but only 2 were found.');
+    expect(readableReason('x is required, but only 1 valid approval was found.')).toBe('x is required, but only 1 valid approval was found.');
     expect(readableReason('Finance approval found.')).toBe('Finance approval found.');
   });
 });
