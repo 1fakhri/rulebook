@@ -133,6 +133,8 @@ describe('replay', () => {
     expect(res.newlyBlocked).toHaveLength(sample.counts.newlyBlocked);
     expect(res.newlyAllowed).toHaveLength(0);
     expect(res.openAffected).toHaveLength(sample.counts.openAffected);
+    // UI gate 2 C-M1: each row names the rule that decided it, so the UI words it with RuleSentence.
+    expect(res.perItem.filter((r) => r.after === 'block').every((r) => r.ruleId === sampleRule(300).id)).toBe(true);
   });
 
   it('open requests evaluated on current values', () => {

@@ -329,6 +329,8 @@ describe('UI gate 2 C-B1a: one source for "open requests affected" and the targe
     t.deps.visibleIssueKeys = async (keys) => new Set(keys.filter((k) => k !== 'RFS-2'));
     const view = await getReplay({ replayId }, CONTEXT, t.deps);
     expect(view.result!.openAffectedCount).toBe(expected);
+    expect(view.result!.notRead).toBe(0);
+    expect(view.result!.rules.length).toBeGreaterThan(0);
     const before = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
     const out = await stageChange({ replayId }, CONTEXT, t.deps);
     expect(out.openAffected).toBe(expected);

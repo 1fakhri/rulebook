@@ -1,4 +1,5 @@
 import { queueErrorText } from '../queue/queueError';
+import { ruleWordsOf } from './home';
 import { createHash } from 'node:crypto';
 import { fieldsUsed, summarize } from '../domain/replay';
 import type { Rule } from '../domain/rules';
@@ -15,7 +16,7 @@ import { AuthzError, callerFrom } from '../security/authz';
 import { REFUSED } from '../security/limits';
 import { DEFAULT_REPLAY_RETENTION_DAYS, newId, type Replay } from '../store/repo';
 import { EditorInputError, asSentences, nextVersionOf, ownedPolicy, stripMeta, type EditorDeps } from './editor';
-import type { ReplayFailure, ReplayRowView, ReplayView, StartReplayResult } from './replayTypes';
+import type { ReplayFailure, ReplayRowView, ReplayRuleWords, ReplayView, StartReplayResult } from './replayTypes';
 
 /**
  * Replay resolvers (Task 12): "before publishing this edit, which of last month's real requests would it have
@@ -252,6 +253,8 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
     rows: shown,
     hidden: rows.length - shown.length,
     openAffectedCount: storedOpenAffected(result).length,
+    rules: (Array.isArray(stored.newRules) ? stored.newRules : []).map((r) => ({ id: r.id, rule: ruleWordsOf(r) as ReplayRuleWords })),
+    notRead: result.partial === true ? Math.max(0, (stored.expected ?? 0) - rows.length) : 0,
     failed,
     partial: result.partial === true,
     ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),

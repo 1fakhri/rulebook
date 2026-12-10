@@ -27,6 +27,16 @@ export type ReplayRowView = {
   after: ReplayVerdict;
   /** Why, under the new rules, in THE rule wording. */
   reason: string;
+  /** The new rule that decided it (ReplayView.result.rules): the UI shows its RuleSentence + the outcome clause. */
+  ruleId?: string;
+};
+
+/** A previewed rule's structure for THE rule sentence (the same shape as the home's RuleWordsView). */
+export type ReplayRuleWords = {
+  conditions: { fieldId: string; fieldName: string; op: string; value: unknown }[];
+  exceptions: { fieldId: string; fieldName: string; op: string; value: unknown }[];
+  requirement: { group: string; minCount: number };
+  scope: { transitionName: string; issueTypeOrRequestType?: string };
 };
 
 /** A sentence that differs from the version in force, and what the preview made of it. */
@@ -83,6 +93,13 @@ export type ReplayView = {
      */
     openAffectedCount: number;
     rows: ReplayRowView[];
+    /** The previewed rules, for RuleSentence (UI gate 2 C-M1: one rule wording; rows add only the outcome clause). */
+    rules: { id: string; rule: ReplayRuleWords }[];
+    /**
+     * Requests in the window Rulebook couldn't read (partial results; 0 otherwise): the expected count minus the rows
+     * read. UI gate 2 C-M3: "16 of the 100 requests Rulebook could read (40 not read)" and the hatched "not read" band.
+     */
+    notRead: number;
     /** Rows left out because the caller can't view those requests. */
     hidden: number;
     /** Chunks Rulebook couldn't read (the rest of the result still stands). */

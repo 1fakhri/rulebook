@@ -1,4 +1,3 @@
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM } from '../domain/ruleWords';
 import type { Condition, Rule } from '../domain/rules';
 import { PlatformError } from '../platform/http';
 import type { ApprovalRequestMark } from '../platform/jira';
@@ -109,34 +108,8 @@ export function ruleWordsOf(r: Pick<Rule, 'conditions' | 'exceptions' | 'require
   };
 }
 
-/**
- * What a decision found, read after the rule sentence: "No Finance approval found.", "Didn't apply: …", or a plain
- * explanation when Rulebook couldn't check. Old stored reasons ("Couldn't check: TypeError.") map to the same copy.
- */
-export function outcomeClause(d: Pick<StoredDecision, 'result' | 'reason' | 'evidence'>, rule?: { requirement: { group: string; minCount: number } }): string {
-  const reason = (d.reason ?? '').trim();
-  if (/^Not checked:/.test(reason)) return reason;
-  if (d.result === 'not_checked') return /rule data is invalid/i.test(reason) ? NOT_CHECKED_INVALID : NOT_CHECKED_INTERNAL;
-  if (d.result === 'indeterminate') {
-    if (/^Couldn't check right now/i.test(reason) || !reason) return NOT_CHECKED_PLATFORM;
-    return `Not checked: ${reason.replace(/[.\s]+$/, '')}, so Rulebook refused the transition.`;
-  }
-  if (d.result === 'not_applicable') {
-    const cond = /condition "(.+)" is not met/.exec(reason);
-    if (cond) return `Didn't apply: “${cond[1]}” wasn't true.`;
-    const exc = /exception "(.+)"/.exec(reason);
-    if (exc) return `Didn't apply: the exception “${exc[1]}” matched.`;
-    return "Didn't apply to this request.";
-  }
-  if (!rule || (d.result !== 'block' && d.result !== 'pass')) return reason;
-  const { group, minCount } = rule.requirement;
-  const recorded = d.evidence?.approvals;
-  const parsed = /only (\d+) valid approval/.exec(reason);
-  const valid = recorded ? recorded.filter((a) => a.inGroup).length : parsed ? Number(parsed[1]) : d.result === 'pass' ? minCount : 0;
-  if (d.result === 'pass') return minCount === 1 ? `${group} approval found.` : `${Math.max(valid, minCount)} ${group} approvals found.`;
-  if (valid === 0) return `No ${group} approval found.`;
-  return `Only ${valid} of ${minCount} ${group} approvals found.`;
-}
+export { outcomeClause } from '../domain/outcome';
+import { outcomeClause } from '../domain/outcome';
 
 /**
  * The issue panel's pre-check, from the dry run (the validator's own matching and evaluation, nothing written):

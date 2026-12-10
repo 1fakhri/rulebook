@@ -22,7 +22,7 @@ export type Verdict = EvalResult['result'];
 
 /** The brief's single-rule item: evidenceAtTransition null = not yet transitioned (open; current evidence decides). */
 export type ReplayItem = { key: string; evidenceAtTransition: Evidence | null; currentEvidence: Evidence };
-export type ReplayRow = { key: string; open: boolean; before: Verdict; after: Verdict; reason: string };
+export type ReplayRow = { key: string; open: boolean; before: Verdict; after: Verdict; reason: string; ruleId?: string };
 export type ReplaySummary = {
   total: number;
   blockedBefore: number;
@@ -42,15 +42,15 @@ export const stops = (v: Verdict): boolean => v === 'block' || v === 'indetermin
 const RANK: Record<Verdict, number> = { block: 3, indeterminate: 2, pass: 1, not_applicable: 0 };
 
 /** The rules' combined outcome for one request: the strongest single outcome (block > indeterminate > pass > n/a). */
-export function evaluateRules(rules: Rule[], item: PolicyItem): { result: Verdict; reason: string } {
-  let best: EvalResult | null = null;
+export function evaluateRules(rules: Rule[], item: PolicyItem): { result: Verdict; reason: string; ruleId?: string } {
+  let best: (EvalResult & { ruleId: string }) | null = null;
   for (const rule of rules) {
     const ev = item.evidenceFor(rule);
     if (!ev) continue;
     const res = evaluateRule(rule, ev);
-    if (!best || RANK[res.result] > RANK[best.result]) best = res;
+    if (!best || RANK[res.result] > RANK[best.result]) best = { ...res, ruleId: rule.id };
   }
-  return best ? { result: best.result, reason: best.reason } : { result: 'not_applicable', reason: NO_RULE_REASON };
+  return best ? { result: best.result, reason: best.reason, ruleId: best.ruleId } : { result: 'not_applicable', reason: NO_RULE_REASON };
 }
 
 /** Totals over rows (getReplay recomputes them over the rows the caller may see). */
@@ -72,7 +72,7 @@ export function replayRules(oldRules: Rule[], newRules: Rule[], items: PolicyIte
   const perItem = items.map((item): ReplayRow => {
     const before = evaluateRules(oldRules, item);
     const after = evaluateRules(newRules, item);
-    return { key: item.key, open: item.open, before: before.result, after: after.result, reason: after.reason };
+    return { key: item.key, open: item.open, before: before.result, after: after.result, reason: after.reason, ...(after.ruleId ? { ruleId: after.ruleId } : {}) };
   });
   return { ...summarize(perItem), perItem };
 }
