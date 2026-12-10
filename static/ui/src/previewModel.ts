@@ -187,7 +187,16 @@ function splitDays(counts: number[], capacity: number, maxLines: number): [numbe
 }
 
 /**
- * One tick per past request at its request date. Ticks of a day sit side by side around the day's centre, 3px wide
+ * The day a past request sits on in the strip: the day it went through the transition (the day it was judged), which is
+ * what the window counts, so the strip's axis is the window. A request date can fall before the window. Falls back to
+ * the row's own date.
+ */
+export function stripDate(r: ReplayRowView): string {
+  return !r.open && r.transitionAt && /^\d{4}-\d{2}-\d{2}/.test(r.transitionAt) ? r.transitionAt.slice(0, 10) : r.date;
+}
+
+/**
+ * One tick per past request on the day it went through the transition (stripDate). Ticks of a day sit side by side around the day's centre, 3px wide
  * with a 2px gap; neighbours are nudged apart so none overlap (order by date is kept). When the window holds more
  * ticks than one line can, it wraps into up to 4 lines of consecutive days; past that, ticks get thinner.
  */
@@ -196,7 +205,7 @@ export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEn
   let start = dayOf(windowStart);
   let end = dayOf(windowEnd);
   for (const r of past) {
-    const d = dayOf(r.date);
+    const d = dayOf(stripDate(r));
     if (!Number.isFinite(d)) continue;
     if (!Number.isFinite(start) || d < start) start = d;
     if (!Number.isFinite(end) || d > end) end = d;
@@ -206,7 +215,7 @@ export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEn
   }
   const days = Math.round((end - start) / DAY) + 1;
   const dated = past
-    .map((row) => ({ row, day: Number.isFinite(dayOf(row.date)) ? Math.round((dayOf(row.date) - start) / DAY) : 0 }))
+    .map((row) => ({ row, day: Number.isFinite(dayOf(stripDate(row))) ? Math.round((dayOf(stripDate(row)) - start) / DAY) : 0 }))
     .sort((a, b) => a.day - b.day || keyNumber(a.row.key) - keyNumber(b.row.key));
   const counts = new Array<number>(days).fill(0);
   for (const t of dated) counts[t.day]++;

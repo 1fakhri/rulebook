@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type M
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { RESULT_LABEL, shortDate } from '../format';
 import {
-  OUTCOME_LABEL, TICK_HEIGHT, layoutStrip, nearestTick, outcomeCounts, readableReason, type Outcome, type StripTick,
+  OUTCOME_LABEL, TICK_HEIGHT, layoutStrip, nearestTick, outcomeCounts, readableReason, stripDate, type Outcome, type StripTick,
 } from '../previewModel';
 import type { ReplayRowView, ReplayVerdict } from '../types';
 
@@ -26,7 +26,7 @@ const verdictWord = (v: ReplayVerdict) => RESULT_LABEL[v];
 
 export function tickSummary(r: ReplayRowView): string {
   const amount = r.amount !== undefined ? `, ${valueWords(r.amount, r.amountField ?? 'Amount')}` : '';
-  return `${r.key}, ${shortDate(`${r.date}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${readableReason(r.reason)}`;
+  return `${r.key}, ${shortDate(`${stripDate(r)}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${readableReason(r.reason)}`;
 }
 
 function TickMark({ outcome, x, w, pitch }: { outcome: Outcome; x: number; w: number; pitch: number }) {
@@ -82,7 +82,7 @@ function Tooltip({ tick, left, top }: { tick: StripTick; left: number; top: numb
     <div className="rb-strip-tip" style={{ left, top }} aria-hidden="true">
       <p className="rb-strip-tip-head">
         <strong>{r.key}</strong>
-        <span className="rb-subtle"> · {shortDate(`${r.date}T12:00:00Z`)}</span>
+        <span className="rb-subtle"> · {shortDate(`${stripDate(r)}T12:00:00Z`)}</span>
       </p>
       <p className="rb-strip-tip-line">
         {[r.amount !== undefined ? valueWords(r.amount, r.amountField ?? 'Amount') : null, plan ? `${plan.field} ${plan.value}` : null]
@@ -213,7 +213,7 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label }: { rows: Re
         {tick && <Tooltip tick={tick} left={tipLeft} top={tipTop} />}
       </div>
       <p id={hintId} className="rb-visually-hidden">
-        One mark per request, by request date. Use the left and right arrow keys to read each request. The tabs below list them all.
+        One mark per request, on the day it went through the transition. Use the left and right arrow keys to read each request. The tabs below list them all.
       </p>
       {/* read out for keyboard moves only; hovering is visual (the tooltip) and would flood a screen reader */}
       <p className="rb-visually-hidden" aria-live="polite">

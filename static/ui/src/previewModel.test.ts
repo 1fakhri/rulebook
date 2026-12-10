@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FEEDBACK_MAX, commentCounter, runKey, windowChange,
-  TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf,
+  TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf, stripDate,
   progressText,
 } from './previewModel';
 import type { ReplayRowView, ReplayView, RuleView } from './types';
@@ -134,6 +134,16 @@ describe('impact preview model', () => {
     expect(s.days).toBe(Math.round((Date.parse(END.slice(0, 10)) - Date.parse('2026-10-20')) / 86_400_000) + 1);
     expect(s.ticks[0].row.key).toBe('RFS-1');
     expect(s.ticks[0].day).toBe(0);
+  });
+
+  it('places a past request on the day it went through the transition: the axis is the window, not the request dates', () => {
+    const paid = rows.slice(0, 10).map((r, i) => ({ ...r, open: false, date: '2026-10-20', transitionAt: `${START.slice(0, 10)}T10:00:00.000Z`, key: `RFS-${i + 1}` }));
+    const s = layoutStrip(paid, START, END, 1300);
+    expect(s.days).toBe(Math.round((Date.parse(END.slice(0, 10)) - Date.parse(START.slice(0, 10))) / 86_400_000) + 1);
+    expect(s.ticks.every((t) => t.day === 0)).toBe(true);
+    expect(stripDate(paid[0])).toBe(START.slice(0, 10));
+    expect(stripDate({ ...paid[0], transitionAt: undefined })).toBe('2026-10-20');
+    expect(stripDate({ ...paid[0], open: true })).toBe('2026-10-20');
   });
 
   it('thins the ticks only when 4 lines cannot hold the window', () => {
