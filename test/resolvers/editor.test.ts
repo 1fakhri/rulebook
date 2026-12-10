@@ -24,7 +24,7 @@ const CONTEXT = { accountId: LEAD, installContext: 'ari:cloud:confluence::site/1
 
 const FIELDS: FieldCatalog = [
   { id: 'customfield_amount', name: 'Amount', type: 'number' },
-  { id: 'customfield_tier', name: 'Customer tier', type: 'option' },
+  { id: 'customfield_tier', name: 'Customer tier', type: 'option', options: ['Standard', 'Enterprise'] },
 ];
 const TRANSITIONS: TransitionCatalog = [
   { id: '31', name: 'Pay refund', toStatusId: '10003' },
@@ -372,6 +372,21 @@ describe('updateRule', () => {
     opts.admin = false;
     await expect(updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch }, CONTEXT, deps)).rejects.toThrow(AuthzError);
     expect((await repo.listRules((await policyOf()).id))[0].requirement.group).toBe('Finance');
+  });
+
+  it('H1 round 2: an edited text value must come from the cited sentence or the field options (inline error, nothing saved)', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed();
+    const [draft] = await repo.listRules((await policyOf()).id);
+    const res = await editorResolver(updateRule, () => deps)({
+      payload: { pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions: [{ fieldId: 'customfield_tier', op: '=', value: 'Platinum VIP' }] } },
+      context: CONTEXT,
+    });
+    expect(res).toMatchObject({ ok: false, fieldErrors: [{ path: 'exceptions.0.value', message: 'value not in the sentence' }] });
+    expect((await repo.listRules((await policyOf()).id))[0].exceptions[0].value).toBe('Enterprise');
+    // an option of the field passes
+    const ok = await updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions: [{ fieldId: 'customfield_tier', op: '=', value: 'Standard' }] } }, CONTEXT, deps);
+    expect(ok.exceptions[0]).toMatchObject({ value: 'Standard' });
   });
 
   it("refuses another policy's rule (no IDOR through the page id)", async () => {

@@ -46,6 +46,14 @@ export function sentenceId(text: string): string {
 }
 
 /**
+ * THE normaliser for comparing agent or editor text with page text (security gate 2 H1): whitespace runs collapsed, the
+ * ends trimmed, case folded. Used by the needsHuman quote check and the condition value check alike.
+ */
+export function normalizeText(s: string): string {
+  return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
  * THE definition of "the same text" (security gate 2 §7), used by preview reuse, staging and activation alike: the
  * same sentences in the same order. A sentence is its id (a hash of its normalised text: case, whitespace and a final
  * period aside), so moving a sentence makes a different text.

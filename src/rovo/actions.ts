@@ -1,7 +1,7 @@
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
 import { UNKNOWN_SENTENCE_MESSAGE, buildRule, quote, type Catalogs } from '../rules/builder';
-import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
+import { PolicyTooLargeError, normalizeText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
 import { AuthzError, callerFrom, type Caller } from '../security/authz';
@@ -282,8 +282,8 @@ export function parseNeedsHuman(raw: unknown): AgentNeedsHuman[] {
   return out;
 }
 
-/** "The same text" for a quote: whitespace runs collapsed and the ends trimmed; nothing else changes. */
-const sameQuote = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+/** "The same text" for a quote: the shared normaliser (whitespace and case), the one the value check uses too. */
+const sameQuote = (a: string, b: string) => normalizeText(a) === normalizeText(b);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -385,7 +385,8 @@ export async function saveDraftVersion(
   const rules: Rule[] = [];
   const needsHuman = [...drafted.needsHuman];
   drafted.candidates.forEach((c, i) => {
-    const built = buildRule(c, i + 1, cat, { policyId, version, projectKey });
+    // The agent's string values must come from the cited sentence or the field's options (security gate 2 H1).
+    const built = buildRule(c, i + 1, cat, { policyId, version, projectKey }, { valuesFromSentence: source === 'rovo' });
     if (built.rule) rules.push(built.rule);
     else needsHuman.push(built.summary);
   });

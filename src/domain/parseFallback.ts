@@ -1,7 +1,8 @@
 import type { Condition, Rule } from './rules';
 import type { Sentence } from './sentences';
 
-export type FieldCatalog = { id: string; name: string; type: 'number' | 'option' | 'text' }[];
+/** `options`: the field's allowed values, when the catalog knows them (a condition value may be one of them). */
+export type FieldCatalog = { id: string; name: string; type: 'number' | 'option' | 'text'; options?: string[] }[];
 export type TransitionCatalog = { id: string; name: string; toStatusId: string }[];
 export type ParsedRule = Omit<Rule, 'id' | 'policyId' | 'version' | 'status'>;
 export type ParseResult = { rule?: ParsedRule; needsHuman?: string };

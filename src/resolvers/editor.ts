@@ -428,7 +428,8 @@ export async function updateRule(input: Input, context: unknown, deps: EditorDep
       deps.getFields(), deps.getTransitions(o.policy.projectKey), deps.getIssueTypes(o.policy.projectKey), deps.getGroups(),
     ]);
     const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
-    return buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id });
+    // Edited string values follow the same rule as the agent's (security gate 2 H1): from the sentence or the options.
+    return buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id }, { valuesFromSentence: true });
   });
   if (!built.rule) throw new RuleEditError(built.problems);
   if (!(await deps.repo.writeDraft(built.rule))) throw new EditorInputError(CHANGED_MEANWHILE);

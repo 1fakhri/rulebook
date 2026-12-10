@@ -1,6 +1,6 @@
 import type { FieldCatalog, ParsedRule, TransitionCatalog } from '../domain/parseFallback';
 import { RuleSchema, type Condition, type Rule } from '../domain/rules';
-import type { Sentence } from '../domain/sentences';
+import { normalizeText, type Sentence } from '../domain/sentences';
 import { newId } from '../store/repo';
 
 /**
@@ -39,19 +39,42 @@ export type Built =
   | { rule: Rule; problems?: undefined; summary?: undefined }
   | { rule?: undefined; problems: BuildProblem[]; summary: string };
 export type BuildBase = { policyId: string; version: number; projectKey: string; id?: string };
+/**
+ * `valuesFromSentence` (the Rovo agent's drafts and the editor's edits; security gate 2 H1): every string condition
+ * value must be one of the field's catalog options, or appear in a cited sentence (normalizeText, the needsHuman quote
+ * check's normaliser); at most MAX_VALUE_CHARS code points each and MAX_IN_VALUES in a list. Otherwise the candidate
+ * needs a human ("value not in the sentence"), and no value is stored.
+ */
+export type BuildOptions = { valuesFromSentence?: boolean };
+export const MAX_VALUE_CHARS = 100;
+export const MAX_IN_VALUES = 20;
+export const VALUE_NOT_IN_SENTENCE = 'value not in the sentence';
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 export const quote = (s: string) => `"${s.length > 300 ? `${s.slice(0, 297)}...` : s}"`;
 
 /** One candidate (a drafted or edited rule, untrusted) -> a full draft Rule, or its problems. */
-export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase): Built {
+export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase, opts: BuildOptions = {}): Built {
   const fail = (path: string, message: string, summary = message): Built => ({ problems: [{ path, message }], summary });
   if (!isObj(c)) return fail('rule', `Rule ${n} is not a rule object.`);
   const ids: unknown[] = Array.isArray(c.sentenceIds) ? c.sentenceIds : [];
   if (ids.length === 0) return fail('sentenceIds', `Rule ${n} doesn't cite a sentence from the page.`);
   if (!ids.every((id) => typeof id === 'string' && cat.sentences.has(id))) return fail('sentenceIds', UNKNOWN_SENTENCE_MESSAGE);
   const sentenceIds = [...new Set(ids as string[])];
+  const cited = sentenceIds.map((id) => normalizeText(cat.sentences.get(id)!.text));
+  /** Why a condition value can't be used (no value text in the message), or null. */
+  const valueProblem = (value: unknown, field: Catalogs['fields'][number]): string | null => {
+    if (Array.isArray(value) && value.length > MAX_IN_VALUES) return `a list has more than ${MAX_IN_VALUES} values`;
+    const options = new Set((field.options ?? []).map(normalizeText));
+    for (const v of Array.isArray(value) ? value : [value]) {
+      if (typeof v !== 'string') continue; // numbers are the evaluator's own; anything else fails the schema
+      if ([...v].length > MAX_VALUE_CHARS) return `a value is longer than ${MAX_VALUE_CHARS} characters`;
+      const t = normalizeText(v);
+      if (!t || !(options.has(t) || cited.some((s) => s.includes(t)))) return VALUE_NOT_IN_SENTENCE;
+    }
+    return null;
+  };
   const label = quote(cat.sentences.get(sentenceIds[0])!.text);
   const problems: BuildProblem[] = [];
   const safe: string[] = [];
@@ -99,6 +122,13 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase)
       if (NUMERIC_OPS.includes(raw.op) && field.type !== 'number') {
         problem(`${what}.${i}.op`, `${field.name} is not a number field, so "${raw.op}" can't be used`);
         return;
+      }
+      if (opts.valuesFromSentence) {
+        const bad = valueProblem(raw.value, field);
+        if (bad) {
+          problem(`${what}.${i}.value`, bad);
+          return;
+        }
       }
       out.push({ fieldId: field.id, fieldName: field.name, op: raw.op, value: raw.value } as Condition);
     });
