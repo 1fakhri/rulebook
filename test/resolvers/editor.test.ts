@@ -93,7 +93,7 @@ function setup(initial: Opts = {}) {
     listAdminProjects: async () => [{ key: 'PAY', name: 'Payments' }],
   };
   /** Seeds a Rovo draft for a page (as the lead, with full rights), then restores the options. */
-  const seed = async (rules: unknown[] = [candidate()], pageId = PAGE_ID, needsHuman?: string[]) => {
+  const seed = async (rules: unknown[] = [candidate()], pageId = PAGE_ID, needsHuman?: unknown[]) => {
     const saved = { ...opts };
     Object.assign(opts, { canEdit: true, admin: true });
     const out = await saveDraftRules(
@@ -217,7 +217,7 @@ describe('getPolicyState', () => {
 
   it('drafts grouped by status with citations, needsHuman, server-side coverage and catalogs for an admin', async () => {
     const { deps, seed } = setup();
-    await seed([candidate()], PAGE_ID, ['"Use judgment on goodwill refunds." relies on judgment.']);
+    await seed([candidate()], PAGE_ID, [{ sentenceId: SENTENCES[2].id, quote: SENTENCES[2].text, reason: 'relies on judgment' }]);
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
     expect(s.policy).toMatchObject({ projectKey: 'PAY', latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo' });
     expect(s.rules.draft).toHaveLength(1);
