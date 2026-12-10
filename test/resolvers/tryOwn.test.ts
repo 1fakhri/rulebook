@@ -288,8 +288,8 @@ describe('createPolicyFromSentence', () => {
     expect(again.saved).toBe(1);
   });
 
-  it('the same sentence, project and space again (a reload): opens the earlier page, creates nothing', async () => {
-    const { deps, created } = setup();
+  it('the same sentence, project and space again (a reload): opens the caller\'s earlier page, creates nothing', async () => {
+    const { deps, created, repo } = setup();
     const first = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
     const again = await createPolicyFromSentence(input(`  ${TRY_EXAMPLE} `, { spaceId: '200' }), CONTEXT, deps);
     expect(created).toHaveLength(1);
@@ -297,9 +297,19 @@ describe('createPolicyFromSentence', () => {
     // Another sentence still gets its own page; an earlier page the caller can no longer view doesn't count.
     await createPolicyFromSentence(input('Refunds over $900 require Finance approval before Pay refund.', { spaceId: '200' }), CONTEXT, deps);
     expect(created).toHaveLength(2);
+    // Another admin pasting the same sentence into the same space gets a page of their own.
+    const other = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), { accountId: 'acc-other-admin' }, deps);
+    expect(created).toHaveLength(3);
+    expect(other.existing).toBeUndefined();
+    expect(other.pageId).not.toBe(first.pageId);
+    expect((await repo.getPolicyByPage(other.pageId))?.ownerAccountId).toBe('acc-other-admin');
+    // ...and their own retry then opens their page, not the first admin's.
+    const otherAgain = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), { accountId: 'acc-other-admin' }, deps);
+    expect(otherAgain).toMatchObject({ pageId: other.pageId, existing: true });
+    expect(created).toHaveLength(3);
     deps.canViewPage = async () => false;
     const hidden = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps).catch((e: Error) => e);
-    expect(created.length).toBeGreaterThanOrEqual(2);
+    expect(created.length).toBeGreaterThanOrEqual(3);
     expect((hidden as { existing?: true }).existing).toBeUndefined();
   });
 

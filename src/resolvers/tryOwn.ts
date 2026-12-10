@@ -288,14 +288,16 @@ async function createTitled(deps: TryDeps, spaceId: string, projectName: string,
 const TRY_TITLE = /^Policy: .+ \(Rulebook\)(?: \d+)?$/;
 
 /**
- * A page Try your own made earlier for this sentence, project and space (from Rulebook's own policy records: a
- * Rulebook-titled page linked to the project whose drafted text is exactly this one sentence) that the caller can still
- * view. A reload or a retry then opens it instead of creating "… (Rulebook) 2".
+ * A page the caller made earlier with Try your own for this sentence, project and space (from Rulebook's own policy
+ * records: a Rulebook-titled page the caller owns, linked to the project, whose drafted text is exactly this one
+ * sentence) that the caller can still view. Another person's page never counts: they get their own. A reload or a retry then opens it instead of creating "… (Rulebook) 2".
  */
-async function earlierPage(deps: TryDeps, projectKey: string, spaceKey: string, sentence: string): Promise<TryCreated | null> {
+async function earlierPage(deps: TryDeps, ownerAccountId: string, projectKey: string, spaceKey: string, sentence: string): Promise<TryCreated | null> {
   if (!spaceKey) return null;
   const want = plainSentence(sentence);
-  const candidates = (await deps.repo.listPolicies(50)).filter((p) => p.projectKey === projectKey && p.spaceKey === spaceKey && TRY_TITLE.test(p.title));
+  const candidates = (await deps.repo.listPolicies(50)).filter(
+    (p) => p.ownerAccountId === ownerAccountId && p.projectKey === projectKey && p.spaceKey === spaceKey && TRY_TITLE.test(p.title),
+  );
   for (const p of candidates) {
     const first = await deps.repo.getVersion(p.id, 1);
     const texts = asSentences(first?.sentences ?? []).map((x) => plainSentence(x.text));
@@ -323,7 +325,7 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
     if (!built.rule) throw new EditorInputError(NEEDS_HUMAN_CREATE);
 
     const spaceKey = await deps.getSpaceKey(spaceId).catch(() => '');
-    const before = await earlierPage(deps, c.projectKey, spaceKey, draft.sentence.text);
+    const before = await earlierPage(deps, c.caller.accountId, c.projectKey, spaceKey, draft.sentence.text);
     if (before) return before;
     const projectName = await deps.getProjectName(c.projectKey);
     const page = await createTitled(deps, spaceId, projectName, sentenceStorage(draft.sentence.text));
