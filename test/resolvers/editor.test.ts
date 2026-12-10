@@ -338,6 +338,24 @@ describe('updateRule', () => {
     expect(!res.ok && res.fieldErrors?.[0].path).toBe('exceptions.0.op');
   });
 
+  it('L7: one read point is reserved before the catalog reads; over the limit nothing is read or written', async () => {
+    const { deps, seed, repo, policyOf, order } = setup();
+    await seed();
+    const [draft] = await repo.listRules((await policyOf()).id);
+    const reads: string[] = [];
+    deps.getTransitions = async () => (reads.push('transitions'), TRANSITIONS);
+    deps.getFields = async () => (order.push('fields'), FIELDS);
+    await updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { requirement: { minCount: 2 } } }, CONTEXT, deps);
+    expect(order.indexOf('guarded:read')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('guarded:read')).toBeLessThan(order.indexOf('fields'));
+    reads.length = 0;
+    deps.guarded = async () => { throw new LimitError(); };
+    const writes = vi.spyOn(repo, 'writeDraft');
+    await expect(updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { requirement: { minCount: 3 } } }, CONTEXT, deps)).rejects.toThrow(LimitError);
+    expect(reads).toEqual([]);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("refuses when the caller can't edit the page, before reading any rule", async () => {
     const { deps, seed, repo, policyOf, opts, order } = setup();
     await seed();

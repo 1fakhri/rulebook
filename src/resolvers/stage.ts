@@ -4,6 +4,7 @@ import { storedOpenAffected, type ReplayInput, type StoredReplayResult } from '.
 import { readPage, type Input } from '../rovo/actions';
 import { buildRule, candidateOf, type Catalogs } from '../rules/builder';
 import { AuthzError, callerFrom } from '../security/authz';
+import { charged } from '../security/limits';
 import { DEFAULT_REPLAY_RETENTION_DAYS, StoreError, newId } from '../store/repo';
 import { settlePublished, type ActivationDeps } from '../triggers/pageUpdated';
 import { EditorInputError, asSentences, nextVersionOf, ownedPolicy, stripMeta, type EditorDeps } from './editor';
@@ -76,29 +77,31 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
   for (const d of matchSentences(base, draft)) if (d.kind === 'changed' && d.prevId && d.nextId) renamed.set(d.prevId, d.nextId);
 
   const projectKey = o.policy.projectKey;
-  const [fields, transitions, issueTypes, groups] = await Promise.all([
-    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
-  ]);
-  const cat: Catalogs = { sentences: new Map(draft.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
-  const version = nextVersionOf(o.latest, activeVersion);
-  const rules: Rule[] = [];
-  ri.newRules.forEach((r, i) => {
-    const sentenceIds = r.sentenceIds.map((id) => (draftIds.has(id) ? id : renamed.get(id) ?? id));
-    const built = buildRule(candidateOf({ ...r, sentenceIds }), i + 1, cat, { policyId: o.policy.id, version, projectKey, id: r.id });
-    if (!built.rule) throw new EditorInputError(STAGE_CATALOG_CHANGED, 'PREVIEW_AGAIN');
-    rules.push(built.rule);
-  });
-  if (rules.length === 0) throw new EditorInputError(STAGE_NOTHING);
+  const newRules = ri.newRules;
   const oldIds = new Set(ri.oldRules.map((r) => r.id));
-  const changedRuleIds = rules.filter((r) => !oldIds.has(r.id)).map((r) => r.id);
-  const result = replay.result as Partial<StoredReplayResult> | undefined;
-  const openAffected = storedOpenAffected(result);
+  const version = nextVersionOf(o.latest, activeVersion);
   const notPreviewed = Array.isArray(ri.notPreviewed) ? ri.notPreviewed : [];
-
-  // The published page as it is now (as the caller): later publishes are compared with this version.
-  const { page, sentences: published } = await readPage(deps, o.pageId);
+  const openAffected = storedOpenAffected(replay.result as Partial<StoredReplayResult> | undefined);
   const stagingId = newId();
-  const staged = await deps.guarded<number>({ user: caller.accountId }, 'draft', async () => {
+
+  /** Rebuilds the previewed rules against today's catalogs, reads the published page, then writes the staged set. */
+  const stage = async () => {
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+    ]);
+    const cat: Catalogs = { sentences: new Map(draft.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+    const rules: Rule[] = [];
+    newRules.forEach((r, i) => {
+      const sentenceIds = r.sentenceIds.map((id) => (draftIds.has(id) ? id : renamed.get(id) ?? id));
+      const built = buildRule(candidateOf({ ...r, sentenceIds }), i + 1, cat, { policyId: o.policy.id, version, projectKey, id: r.id });
+      if (!built.rule) throw new EditorInputError(STAGE_CATALOG_CHANGED, 'PREVIEW_AGAIN');
+      rules.push(built.rule);
+    });
+    if (rules.length === 0) throw new EditorInputError(STAGE_NOTHING);
+    const changedRuleIds = rules.filter((r) => !oldIds.has(r.id)).map((r) => r.id);
+
+    // The published page as it is now (as the caller): later publishes are compared with this version.
+    const { page, sentences: published } = await readPage(deps, o.pageId);
     // Additive writes first. createVersion is a plain insert, so a second staging racing for the same version number
     // fails here, before anything destructive; an earlier staged set is retired only once the new one is complete.
     try {
@@ -110,10 +113,10 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
       if (e instanceof StoreError && e.code === 'DUPLICATE') throw new EditorInputError(STAGE_RACED, 'PREVIEW_AGAIN');
       throw e;
     }
-    let n = 0;
+    let staged = 0;
     try {
       await deps.repo.saveRules(rules, { createdBy: caller.accountId });
-      n = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
+      staged = await deps.repo.stageRules(o.policy.id, version, rules.map((r) => r.id), caller.accountId);
       await deps.repo.createStaging({
         id: stagingId, policyId: o.policy.id, version, replayId, stagedBy: caller.accountId, stagedAt: now.toISOString(),
         basePageVersion: page.version.number, expected: textKey(draft), openAffected, changedRuleIds, notPreviewed, status: 'staged',
@@ -126,9 +129,10 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     // Re-staging replaces an earlier staged set (everything but the new one).
     await deps.repo.retireStagedRules(o.policy.id, version);
     await deps.repo.supersedeStagings(o.policy.id, stagingId);
-    return n;
-  });
-  if (typeof staged !== 'number') throw new EditorInputError(STAGE_NOTHING); // never REFUSED here; keeps the type honest
+    return { staged, page, published };
+  };
+  // One 'draft' point, reserved before the catalog and page reads (security gate 2 L7). It never refuses before them.
+  const { staged, page, published } = await charged(deps.guarded, { user: caller.accountId }, 'draft', stage);
 
   const out: StageResult = { version, staged, notPreviewed: notPreviewed.length, openAffected: openAffected.length };
   // The page may already say exactly this (published before previewing): it goes live now, and the open requests are

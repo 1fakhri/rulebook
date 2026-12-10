@@ -17,6 +17,7 @@ import { policyStorage } from '../../src/sample/policy';
 import { AuthzError } from '../../src/security/authz';
 import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
+import { windowStartIso } from '../../src/store/repo';
 
 const NOW = '2026-12-07T10:00:00.000Z';
 const LEAD = 'acc-lead';
@@ -119,12 +120,33 @@ async function setup(initial: Opts = {}) {
 }
 
 describe('startReplay', () => {
+  it('L7: a caller over the replay limit is refused before any catalog or count read as the app', async () => {
+    const { deps, order } = await setup();
+    const reads: string[] = [];
+    deps.getTransitions = async () => (reads.push('transitions'), []);
+    deps.countIssues = vi.fn(async () => (reads.push('count'), 0));
+    deps.guarded = async () => { order.push('guarded:replay'); throw new LimitError(); };
+    await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(LimitError);
+    expect(reads).toEqual([]);
+  });
+
+  it('L7: repeated windows refused as too wide never use up the replay limit', async () => {
+    const { deps, order } = await setup({ count: 1001, open: 0 });
+    const { LIMITS } = await import('../../src/security/limits');
+    for (let i = 0; i <= LIMITS.replay.buckets[0].limit; i++) {
+      await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(NARROW_WINDOW);
+    }
+    expect(order.filter((o) => o === 'guarded:replay').length).toBe(LIMITS.replay.buckets[0].limit + 1);
+  });
+
   it('rejects windows over 1000', async () => {
     const { repo, deps, order } = await setup({ count: 1001, open: 0 });
     await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps)).rejects.toThrow(NARROW_WINDOW);
     expect(NARROW_WINDOW).toBe('Narrow the window (limit 1,000 requests).');
-    expect(order).not.toContain('guarded:replay'); // refused before the limiter: nothing reserved
+    // security gate 2 L7: reserved before the counts (reads as the app), refunded on this refusal before the run
+    expect(order.indexOf('guarded:replay')).toBeLessThan(order.indexOf('count'));
     expect(order).not.toContain('push');
+    expect(await repo.reserveLimit(`replay:user:${LEAD}`, windowStartIso(new Date(NOW), 3600))).toBe(1);
     // a window of exactly 1000 is fine
     const ok = await setup({ count: 1000, open: 0 });
     await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, ok.deps)).resolves.toMatchObject({ expected: 1000 });
@@ -134,7 +156,7 @@ describe('startReplay', () => {
   it('previews the page draft: checks, counts, reserves, stores the rule sets and pushes one event', async () => {
     const { repo, deps, order, pushed } = await setup();
     const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, deps);
-    expect(order).toEqual(['editPage', 'projectAdmin', 'count', 'count', 'count', 'guarded:replay', 'push']);
+    expect(order).toEqual(['editPage', 'projectAdmin', 'guarded:replay', 'count', 'count', 'count', 'push']); // reserve first (L7)
     expect(pushed).toEqual([out.replayId]);
     expect(out).toMatchObject({ expected: 145, windowDays: 30, windowEnd: NOW, windowStart: '2026-11-07T10:00:00.000Z' });
     expect(out.sentences).toEqual([
@@ -161,11 +183,12 @@ describe('startReplay', () => {
     expect(input.fields.map((f) => f.id)).toEqual(['customfield_20001', 'customfield_20002']);
   });
 
-  it('refuses more than 1,000 open requests before the limiter, and notes older open requests only when there are some', async () => {
+  it('refuses more than 1,000 open requests with the point refunded, and notes older open requests only when there are some', async () => {
     const many = await setup({ open: 1001 });
     await expect(startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, many.deps)).rejects.toThrow(TOO_MANY_OPEN);
     expect(TOO_MANY_OPEN).toBe('Too many open requests to preview (limit 1,000).');
-    expect(many.order).not.toContain('guarded:replay');
+    expect(many.order).toContain('guarded:replay');
+    expect(await many.repo.reserveLimit(`replay:user:${LEAD}`, windowStartIso(new Date(NOW), 3600))).toBe(1); // refunded
     const older = await setup({ older: 3 });
     const out = await startReplay({ pageId: PAGE_ID, draft: true }, CONTEXT, older.deps);
     expect(out.notes).toEqual([OLDER_OPEN_NOTE]);

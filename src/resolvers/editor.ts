@@ -412,11 +412,14 @@ export async function updateRule(input: Input, context: unknown, deps: EditorDep
   const candidate = applyPatch(rule, input?.patch);
   const version = await deps.repo.getVersion(o.policy.id, rule.version);
   const sentences = asSentences(version?.sentences ?? []);
-  const [fields, transitions, issueTypes, groups] = await Promise.all([
-    deps.getFields(), deps.getTransitions(o.policy.projectKey), deps.getIssueTypes(o.policy.projectKey), deps.getGroups(),
-  ]);
-  const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
-  const built = buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id });
+  // One 'read' point, reserved before the catalog reads as the app (security gate 2 L7).
+  const built = await charged(deps.guarded, { user: o.caller.accountId }, 'read', async () => {
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(o.policy.projectKey), deps.getIssueTypes(o.policy.projectKey), deps.getGroups(),
+    ]);
+    const cat: BuildCatalogs = { sentences: new Map(sentences.map((s) => [s.id, s])), fields, transitions, issueTypes, groups };
+    return buildRule(candidate, 1, cat, { policyId: o.policy.id, version: rule.version, projectKey: o.policy.projectKey, id: rule.id });
+  });
   if (!built.rule) throw new RuleEditError(built.problems);
   if (!(await deps.repo.writeDraft(built.rule))) throw new EditorInputError(CHANGED_MEANWHILE);
   const byId = new Map(sentences.map((s) => [s.id, s]));

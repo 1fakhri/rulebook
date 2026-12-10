@@ -24,8 +24,9 @@ import type { ReplayFailure, ReplayRowView, ReplayRuleWords, ReplayView, StartRe
  *
  * startReplay: caller from the context; page editor + admin of the policy's linked project (ownedPolicy); the text
  * (the page draft, the published page, or proposedText) and the rule diff (ruling R2, src/rules/replayPlan.ts); the
- * window counted by JQL, refused over 1,000 BEFORE the limiter; then guarded('replay') around storing the replay and
- * pushing one queue event. A push the queue refuses refunds the limiter (nothing costly ran).
+ * reuse of the caller's identical recent preview (free); then guarded('replay') reserved BEFORE the catalog and count
+ * reads as the app (security gate 2 L7): a window refused over 1,000 (NARROW_WINDOW, TOO_MANY_OPEN) or a push the
+ * queue refuses is refunded (the replay run, the costly step, never started).
  *
  * getReplay: only the replay's creator (R3), while they can still view the policy page, for 14 days; a run silent for
  * 16 minutes reads as failed; rows filtered at read time to the issues the caller can view, one JQL
@@ -144,41 +145,51 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
   if (reused) return reused;
   const base = activeVersion ? asSentences((await deps.repo.getVersion(o.policy.id, activeVersion))?.sentences ?? []) : [];
   const projectKey = o.policy.projectKey;
-  const [fields, transitions, issueTypes, groups] = await Promise.all([
-    deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
-  ]);
-  const plan = planReplayRules(active, base, sentences, { fields, transitions, issueTypes, groups }, {
-    policyId: o.policy.id, version: nextVersionOf(o.latest, activeVersion), projectKey,
-  });
-  if (plan.oldRules.length === 0 && plan.newRules.length === 0) throw new EditorInputError(NOTHING_TO_PREVIEW);
-
-  // Past and open requests, each counted BEFORE the limiter: a refused window costs the caller nothing.
-  const end = deps.now();
-  const windowEnd = end.toISOString();
-  const windowStart = new Date(end.getTime() - windowDays * 86_400_000).toISOString();
-  const openSince = new Date(end.getTime() - OPEN_DAYS * 86_400_000).toISOString();
-  const statuses = [...new Set([...plan.oldRules, ...plan.newRules].map((r) => r.scope.toStatusId))];
-  const past = await deps.countIssues(pastJql(projectKey, statuses, windowStart));
-  if (past > MAX_REPLAY_ISSUES) throw new EditorInputError(NARROW_WINDOW, 'NARROW_WINDOW');
-  const open = await deps.countIssues(openJql(projectKey, statuses, openSince));
-  if (open > MAX_REPLAY_ISSUES) throw new EditorInputError(TOO_MANY_OPEN, 'TOO_MANY_OPEN');
-  // Only say older open requests were skipped when there are some (one cheap count; best-effort).
-  const older = await deps.countIssues(olderOpenJql(projectKey, statuses, openSince)).catch(() => 0);
-  const notes = older > 0 ? [OLDER_OPEN_NOTE] : [];
-  const expected = past + open;
-  const jql = windowJql(projectKey, statuses, windowStart, openSince);
-  const requestDateFieldId = await deps.getDateFieldId(REQUEST_DATE_FIELD).catch(() => undefined);
-
-  const replayInput: ReplayInput = {
-    v: 1, projectKey, jql, expected, windowDays, windowStart, windowEnd, openSince, notes,
-    oldRules: plan.oldRules, newRules: plan.newRules,
-    fields: fieldsUsed([...plan.newRules, ...plan.oldRules], fields),
-    ...(requestDateFieldId ? { requestDateFieldId } : {}),
-    sentences: plan.sentences, notPreviewed: plan.notPreviewed,
-    draftSentences: sentences.map((x) => ({ id: x.id, index: x.index, text: x.text })),
-  };
   const replayId = newId();
-  const started = await deps.guarded<string>({ user: o.caller.accountId }, 'replay', async () => {
+  // Reserve first (security gate 2 L7): one 'replay' point before the catalogs and the counts (reads as the app). A
+  // window refused for its size (NARROW_WINDOW, TOO_MANY_OPEN) or a push the queue refuses is refunded: the costly
+  // step (the replay run) never started.
+  const refusal: { e?: Error } = {};
+  const out = await deps.guarded<StartReplayResult>({ user: o.caller.accountId }, 'replay', async () => {
+    const [fields, transitions, issueTypes, groups] = await Promise.all([
+      deps.getFields(), deps.getTransitions(projectKey), deps.getIssueTypes(projectKey), deps.getGroups(),
+    ]);
+    const plan = planReplayRules(active, base, sentences, { fields, transitions, issueTypes, groups }, {
+      policyId: o.policy.id, version: nextVersionOf(o.latest, activeVersion), projectKey,
+    });
+    if (plan.oldRules.length === 0 && plan.newRules.length === 0) throw new EditorInputError(NOTHING_TO_PREVIEW);
+
+    // Past and open requests, each counted before anything is stored or pushed.
+    const end = deps.now();
+    const windowEnd = end.toISOString();
+    const windowStart = new Date(end.getTime() - windowDays * 86_400_000).toISOString();
+    const openSince = new Date(end.getTime() - OPEN_DAYS * 86_400_000).toISOString();
+    const statuses = [...new Set([...plan.oldRules, ...plan.newRules].map((r) => r.scope.toStatusId))];
+    const past = await deps.countIssues(pastJql(projectKey, statuses, windowStart));
+    if (past > MAX_REPLAY_ISSUES) {
+      refusal.e = new EditorInputError(NARROW_WINDOW, 'NARROW_WINDOW');
+      return REFUSED;
+    }
+    const open = await deps.countIssues(openJql(projectKey, statuses, openSince));
+    if (open > MAX_REPLAY_ISSUES) {
+      refusal.e = new EditorInputError(TOO_MANY_OPEN, 'TOO_MANY_OPEN');
+      return REFUSED;
+    }
+    // Only say older open requests were skipped when there are some (one cheap count; best-effort).
+    const older = await deps.countIssues(olderOpenJql(projectKey, statuses, openSince)).catch(() => 0);
+    const notes = older > 0 ? [OLDER_OPEN_NOTE] : [];
+    const expected = past + open;
+    const jql = windowJql(projectKey, statuses, windowStart, openSince);
+    const requestDateFieldId = await deps.getDateFieldId(REQUEST_DATE_FIELD).catch(() => undefined);
+
+    const replayInput: ReplayInput = {
+      v: 1, projectKey, jql, expected, windowDays, windowStart, windowEnd, openSince, notes,
+      oldRules: plan.oldRules, newRules: plan.newRules,
+      fields: fieldsUsed([...plan.newRules, ...plan.oldRules], fields),
+      ...(requestDateFieldId ? { requestDateFieldId } : {}),
+      sentences: plan.sentences, notPreviewed: plan.notPreviewed,
+      draftSentences: sentences.map((x) => ({ id: x.id, index: x.index, text: x.text })),
+    };
     await deps.repo.purgeReplays().catch(() => 0);
     await deps.repo.createReplay({
       id: replayId, policyId: o.policy.id, fromVersion: activeVersion ?? 0, draftHash: ruleHash(plan.newRules),
@@ -190,12 +201,13 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
       // The queue refused the event: nothing ran, so the attempt is refunded.
       console.error(`replay push refused (${queueErrorText(e)})`);
       await deps.repo.updateReplay(replayId, { status: 'failed', result: { rows: [], failed: [], partial: false, processed: 0, elapsedMs: 0, error: START_FAILED } }).catch(() => {});
+      refusal.e = new EditorInputError(START_FAILED);
       return REFUSED;
     }
-    return replayId;
+    return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed, notes };
   });
-  if (started === REFUSED) throw new EditorInputError(START_FAILED);
-  return { replayId, expected, windowDays, windowStart, windowEnd, sentences: plan.sentences, notPreviewed: plan.notPreviewed, notes };
+  if (out === REFUSED) throw refusal.e ?? new EditorInputError(START_FAILED);
+  return out;
 }
 
 /** The keys the caller can view: one check per 50 keys, a few at a time. A failing check hides its keys (fail closed). */

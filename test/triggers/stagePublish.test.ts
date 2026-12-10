@@ -12,7 +12,7 @@ import { STAGE_ALREADY, STAGE_NOT_DONE, STAGE_RACED, STAGE_RULES_CHANGED, UNSTAG
 import { buildRule } from '../../src/rules/builder';
 import { policyStorage } from '../../src/sample/policy';
 import { AuthzError } from '../../src/security/authz';
-import { createLimiter } from '../../src/security/limits';
+import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { onPageUpdated, runFlags, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
 import { dailyPurge } from '../../src/triggers/purge';
@@ -251,6 +251,19 @@ describe('stage and activate on publish', () => {
     expect(await t.preview()).toBe(first);
     await stageChange({ replayId: first }, CONTEXT, t.deps);
     expect(await t.publish(t.site.draft)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+
+  it('L7: stageChange reserves its draft point before the catalog and page reads; over the limit nothing is read or staged', async () => {
+    const t = await setup();
+    const replayId = await t.preview();
+    const reads: string[] = [];
+    t.deps.getTransitions = async () => (reads.push('transitions'), TRANSITIONS);
+    t.deps.getPage = async () => { reads.push('page'); throw new Error('not reached'); };
+    t.deps.guarded = async () => { throw new LimitError(); };
+    await expect(stageChange({ replayId }, CONTEXT, t.deps)).rejects.toThrow(LimitError);
+    expect(reads).toEqual([]);
+    expect(await t.versions()).toEqual({ active: [1], staged: [] });
+    expect(await t.repo.latestStaging('pol1')).toBeNull();
   });
 
   it('flags exactly openAffected', async () => {
