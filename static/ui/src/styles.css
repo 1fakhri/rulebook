@@ -128,6 +128,15 @@ body {
 }
 
 /* Editor */
+@media (max-width: 599px) {
+  .rb-editor-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rb-editor-head .rb-header-actions {
+    order: 2;
+  }
+}
 .rb-editor {
   padding: var(--ds-space-300) var(--ds-space-400) 0;
   max-width: 1600px;
@@ -854,18 +863,18 @@ span.rb-stack-075 {
 }
 /* Preview cards at 390 (UI gate 2 C-M9): key and date on one line, the same layout for every card; no empty rows */
 @media (max-width: 599px) {
-  .rb-preview-table td.rb-cell-primary {
+  .rb-table.rb-preview-table tbody tr td.rb-cell-primary {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: var(--ds-space-100);
     padding-bottom: var(--ds-space-050);
   }
-  .rb-preview-table td.rb-cell-primary .rb-meta {
+  .rb-table.rb-preview-table td.rb-cell-primary .rb-meta {
     display: inline;
     margin-top: 0;
   }
-  .rb-preview-table td.rb-cell-empty {
+  .rb-table.rb-preview-table td.rb-cell-empty {
     display: none;
   }
 }
@@ -1002,11 +1011,17 @@ button.rb-pq-chip:hover {
   flex: none;
 }
 .rb-pq-text--line {
-  white-space: nowrap;
+  /* up to 2 lines, so a sentence isn't cut mid-clause (UI gate 2 C-m) */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
   font: var(--ds-font-body-small);
   color: var(--ds-text-subtle);
+}
+.rb-pq--compact {
+  align-items: flex-start;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -1481,8 +1496,13 @@ button.rb-pq-chip:hover {
   scrollbar-width: thin;
 }
 .rb-tabs-scroll [role='tablist'] {
-  flex-wrap: nowrap;
+  flex-wrap: nowrap !important;
   white-space: nowrap;
+  width: max-content;
+  min-width: 100%;
+}
+.rb-tabs-scroll [role='tab'] {
+  flex: none;
 }
 /* Results of an earlier text (C-M4): dimmed, said so */
 .rb-stale-note {
@@ -1908,4 +1928,17 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-precheck {
   font: var(--ds-font-body);
   color: var(--ds-text);
+}
+
+/* Narrow editor: the first-run coach mark sits in the flow above its quote, pointing down at it (UI gate 2 C-m) */
+.rb-pair > .rb-coach {
+  position: relative;
+  top: auto;
+  width: auto;
+  max-width: none;
+  margin-bottom: var(--ds-space-150);
+}
+.rb-pair > .rb-coach::before {
+  top: auto;
+  bottom: -6px;
 }

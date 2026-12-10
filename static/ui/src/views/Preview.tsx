@@ -149,7 +149,7 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
             <col className="rb-col-amount" />
             <col className="rb-col-plan" />
             {open && <col className="rb-col-approvals" />}
-            {(outcomeCol || anyNote) && <col />}
+            <col />
           </colgroup>
           <thead>
             <tr>
@@ -157,7 +157,8 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
               <th scope="col" className="rb-num-col">Amount</th>
               <th scope="col">{planField ?? 'Details'}</th>
               {open && <th scope="col">Approvals so far</th>}
-              {(outcomeCol || anyNote) && <th scope="col">{outcomeCol ? 'Outcome' : 'Note'}</th>}
+              {/* always the same columns, so widths don't jump between tabs (UI gate 2 C-m) */}
+              <th scope="col">{outcomeCol ? 'Outcome' : anyNote ? 'Note' : <span className="rb-visually-hidden">Note</span>}</th>
             </tr>
           </thead>
           <tbody>
@@ -186,14 +187,12 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
                   </td>
                   <td data-label={planField ?? 'Details'}>{plan ? plan.value : <span className="rb-subtlest">–</span>}</td>
                   {open && <td data-label="Approvals so far">{approvers.length ? approvers.map((a) => a.name).join(', ') : <span className="rb-subtle">None yet</span>}</td>}
-                  {(outcomeCol || anyNote) && (
-                    <td data-label={outcomeCol ? 'Outcome' : 'Note'} className={!outcomeCol && !note ? 'rb-cell-empty' : undefined}>
-                      <span className="rb-stack-050">
-                        {STATUS_LOZENGE[kind](r)}
-                        {kind === 'unchanged' ? <span className="rb-reason-text">{rowOutcome(r)}</span> : note && <span className="rb-reason-text">{note}</span>}
-                      </span>
-                    </td>
-                  )}
+                  <td data-label={outcomeCol ? 'Outcome' : 'Note'} className={!outcomeCol && !note ? 'rb-cell-empty' : undefined}>
+                    <span className="rb-stack-050">
+                      {STATUS_LOZENGE[kind](r)}
+                      {kind === 'unchanged' ? <span className="rb-reason-text">{rowOutcome(r)}</span> : note && <span className="rb-reason-text">{note}</span>}
+                    </span>
+                  </td>
                 </tr>
               );
             })}

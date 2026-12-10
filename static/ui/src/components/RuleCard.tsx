@@ -67,6 +67,21 @@ function ChangeLine({ before, after }: { before: string; after: string }) {
   );
 }
 
+/** The rule as the refused edit would have made it (names from the catalogs or the rule itself). */
+function withPatch(rule: RuleView, patch: RulePatch, catalogs: Catalogs | null): RuleView {
+  const name = (id: string, fallback: string) => catalogs?.fields.find((f) => f.id === id)?.name ?? fallback;
+  const conds = (list: RuleView['conditions'], next?: RulePatch['conditions']) =>
+    next ? next.map((c, i) => ({ ...c, fieldName: name(c.fieldId, list[i]?.fieldName ?? c.fieldId) })) : list;
+  const t = patch.scope?.transitionId ? catalogs?.transitions.find((x) => x.id === patch.scope!.transitionId) : undefined;
+  return {
+    ...rule,
+    conditions: conds(rule.conditions, patch.conditions),
+    exceptions: conds(rule.exceptions, patch.exceptions),
+    requirement: { ...rule.requirement, ...patch.requirement },
+    scope: { ...rule.scope, ...(t ? { transitionId: t.id, transitionName: t.name } : {}), ...(patch.scope?.issueTypeOrRequestType !== undefined ? { issueTypeOrRequestType: patch.scope.issueTypeOrRequestType } : {}) },
+  };
+}
+
 /** A drafted rule in THE rule sentence; each word is an inline editor when the rule is editable. */
 export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleCard(
   { rule, catalogs, highlighted, mappingProblems, previous, onCiteClick, onSave, onApprove, onRemove, onInvalidChange },
@@ -75,7 +90,7 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
   const editable = !!catalogs && rule.status === 'draft';
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<'approve' | 'remove' | null>(null);
-  const [error, setError] = useState<{ message: string; fields: FieldError[]; fromEdit: boolean } | null>(null);
+  const [error, setError] = useState<{ message: string; fields: FieldError[]; fromEdit: boolean; patch?: RulePatch } | null>(null);
 
   // A new rule from the server clears an edit error; tell the editor whether this card can be approved.
   useEffect(() => setError(null), [rule]);
@@ -90,7 +105,7 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
     setError(null);
     const res = await onSave(patch);
     setSaving(false);
-    if (!res.ok) setError({ message: res.error, fields: res.fieldErrors ?? [], fromEdit: true });
+    if (!res.ok) setError({ message: res.error, fields: res.fieldErrors ?? [], fromEdit: true, patch });
   };
   const act = async (kind: 'approve' | 'remove', fn?: () => Promise<Result<unknown>>) => {
     if (!fn) return;
@@ -288,7 +303,8 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
           </span>
         )}
       </div>
-      <RuleSentence rule={rule} anyType={editable} renderToken={editable ? renderToken : undefined} as="div" />
+      {/* a refused edit keeps the refused value in its word (error style), so the error and the word agree (UI gate 2 C-M11) */}
+      <RuleSentence rule={editFailed && error?.patch ? withPatch(rule, error.patch, catalogs) : rule} anyType={editable} renderToken={editable ? renderToken : undefined} as="div" />
       {previous && <ChangeLine before={ruleSentence(previous)} after={ruleSentence(rule)} />}
       {shownErrors.length > 0 && (
         <div className="rb-card-foot" role="alert">

@@ -17,13 +17,16 @@ import { PolicyQuote, type QuoteItem } from '../components/PolicyQuote';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { StagingStatus } from '../components/StagingStatus';
+import { Enforcement } from '../components/Enforcement';
+import { enforcementSummary, runsText } from '../enforcementCopy';
 import { Preview } from './Preview';
 import { plural, shortDate } from '../format';
 import { openPage, openRovo, setEditorView, type Host } from '../host';
 import {
   DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
 } from '../prefs';
-import type { Catalogs, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
+import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
+import { sentencesWithEdit } from '../draftDiff';
 
 const POLL_MS = 5000;
 /** A staged change is watched this long for its publish (the page event can take a few minutes to arrive). */
@@ -181,7 +184,15 @@ export function Editor({ host }: { host: Host }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId, stagingKey]);
 
-  const pushFlag = (title: string, description: string) => setFlags((f) => [{ id: ++flagId.current, title, description }, ...f]);
+  // One Flag at a time: a new one replaces the last (UI gate 2 C-M4: never "Unstaged v2" over "Staged v2").
+  const pushFlag = (title: string, description: string) => setFlags([{ id: ++flagId.current, title, description }]);
+  // A staged change that can no longer go live dismisses its success Flag (the warning says what to do).
+  useEffect(() => {
+    if (staging?.state === 'staged' && (staging.expired || staging.publishedDiffers !== undefined)) setFlags([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stagingKey, staging?.expired]);
+  /** Whether Jira runs the check on the rules just approved (UI gate 2 J-B1). */
+  const [enforcement, setEnforcement] = useState<EnforcementView[] | null>(null);
 
   const selectSentence = useCallback(
     (sentenceId: string) => {
@@ -245,6 +256,8 @@ export function Editor({ host }: { host: Host }) {
   if (!state) return <EditorSkeleton narrow={narrow} />;
 
   const s = state;
+  // the quote shows a waiting edit as an edit (UI gate 2 C-M6), never the old text beside a changed rule
+  const quoted = sentencesWithEdit(s);
   const projectKey = s.policy?.projectKey;
   const chosenProject = projectKey ?? project;
   const editable = s.canEdit && !!s.catalogs;
@@ -295,11 +308,15 @@ export function Editor({ host }: { host: Host }) {
     const res = await safe(api.approveRules(pageId, projectKey, ids));
     if (res.ok) {
       const n = res.data.staged;
+      const { runs, missing, unknown } = enforcementSummary(res.data.enforcement);
+      const covered = runs.length > 0 && !missing.length && !unknown.length ? ` ${runs.map((e) => runsText(e.transitionName)).join(' ')}` : '';
       if (res.data.activatesOnPublish) {
-        pushFlag(`${plural(n, 'rule')} staged for v${latest}`, `They go live in ${projectKey} the next time this page is published.`);
+        pushFlag(`${plural(n, 'rule')} staged for v${latest}`, `They go live in ${projectKey} the next time this page is published.${covered}`);
       } else {
-        pushFlag(`${plural(n, 'rule')} in force`, `Jira checks them from now on wherever ${projectKey}'s workflow runs the Rulebook policy check (${s.title} v${latest}).`);
+        pushFlag(`${plural(n, 'rule')} in force`, `Jira checks them from now on (${s.title} v${latest}).${covered}`);
       }
+      // a missing (or unreadable) check stays on screen with the exact path, not in a Flag that goes away
+      setEnforcement(missing.length || unknown.length ? [...missing, ...unknown] : null);
       await load(true);
     }
     return res;
@@ -381,9 +398,12 @@ export function Editor({ host }: { host: Host }) {
   /** Narrow layout: each rule of the reviewed version under the sentences it cites (quotes shown once, not per group). */
   const paired = (r: RuleView, withQuote: boolean) => {
     const ids = withQuote ? ruleSentenceIds(r, s.sentences) : [];
-    const items = ids.map((id) => s.sentences.find((x) => x.id === id)).filter((x): x is SentenceView => !!x).map((x) => itemOf(x, true));
+    const items = ids.map((id) => quoted.find((x) => x.id === id)).filter((x): x is SentenceView => !!x).map((x) => itemOf(x, false));
+    // narrow: the first-run coach mark sits above the quote, never over the rule card and its Approve (UI gate 2 C-m)
+    const coachHere = coachTarget !== undefined && ids.includes(coachTarget);
     return (
       <li key={`${r.id}-${r.version}`} className="rb-pair">
+        {coachHere && coachMark}
         {items.length > 0 && <PolicyQuote items={items} label={`Sentences of this rule`} />}
         {card(r)}
       </li>
@@ -407,15 +427,16 @@ export function Editor({ host }: { host: Host }) {
       for (const r of s.removedSentences) {
         items.push({
           key: `removed-${r.id}`,
-          n: r.n ?? null,
-          struck: r.n !== undefined,
+          // its old number is said in the note, so it never repeats a current sentence's number (UI gate 2 C-m)
+          n: null,
+          struck: true,
           text: (
             <del className="rb-del">
               <span className="rb-visually-hidden">removed: </span>
               {r.text}
             </del>
           ),
-          note: 'Removed from the page since the draft',
+          note: r.n !== undefined ? `Removed from the page since the draft (was §${r.n})` : 'Removed from the page since the draft',
         });
       }
     }
@@ -484,6 +505,7 @@ export function Editor({ host }: { host: Host }) {
                   </Button>
                 </>
               )}
+              {!chosenProject && <span className="rb-meta-inline">Pick a project first.</span>}
             </div>
           </>
         ) : (
@@ -498,13 +520,18 @@ export function Editor({ host }: { host: Host }) {
       <div className="rb-stack-300">
         {drafts.length > 0 && (
           <div>
-            {ruleGroup(`Draft v${latest}`, `${plural(drafts.length, 'rule')} to review`, drafts, true)}
+            {ruleGroup(
+              activeVersion === latest ? `More rules for v${latest}, in force` : `Draft v${latest}`,
+              editable ? `${plural(drafts.length, 'rule')} to review` : plural(drafts.length, 'draft rule'),
+              drafts,
+              true,
+            )}
             {approveBar}
           </div>
         )}
         {ruleGroup(
-          `Staged · v${latest}`,
-          s.staging?.state === 'staged' && s.staging.expired ? "Expired: won't go live" : 'Goes live when the page is published',
+          `Staged · v${s.staging?.version ?? latest}`,
+          plural(s.rules.staged.length, 'rule'),
           s.rules.staged,
           drafts.length === 0,
         )}
@@ -517,7 +544,7 @@ export function Editor({ host }: { host: Host }) {
         {narrow && (
           <section className="rb-stack-100" aria-label="Other sentences">
             <h2 className="rb-section-title">Other sentences on the page</h2>
-            {sentenceList(s.sentences.filter((x) => !counts.has(x.id)), false)}
+            {sentenceList(quoted.filter((x) => !counts.has(x.id)), false)}
           </section>
         )}
       </div>
@@ -573,7 +600,7 @@ export function Editor({ host }: { host: Host }) {
 
   return (
     <main className="rb-editor">
-      <header className="rb-editor-header rb-spread rb-spread--top">
+      <header className="rb-editor-header rb-spread rb-spread--top rb-editor-head">
         <div className="rb-stack-100">
           <p className="rb-eyebrow">Rulebook · Policy rules</p>
           <Heading size="large" as="h1">
@@ -584,10 +611,11 @@ export function Editor({ host }: { host: Host }) {
             {s.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
           <p className="rb-meta">
-            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version} ${stagedNow ? 'staged' : 'draft'}: ` : ''}
+            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version}: ` : ''}
             {s.coverage.text}
           </p>
-          {s.staging && <StagingStatus staging={s.staging} inRulebook />}
+          {/* a waiting change is said once, by its SectionMessage below (UI gate 2 C-M7); live or won't-go-live shows here */}
+          {s.staging && s.staging.state === 'active' && <StagingStatus staging={s.staging} inRulebook />}
         </div>
         <div className="rb-row rb-header-actions">
           {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
@@ -600,8 +628,8 @@ export function Editor({ host }: { host: Host }) {
       <div className="rb-panes">
         {!narrow && (
           <aside className="rb-pane-left" aria-label="Policy text">
-            <h2 className="rb-section-title">Policy text · page v{s.pageVersion}</h2>
-            {sentenceList(s.sentences, true)}
+            <h2 className="rb-section-title">Policy text · page edit {s.pageVersion}</h2>
+            {sentenceList(quoted, true)}
           </aside>
         )}
         <div className="rb-pane-right rb-stack-200">
@@ -618,8 +646,8 @@ export function Editor({ host }: { host: Host }) {
             <SectionMessage
               appearance={stagedNow.publishedDiffers !== undefined || stagedNow.expired ? 'warning' : 'information'}
               title={stagedNow.expired
-                ? 'Staged change expired'
-                : stagedNow.publishedDiffers !== undefined ? 'Published text differs from what you previewed' : `v${stagedNow.version} is staged`}
+                ? `v${stagedNow.version} expired before it went live`
+                : stagedNow.publishedDiffers !== undefined ? `v${stagedNow.version} didn't go live` : `v${stagedNow.version} is staged`}
               actions={s.canEdit
                 ? [
                   ...(stagedNow.publishedDiffers !== undefined || stagedNow.expired
@@ -633,8 +661,8 @@ export function Editor({ host }: { host: Host }) {
                 {stagedNow.expired
                   ? `v${stagedNow.version} was staged more than 14 days ago, so it won't go live on publish${activeVersion ? `; v${activeVersion} stays in force` : ''}. Preview again to stage the current text.`
                   : stagedNow.publishedDiffers !== undefined
-                  ? `Page v${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} stays staged${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
-                  : `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.${stagedNow.openAffected ? ` Rulebook then comments on the ${plural(stagedNow.openAffected, 'open request')} the preview flagged.` : ''}`}
+                  ? `Page edit ${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} won't go live${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
+                  : `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.${stagedNow.openAffected ? ` Rulebook then comments on the ${plural(stagedNow.openAffected, 'open request')} the preview flagged.` : ''}${stagedNow.notPreviewed ? ` ${plural(stagedNow.notPreviewed, 'sentence')} ${stagedNow.notPreviewed === 1 ? "wasn't" : "weren't"} previewed; ${stagedNow.notPreviewed === 1 ? 'it is' : 'they are'} under Needs a human.` : ''}`}
               </p>
             </SectionMessage>
           )}
@@ -668,6 +696,7 @@ export function Editor({ host }: { host: Host }) {
               <p className="rb-p">The new drafts appear here when Rovo saves them. The rules below stay as they are until then.</p>
             </SectionMessage>
           )}
+          {enforcement && <Enforcement list={enforcement} />}
           {actionError && (
             <SectionMessage appearance="error" title="That didn't work">
               <p className="rb-p">{actionError}</p>
@@ -679,8 +708,8 @@ export function Editor({ host }: { host: Host }) {
           {main}
           {narrow && ruleCount === 0 && (
             <section className="rb-stack-100" aria-label="Policy text">
-              <h2 className="rb-section-title">Policy text · page v{s.pageVersion}</h2>
-              {sentenceList(s.sentences, false)}
+              <h2 className="rb-section-title">Policy text · page edit {s.pageVersion}</h2>
+              {sentenceList(quoted, false)}
             </section>
           )}
         </div>

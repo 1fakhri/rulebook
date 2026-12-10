@@ -1,5 +1,5 @@
 import Lozenge from '@atlaskit/lozenge';
-import { notPreviewedText, stagingText } from '../stagingCopy';
+import { notPreviewedText, stagingDisplay, stagingText } from '../stagingCopy';
 import type { StagingView } from '../types';
 
 export { PUBLISHED_DIFFERS, STAGING_EXPIRED } from '../stagingCopy';
@@ -26,10 +26,16 @@ export function StagingLozenge({ state }: { state: StagingView['state'] }) {
 
 export function StagingStatus({ staging, inRulebook = false }: { staging: StagingView; inRulebook?: boolean }) {
   const extra = notPreviewedText(staging, inRulebook);
+  const display = stagingDisplay(staging);
   return (
     <div className="rb-stack-050 rb-staging" role="status" aria-live="polite">
       <div className="rb-row rb-row--tight">
-        <StagingLozenge state={staging.state} />
+        {display === 'expired' || display === 'needs_preview' ? (
+          // UI gate 2 C-M5: a change that can't go live is not shown as "Staged"
+          <Lozenge appearance="warning">{display === 'expired' ? 'Expired' : 'Needs preview'}</Lozenge>
+        ) : (
+          <StagingLozenge state={staging.state} />
+        )}
         <span className="rb-meta-inline">{stagingText(staging)}</span>
       </div>
       {extra && <p className="rb-meta">{extra}</p>}

@@ -8,8 +8,11 @@ import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { PolicyQuote } from '../components/PolicyQuote';
 import { RuleSentence } from '../components/RuleSentence';
+import { SentenceText } from '../components/SentenceQuote';
+import { sentencesWithEdit } from '../draftDiff';
+import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { LinesSkeleton } from '../components/Skeleton';
-import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components/StagingStatus';
+import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
@@ -69,16 +72,27 @@ export function Byline({ host }: { host: Host }) {
       </div>
     );
   }
+  // the header stays in every state (UI gate 2 C-m); the page title isn't known until the state loads
+  const shellHeader = (
+    <header className="rb-stack-100">
+      <Heading size="small" as="h1">
+        Rulebook
+      </Heading>
+      <p className="rb-meta">This page's policy rules</p>
+    </header>
+  );
   if (needsAccess) {
     return (
-      <div className="rb-byline">
+      <div className="rb-byline rb-stack-200">
+        {shellHeader}
         <NeedsAccess onRetry={() => void load()} />
       </div>
     );
   }
   if (error) {
     return (
-      <div className="rb-byline">
+      <div className="rb-byline rb-stack-200">
+        {shellHeader}
         <LoadError error={error} what="this policy's rules" where="Confluence" onRetry={() => void load()} />
       </div>
     );
@@ -91,8 +105,12 @@ export function Byline({ host }: { host: Host }) {
     );
   }
 
-  // Rules in force (and staged) when there are any; the waiting draft is summarised in the meta line.
-  const inForce: RuleView[] = [...state.rules.active, ...state.rules.staged];
+  // Rules in force (and staged) when there are any; the waiting draft is summarised in the meta line. A staged rule
+  // worded exactly like one in force adds nothing, so only the staged rules that change something are listed.
+  const activeWords = new Set(state.rules.active.map((r) => ruleSentence(r)));
+  const inForce: RuleView[] = [...state.rules.active, ...state.rules.staged.filter((r) => !activeWords.has(ruleSentence(r)))];
+  // quotes show a waiting edit as an edit (UI gate 2 C-M6)
+  const quoted = sentencesWithEdit(state);
   const rules: RuleView[] = inForce.length ? inForce : state.rules.draft;
   const projectKey = state.policy?.projectKey;
   const hasRules = rules.length > 0;
@@ -136,9 +154,12 @@ export function Byline({ host }: { host: Host }) {
       : null
     : !hasRules || (state.pageChanged && !state.draftPending)
     ? state.canEdit
-      ? note?.kind === 'rovo-unavailable' && projectKey
-        ? { label: 'Draft without Rovo', run: draftWithoutRovo, busy: 'fallback' as const }
-        : { label: 'Turn into rules', run: turnIntoRules, busy: 'primary' as const }
+      ? !projectKey
+        // no project yet: the editor's project picker first, as in the editor (UI gate 2 C-m)
+        ? { label: 'Pick a project in Rulebook', run: () => toEditor(), busy: 'open' as const }
+        : note?.kind === 'rovo-unavailable'
+          ? { label: 'Draft without Rovo', run: draftWithoutRovo, busy: 'fallback' as const }
+          : { label: 'Turn into rules', run: turnIntoRules, busy: 'primary' as const }
       : null
     : state.draftPending || state.pageDraftDiffers
       ? { label: 'Preview impact', run: () => toEditor({ view: 'preview' }), busy: 'open' as const }
@@ -162,22 +183,21 @@ export function Byline({ host }: { host: Host }) {
         {state.staging && <StagingStatus staging={state.staging} />}
       </header>
 
-      {expired && staged ? (
-        <SectionMessage appearance="warning" title={`v${staged.version} won't go live`}>
-          <p className="rb-p">{STAGING_EXPIRED}</p>
-        </SectionMessage>
-      ) : differs && staged && (
-        <SectionMessage appearance="warning" title={`v${staged.version} didn't go live with page v${staged.publishedDiffers}`}>
-          <p className="rb-p">{PUBLISHED_DIFFERS}</p>
-        </SectionMessage>
-      )}
+      {/* expired or differs: the lozenge line says why and "Preview again" is the primary (UI gate 2 C-M5: said once) */}
 
       {hasRules ? (
         <ul className="rb-byline-rules" aria-label="Rules from this policy">
           {rules.slice(0, MAX_LINES).map((r) => (
             <li key={`${r.id}-${r.version}`} className="rb-byline-rule">
               <div className="rb-byline-rule-head">
-                <PolicyQuote compact items={r.cites.map((c) => ({ key: c.sentenceId, n: c.n, text: c.text }))} label="Cited sentences" />
+                <PolicyQuote
+                  compact
+                  items={r.cites.map((c) => {
+                    const now = c.n !== null ? quoted[c.n - 1] : undefined;
+                    return { key: c.sentenceId, n: c.n, text: now && r.status !== 'active' ? <SentenceText sentence={now} /> : c.text };
+                  })}
+                  label="Cited sentences"
+                />
                 <span className="rb-lozenge-slot">
                   <Lozenge appearance={STATUS_APPEARANCE[r.status]}>{STATUS_LABEL[r.status]}</Lozenge>
                 </span>
@@ -199,9 +219,9 @@ export function Byline({ host }: { host: Host }) {
       )}
 
       <p className="rb-meta">
-        {state.policy?.activeVersion && state.coverage.version && state.coverage.version !== state.policy.activeVersion ? `v${state.coverage.version} ${staged ? 'staged' : 'draft'}: ` : ''}
+        {state.policy?.activeVersion && state.coverage.version && state.coverage.version !== state.policy.activeVersion ? `v${state.coverage.version}: ` : ''}
         {state.coverage.text}
-        {state.pageChanged && hasRules && !staged ? ` · Page changed since v${state.policy?.latestVersion} was drafted` : ''}
+        {state.pageChanged && hasRules && !staged ? ` · Page edited since v${state.policy?.latestVersion} was drafted` : ''}
       </p>
 
       {note?.kind === 'rovo-opened' && (

@@ -381,7 +381,8 @@ export const SCENARIOS: Scenario[] = [
 function stagingScenarios(): Scenario[] {
   const sv = (o: Partial<StagingView> = {}): StagingView => ({ version: 2, state: 'staged', stagedAt: daysAgo(0), notPreviewed: 0, openAffected: OPEN_AFFECTED, ...o });
   const staged = { version: 2, staged: 2, notPreviewed: 0, openAffected: OPEN_AFFECTED };
-  const stagedState = (o: Partial<StagingView> = {}) => ({ ...S.staged, pageChanged: true, staging: sv(o) });
+  // staged from the previewed page draft: the published page still says $500 until it is published
+  const stagedState = (o: Partial<StagingView> = {}) => ({ ...S.staged, pageDraftDiffers: true, draftSentences: TEXT.map((t) => t.replace('$500', '$300')), staging: sv(o) });
   const text300 = TEXT_300;
   const activeV2 = rules('active', 2).map((r, i) => (i === 0
     ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(1), text: text300 }] }

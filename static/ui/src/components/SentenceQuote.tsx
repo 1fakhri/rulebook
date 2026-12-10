@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { wordDiff } from '../textDiff';
 import type { SentenceView } from '../types';
 import type { QuoteItem } from './PolicyQuote';
+import { NOT_DRAFTED } from '../draftDiff';
 
 /** The sentence text, with the change from the drafted version shown as struck-through / underlined words. */
 export function SentenceText({ sentence }: { sentence: Pick<SentenceView, 'text' | 'diff' | 'before'> }) {
@@ -50,7 +51,7 @@ export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
         : sentence.diff === 'added'
           ? 'New on the page'
           : o.drafted
-            ? 'No rule: nothing Jira can check'
+            ? NOT_DRAFTED
             : '';
   const change = sentence.diff === 'changed' ? 'Changed since the draft' : sentence.diff === 'moved' ? 'Moved since the draft' : '';
   const note = [status, change].filter(Boolean).join(' · ');

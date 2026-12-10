@@ -3,14 +3,27 @@ import type { StagingView } from './types';
 
 /** Copy of a staged change (Task 14), pure so it can be tested; StagingStatus renders it. */
 
-/** "v2 staged · goes live on publish" / "v2 active · 3 requests flagged · 1 not checked" / the expired note. */
+/**
+ * What the staged change's lozenge says (UI gate 2 C-M5): a staged change that can no longer go live (expired, or the
+ * page was published with other text) is not "Staged".
+ */
+export type StagingDisplay = 'staged' | 'active' | 'expired' | 'needs_preview';
+export function stagingDisplay(s: StagingView): StagingDisplay {
+  if (s.state === 'active') return 'active';
+  if (s.expired) return 'expired';
+  if (s.publishedDiffers !== undefined) return 'needs_preview';
+  return 'staged';
+}
+
+/** "v2 staged · goes live on publish" / "v2 active · 3 requests flagged · 1 not checked" / why a staged change won't go live. */
 export function stagingText(s: StagingView): string {
   if (s.state === 'active') {
-    if (s.unstagedLate) return `v${s.version} active (unstage came too late)`;
+    if (s.unstagedLate) return `Unstage arrived after publish; v${s.version} is in force.`;
     const base = `v${s.version} active · ${plural(s.flagged ?? 0, 'request')} flagged`;
     return s.unchecked ? `${base} · ${s.unchecked} not checked` : base;
   }
-  if (s.expired) return `v${s.version} staged · ${STAGING_EXPIRED}`;
+  if (s.expired) return `v${s.version} won't go live · staged more than 14 days ago`;
+  if (s.publishedDiffers !== undefined) return `v${s.version} won't go live · page edit ${s.publishedDiffers} has other text`;
   return `v${s.version} staged · goes live on publish`;
 }
 
