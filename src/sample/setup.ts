@@ -1031,7 +1031,10 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
   await deps.assertSiteAdmin(caller.accountId); // still an admin, every call
   const now = deps.now();
   if (d.status !== 'running') return viewOf(latest, now);
-  if (d.leaseUntil && Date.parse(d.leaseUntil) > now.getTime()) return { ...viewOf(latest, now), busy: true };
+  // One conditional write claims the lease (security gate 2 L6): a second tab's step finds it held and does no work.
+  if (!(await deps.repo.claimSampleLease(latest.id, new Date(now.getTime() + LEASE_MS).toISOString(), now.toISOString()))) {
+    return { ...viewOf(latest, now), busy: true };
+  }
 
   const c: Ctx = {
     deps,
@@ -1044,7 +1047,7 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
     firstHistoryUnit: true,
   };
   d.error = undefined;
-  d.leaseUntil = new Date(now.getTime() + LEASE_MS).toISOString();
+  d.leaseUntil = undefined; // the lease lives in its own column now
   await save(c);
   const started = Date.now();
   const budget = deps.budgetMs ?? STEP_BUDGET_MS;
@@ -1057,8 +1060,8 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
     }
   } catch (e) {
     if (isConsentError(e)) {
-      d.leaseUntil = undefined;
       await save(c);
+      await deps.repo.releaseSampleLease(latest.id);
       throw e; // the platform asks the user to allow access, then the next step resumes
     }
     d.error = messageOf(e, STEPS[d.step]?.label(d) ?? 'Finishing');
@@ -1066,8 +1069,8 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
     if (!(e instanceof SampleError || e instanceof PlatformError)) console.error(`sample step failed (${e instanceof Error ? e.name : 'UnknownError'})`);
     else console.warn(`sample step ${STEPS[d.step]?.key} stopped: ${e instanceof PlatformError ? `${e.what} ${e.status}` : 'refused'}`);
   }
-  d.leaseUntil = undefined;
   await save(c);
+  await deps.repo.releaseSampleLease(latest.id);
   return viewOf(c.setup, deps.now());
 }
 

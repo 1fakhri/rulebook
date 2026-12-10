@@ -194,11 +194,33 @@ describe('sample setup', () => {
     const h = harness();
     const v = await sampleStart({}, ctx(), h.deps);
     const s = await h.repo.getSample('RFS');
-    await h.repo.recordSample({ ...s!, details: { ...(s!.details as SampleDetails), leaseUntil: '2026-12-05T10:00:30Z' } });
+    // another tab took the lease (security gate 2 L6: the conditional claim in the store, not a field in the details)
+    expect(await h.repo.claimSampleLease(s!.id, '2099-01-01T00:00:00.000Z', h.deps.now().toISOString())).toBe(true);
     const n = h.site.calls.length;
     const busy = await sampleStep({ setupId: v.setupId }, ctx(), h.deps);
     expect(busy.busy).toBe(true);
     expect(h.site.calls.length).toBe(n);
+  });
+
+  it('L6: two steps at once: exactly one claims the lease and works, the other is busy', async () => {
+    const h = harness();
+    const v = await sampleStart({}, ctx(), h.deps);
+    const [a, b] = await Promise.all([sampleStep({ setupId: v.setupId }, ctx(), h.deps), sampleStep({ setupId: v.setupId }, ctx(), h.deps)]);
+    expect([a.busy, b.busy].filter(Boolean)).toHaveLength(1);
+    // released at the end: the next step runs
+    expect((await sampleStep({ setupId: v.setupId }, ctx(), h.deps)).busy).toBeUndefined();
+  });
+
+  it('L6: an expired lease (a killed run) can be claimed again; a live one cannot', async () => {
+    const h = harness();
+    const v = await sampleStart({}, ctx(), h.deps);
+    const now = h.deps.now();
+    const past = new Date(now.getTime() - 1000).toISOString();
+    const future = new Date(now.getTime() + 60_000).toISOString();
+    expect(await h.repo.claimSampleLease(v.setupId, past, now.toISOString())).toBe(true);
+    expect((await sampleStep({ setupId: v.setupId }, ctx(), h.deps)).busy).toBeUndefined();
+    expect(await h.repo.claimSampleLease(v.setupId, future, now.toISOString())).toBe(true);
+    expect(await h.repo.claimSampleLease(v.setupId, future, now.toISOString())).toBe(false);
   });
 
   it('steps stay under the time budget and report progress', async () => {

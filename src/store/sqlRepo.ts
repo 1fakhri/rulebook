@@ -492,6 +492,14 @@ export class SqlRepo implements Repo {
   }
 
   // Forge SQL is one database per installation, so sample_setups needs no installation column.
+  async claimSampleLease(id: string, until: string, now: string) {
+    return (await exec('UPDATE sample_setups SET lease_until = ? WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)', until, id, now)) === 1;
+  }
+
+  async releaseSampleLease(id: string) {
+    await exec('UPDATE sample_setups SET lease_until = NULL WHERE id = ?', id);
+  }
+
   async recordSample(s: NewSample) {
     const id = s.id ?? newId();
     const createdAt = s.createdAt ?? this.now().toISOString();

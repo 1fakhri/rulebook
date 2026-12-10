@@ -455,3 +455,17 @@ describe('SqlRepo purgeStagings (security gate 2 L5)', () => {
     expect(executed[2].params).toEqual(['2026-09-11T00:00:00.000Z', 'p1', 2, 'p2', 5]);
   });
 });
+
+describe('SqlRepo sample lease (security gate 2 L6)', () => {
+  it('claims with one conditional UPDATE and goes on only when one row changed', async () => {
+    const repo = new SqlRepo();
+    affected = 1;
+    expect(await repo.claimSampleLease('s1', '2026-12-10T00:01:30.000Z', '2026-12-10T00:00:00.000Z')).toBe(true);
+    expect(executed[0].query).toBe('UPDATE sample_setups SET lease_until = ? WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)');
+    expect(executed[0].params).toEqual(['2026-12-10T00:01:30.000Z', 's1', '2026-12-10T00:00:00.000Z']);
+    affected = 0;
+    expect(await repo.claimSampleLease('s1', 'x', 'y')).toBe(false);
+    await repo.releaseSampleLease('s1');
+    expect(executed[2].query).toBe('UPDATE sample_setups SET lease_until = NULL WHERE id = ?');
+  });
+});

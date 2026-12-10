@@ -315,6 +315,16 @@ export class MemoryRepo implements Repo {
     const r = this.replays.get(id);
     return r ? clone(r) : null;
   }
+  private leases = new Map<string, string>();
+  async claimSampleLease(id: string, until: string, now: string) {
+    const cur = this.leases.get(id);
+    if (cur !== undefined && !(cur < now)) return false;
+    this.leases.set(id, until);
+    return true;
+  }
+  async releaseSampleLease(id: string) {
+    this.leases.delete(id);
+  }
   async recordSample(s: NewSample) {
     const i = this.samples.findIndex((x) => x.projectKey === s.projectKey);
     if (i >= 0) {

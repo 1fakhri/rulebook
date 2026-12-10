@@ -310,6 +310,12 @@ export interface Repo {
   latestReplayFor(createdBy: string, inputHash: string): Promise<Replay | null>;
   /** One row per project_key: re-recording updates pageId/details and keeps the original id and createdAt. */
   recordSample(s: NewSample): Promise<SampleSetup>;
+  /**
+   * Claims the sample setup's step lease until `until`: one conditional write, true only when no live lease was held
+   * (none, or one that ended before `now`). Security gate 2 L6.
+   */
+  claimSampleLease(id: string, until: string, now: string): Promise<boolean>;
+  releaseSampleLease(id: string): Promise<void>;
   /** Latest sample setup (optionally for one project). */
   getSample(projectKey?: string): Promise<SampleSetup | null>;
   /** Every sample setup of this installation, newest first (at most 50). */

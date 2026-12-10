@@ -207,4 +207,9 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
     name: 'v020_staging_unstaged_late',
     statement: 'ALTER TABLE stagings ADD COLUMN unstaged_late INT NULL',
   },
+  {
+    // The sample step's lease, claimed with one conditional UPDATE (security gate 2 L6: never check-then-write).
+    name: 'v021_sample_lease',
+    statement: 'ALTER TABLE sample_setups ADD COLUMN lease_until VARCHAR(32) NULL',
+  },
 ];
