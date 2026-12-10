@@ -21,25 +21,42 @@ export const STATUS_APPEARANCE: Record<RuleView['status'], LozengeAppearance> = 
 };
 
 /**
- * Outcome lozenges. One label for anything Rulebook couldn't check ("Not checked"); whether it then refused or let the
- * transition through is said by the outcome clause next to it.
+ * Outcome lozenges (UI gate 2 J-M10). A transition Rulebook couldn't check but REFUSED reads as refused, in the danger
+ * appearance, never as a warning; one it let through reads "Let through: not checked". The Decisions filter and its
+ * headline use the same categories (RESULT_CATEGORIES), so a row is counted under the filter that finds it.
  */
 export const RESULT_LABEL: Record<DecisionResultView, string> = {
   pass: 'Passed',
   block: 'Blocked',
-  indeterminate: 'Not checked',
-  not_checked: 'Not checked',
+  indeterminate: 'Refused: not checked',
+  not_checked: 'Let through: not checked',
   not_applicable: "Didn't apply",
   override: 'Override',
 };
 export const RESULT_APPEARANCE: Record<DecisionResultView, LozengeAppearance> = {
   pass: 'success',
   block: 'danger',
-  indeterminate: 'warning',
+  indeterminate: 'danger',
   not_checked: 'warning',
   not_applicable: 'neutral',
   override: 'neutral',
 };
+
+/** The Decisions filter's categories, in order: label = the lozenge, word = how the headline counts it. */
+export const RESULT_CATEGORIES: { result: Exclude<DecisionResultView, 'not_applicable'>; label: string; word: string }[] = [
+  { result: 'block', label: RESULT_LABEL.block, word: 'blocked' },
+  { result: 'pass', label: RESULT_LABEL.pass, word: 'passed' },
+  { result: 'indeterminate', label: RESULT_LABEL.indeterminate, word: 'refused, not checked' },
+  { result: 'not_checked', label: RESULT_LABEL.not_checked, word: 'let through, not checked' },
+  { result: 'override', label: RESULT_LABEL.override, word: 'overridden' },
+];
+
+/** The headline's counts by filter category: blocked and passed always, the others when there are any. */
+export function resultCounts(results: DecisionResultView[]): { result: DecisionResultView; word: string; count: number }[] {
+  return RESULT_CATEGORIES.map((c) => ({ result: c.result, word: c.word, count: results.filter((r) => r === c.result).length })).filter(
+    (c) => c.count > 0 || c.result === 'block' || c.result === 'pass',
+  );
+}
 
 /** "Nov 12, 2:04 PM" (the year when it isn't this year). */
 export function dateTime(iso: string | null | undefined): string {

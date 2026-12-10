@@ -44,10 +44,10 @@ export function groupRows(rows: ReplayRowView[]): PreviewGroups {
     past,
     newlyBlocked: past.filter((r) => outcomeOf(r) === 'newly_blocked').sort(byDateDesc),
     newlyAllowed: past.filter((r) => outcomeOf(r) === 'newly_allowed').sort(byDateDesc),
-    // blocked under both rules first (they still need approval), then the ones that pass either way
+    // passes either way first, then blocked under both rules (UI gate 2 C-m: the tab is "Unchanged", lead with that)
     unchanged: past
       .filter((r) => outcomeOf(r) === 'unchanged' || outcomeOf(r) === 'blocked')
-      .sort((a, b) => Number(outcomeOf(b) === 'blocked') - Number(outcomeOf(a) === 'blocked') || byDateDesc(a, b)),
+      .sort((a, b) => Number(outcomeOf(a) === 'blocked') - Number(outcomeOf(b) === 'blocked') || byDateDesc(a, b)),
     openAffected: open.filter((r) => outcomeOf(r) === 'newly_blocked').sort(byDateDesc),
   };
 }
@@ -63,22 +63,35 @@ export type HeadlineFigures = {
   windowDays: number;
   /** The approval group the edit's rules require, when there is exactly one. */
   group?: string;
+  /** Requests Rulebook couldn't read (partial results): the headline then counts only the ones it read. */
+  notRead?: number;
 };
 
 /** A headline piece: plain text, or a figure (bold, counted up). */
 export type HeadlinePart = string | { figure: number };
 
+/**
+ * The headline's figures. "Open requests affected" is THE stored figure of the run (result.openAffectedCount, UI gate 2
+ * C-B1a), the same number the stage card, staged message, Flag, byline and active line show.
+ */
 export function headlineFigures(view: Pick<ReplayView, 'result'>, windowDays: number, group?: string): HeadlineFigures | null {
   if (!view.result) return null;
   const g = groupRows(view.result.rows);
+  const notRead = view.result.partial ? Math.max(0, view.result.notRead ?? 0) : 0;
   return {
     newlyBlocked: g.newlyBlocked.length,
     pastTotal: g.past.length,
-    openAffected: g.openAffected.length,
+    openAffected: openAffectedOf(view.result),
     newlyAllowed: g.newlyAllowed.length,
     windowDays,
     ...(group ? { group } : {}),
+    ...(notRead > 0 ? { notRead } : {}),
   };
+}
+
+/** THE "open requests affected" of a result: the stored count (older results: the open rows shown). */
+export function openAffectedOf(result: NonNullable<ReplayView['result']>): number {
+  return typeof result.openAffectedCount === 'number' ? result.openAffectedCount : groupRows(result.rows).openAffected.length;
 }
 
 const req = (n: number) => (n === 1 ? 'request' : 'requests');
@@ -89,7 +102,11 @@ const req = (n: number) => (n === 1 ? 'request' : 'requests');
  */
 export function headlineParts(f: HeadlineFigures): HeadlinePart[] {
   const parts: HeadlinePart[] = [];
-  if (f.pastTotal === 0) {
+  if (f.notRead) {
+    // UI gate 2 C-M3: never the read count as the window total.
+    parts.push(f.newlyBlocked === 0 ? 'None' : { figure: f.newlyBlocked });
+    parts.push(' of the ', { figure: f.pastTotal }, ` ${req(f.pastTotal)} Rulebook could read (`, { figure: f.notRead }, ' not read) would have been newly blocked by the edit.');
+  } else if (f.pastTotal === 0) {
     parts.push(`No requests went through in the last ${f.windowDays} days.`);
   } else {
     if (f.newlyBlocked === 0) parts.push('None');
@@ -129,6 +146,12 @@ export function editGroup(rules: RuleView[], changedTexts: string[]): string | u
 export const TICK_PITCH = 5; // 3px tick + 2px gap
 export const TICK_WIDTH = 3;
 export const TICK_HEIGHT: Record<Outcome, number> = { unchanged: 12, blocked: 18, newly_blocked: 24, newly_allowed: 18 };
+/** Design direction (amended, UI gate 2 C-M2): at a strip width of 900px or more the marks are 24 / 36 / 48px. */
+export const TICK_HEIGHT_WIDE: Record<Outcome, number> = { unchanged: 24, blocked: 36, newly_blocked: 48, newly_allowed: 36 };
+export const WIDE_STRIP = 900;
+/** Below this width the strip aggregates per day: one stacked mark per day, always one row (C-M2). */
+export const DAY_STRIP = 600;
+export const tickHeights = (width: number): Record<Outcome, number> => (width >= WIDE_STRIP ? TICK_HEIGHT_WIDE : TICK_HEIGHT);
 const MAX_ROWS = 4;
 const DAY = 86_400_000;
 
@@ -251,12 +274,69 @@ export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEn
     for (let i = xs.length - 1; i >= 0; i--) xs[i] = Math.min(xs[i], i === xs.length - 1 ? usable - half : xs[i + 1] - pitch);
     inLine.forEach((t, i) => ticks.push({ row: t.row, outcome: outcomeOf(t.row), line, x: xs[i], day: t.day }));
     const weeks: StripLine['weeks'] = [];
+    // a week of days or less: label every day (C-m); otherwise one label a week
     for (let d = firstDay; d <= lastDay; d++) {
-      if (d % 7 === 0) weeks.push({ x: (d - firstDay) * dayWidth, label: dayLabel(start + d * DAY) });
+      if (days <= 7 || d % 7 === 0) weeks.push({ x: (d - firstDay) * dayWidth, label: dayLabel(start + d * DAY) });
     }
     return { firstDay, lastDay, weeks };
   });
   return { ticks, lines, pitch, tickWidth, days, start };
+}
+
+/** The axis of a window (with past rows dated outside it widening it), shared by both strip layouts. */
+function axisOf(past: ReplayRowView[], windowStart: string, windowEnd: string) {
+  let start = dayOf(windowStart);
+  let end = dayOf(windowEnd);
+  for (const r of past) {
+    const d = dayOf(stripDate(r));
+    if (!Number.isFinite(d)) continue;
+    if (!Number.isFinite(start) || d < start) start = d;
+    if (!Number.isFinite(end) || d > end) end = d;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end)) start = end = Math.floor(Date.now() / DAY) * DAY;
+  return { start, days: Math.round((end - start) / DAY) + 1 };
+}
+
+export type DayColumn = { day: number; x: number; rows: ReplayRowView[]; counts: Record<Outcome, number> };
+export type DayLayout = { columns: DayColumn[]; days: number; start: number; dayWidth: number; labels: { x: number; label: string }[] };
+
+/**
+ * Below 600px (C-M2): one stacked mark per day, one row, a real time axis (a label every 7 days, or every day on a
+ * week). Columns only for days with requests; x is the day's centre.
+ */
+export function layoutDays(rows: ReplayRowView[], windowStart: string, windowEnd: string, width: number): DayLayout {
+  const past = rows.filter((r) => !r.open);
+  const { start, days } = axisOf(past, windowStart, windowEnd);
+  const dayWidth = Math.max(1, width) / days;
+  const byDay = new Map<number, ReplayRowView[]>();
+  for (const r of past) {
+    const d = dayOf(stripDate(r));
+    const i = Number.isFinite(d) ? Math.round((d - start) / DAY) : 0;
+    byDay.set(i, [...(byDay.get(i) ?? []), r]);
+  }
+  const columns = [...byDay.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([day, list]) => {
+      const counts: Record<Outcome, number> = { unchanged: 0, blocked: 0, newly_blocked: 0, newly_allowed: 0 };
+      for (const r of list) counts[outcomeOf(r)]++;
+      return { day, x: (day + 0.5) * dayWidth, rows: list.sort((a, b) => keyNumber(a.key) - keyNumber(b.key)), counts };
+    });
+  const labels: DayLayout['labels'] = [];
+  for (let d = 0; d < days; d++) if (days <= 7 || (start / DAY + d) % 7 === 0) labels.push({ x: d * dayWidth, label: dayLabel(start + d * DAY) });
+  return { columns, days, start, dayWidth, labels };
+}
+
+/**
+ * The "not read" band of a partial result (C-M3): from the day after the last request read to the window's end (the
+ * replay reads oldest first), or the last day when the read rows reach it. Day indexes on the strip's axis.
+ */
+export function unreadSpan(rows: ReplayRowView[], windowStart: string, windowEnd: string, notRead: number): { from: number; to: number } | null {
+  if (!(notRead > 0)) return null;
+  const past = rows.filter((r) => !r.open);
+  const { start, days } = axisOf(past, windowStart, windowEnd);
+  const last = past.reduce((m, r) => Math.max(m, Math.round((dayOf(stripDate(r)) - start) / DAY)), -1);
+  const from = Math.min(days - 1, last + 1);
+  return { from, to: days - 1 };
 }
 
 /** Index of the tick nearest to x on a line (the hit target is the whole column, not the 3px mark), or -1. */
@@ -283,9 +363,10 @@ export function outcomeCounts(rows: ReplayRowView[]): Record<Outcome, number> {
 
 /** "Replaying 87 of about 140 requests…": the progress percent read against the approximate window count. */
 export function progressText(progress: number, expected: number, status: ReplayView['status']): string {
-  if (status === 'queued') return `Waiting to start · about ${expected.toLocaleString('en-US')} ${req(expected)} in the window`;
+  // "open ones included": the count covers open requests too, so it is more than the window's total (C-m)
+  if (status === 'queued') return `Waiting to start · about ${expected.toLocaleString('en-US')} ${req(expected)}, open ones included`;
   const done = Math.min(expected, Math.round((Math.max(0, Math.min(100, progress)) / 100) * expected));
-  return `Replaying ${done.toLocaleString('en-US')} of about ${expected.toLocaleString('en-US')} ${req(expected)}…`;
+  return `Replaying ${done.toLocaleString('en-US')} of about ${expected.toLocaleString('en-US')} ${req(expected)}, open ones included…`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

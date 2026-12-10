@@ -189,7 +189,7 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
           kind="input"
           label="Number of approvals"
           text={p.text}
-          numeric
+          count
           invalid={invalid('requirement.minCount')}
           value={String(rule.requirement.minCount)}
           inputMode="numeric"

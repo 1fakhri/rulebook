@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ruleSentence } from '../../../src/domain/ruleWords';
-import { RESULT_LABEL, citation, citeLabel } from './format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, resultCounts } from './format';
 import { wordDiff } from './textDiff';
-import type { RuleView } from './types';
+import type { DecisionResultView, RuleView } from './types';
 
 const rule: RuleView = {
   id: 'r1', version: 1, status: 'active', sentenceIds: ['a', 'b'],
@@ -25,9 +25,21 @@ describe('rule copy', () => {
     expect(citation({ version: 2, n: 2, ns: [2, 3] })).toBe('v2 §2 §3');
     expect(citation({ version: 1, n: null })).toBe('v1 §?');
   });
-  it('one "Not checked" label for both unchecked results', () => {
-    expect(RESULT_LABEL.indeterminate).toBe('Not checked');
-    expect(RESULT_LABEL.not_checked).toBe('Not checked');
+  it('UI gate 2 J-M10: a refused, unchecked transition is a danger "Refused" lozenge; the headline counts by filter category', () => {
+    expect(RESULT_APPEARANCE.indeterminate).toBe(RESULT_APPEARANCE.block);
+    expect(RESULT_LABEL.indeterminate).toMatch(/^Refused/);
+    expect(RESULT_APPEARANCE.not_checked).toBe('warning');
+    // Every filter category's label is the lozenge its rows show.
+    for (const c of RESULT_CATEGORIES) expect(c.label).toBe(RESULT_LABEL[c.result]);
+    const rows: DecisionResultView[] = ['block', 'pass', 'pass', 'indeterminate', 'not_checked', 'not_checked'];
+    const counts = resultCounts(rows);
+    for (const c of RESULT_CATEGORIES) {
+      const expected = rows.filter((r) => r === c.result).length;
+      expect(counts.find((x) => x.result === c.result)?.count ?? 0).toBe(expected);
+    }
+    // A refused row is never counted with the ones let through.
+    expect(counts.find((x) => x.result === 'not_checked')?.count).toBe(rows.filter((r) => r === 'not_checked').length);
+    expect(resultCounts(['pass']).map((c) => c.result)).toEqual(['block', 'pass']);
   });
 });
 

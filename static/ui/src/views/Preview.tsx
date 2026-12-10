@@ -9,14 +9,15 @@ import { router } from '@forge/bridge';
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { api } from '../api';
 import { FeedbackPrompt } from '../components/FeedbackPrompt';
-import { OutcomeStrip } from '../components/OutcomeStrip';
+import { OutcomeStrip, rowOutcome } from '../components/OutcomeStrip';
+import { RuleSentence } from '../components/RuleSentence';
 import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
 import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components/StagingStatus';
-import { RESULT_APPEARANCE, RESULT_LABEL, plural, shortDate } from '../format';
+import { plural, shortDate } from '../format';
 import { openPage, type Host } from '../host';
 import {
-  editGroup, groupRows, headlineFigures, headlineParts, headlineText, outcomeOf, progressText, readableReason, runKey, windowChange,
+  editGroup, groupRows, headlineFigures, headlineParts, headlineText, openAffectedOf, outcomeOf, progressText, runKey, stripDate, windowChange,
   type HeadlinePart, type PreviewSource,
 } from '../previewModel';
 import type { PolicyState, ReplayRowView, ReplayView, Result, StageResult, StagingView, StartReplayResult } from '../types';
@@ -33,7 +34,7 @@ import type { PolicyState, ReplayRowView, ReplayView, Result, StageResult, Stagi
 const POLL_MS = 2000;
 const FIRST_POLL_MS = 1000;
 const WINDOWS = [7, 30, 90] as const;
-const PAGE_ROWS = 10;
+const PAGE_ROWS = 5;
 
 type Safe = <T>(p: Promise<Result<T>>) => Promise<Result<T>>;
 type Source = PreviewSource;
@@ -84,28 +85,87 @@ function issueUrl(host: Host, key: string) {
   return `${host.siteUrl ?? ''}/browse/${encodeURIComponent(key)}`;
 }
 
-function Rows({ rows, host, open, planField }: { rows: ReplayRowView[]; host: Host; open: boolean; planField?: string }) {
+type TabKind = 'blocked' | 'open' | 'unchanged' | 'allowed';
+type RuleWords = NonNullable<ReplayView['result']>['rules'][number];
+
+/** A late approval doesn't count: said on its row, because it is why that row differs. */
+function rowNote(r: ReplayRowView, shared: string | null): string | null {
+  const late = r.approvers.filter((a) => a.decision === 'approved' && a.late).map((a) => a.name);
+  const clause = rowOutcome(r);
+  if (late.length) return `${clause} ${late.join(', ')} approved after it was paid, so it didn't count.`;
+  return clause === shared ? null : clause;
+}
+
+/** The clause most rows of a list share (the one stated once above the table), and how many share it. */
+function sharedClause(rows: ReplayRowView[]): { text: string; count: number } | null {
+  const tally = new Map<string, number>();
+  for (const r of rows) tally.set(rowOutcome(r), (tally.get(rowOutcome(r)) ?? 0) + 1);
+  const [text, count] = [...tally.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return text ? { text, count: count! } : null;
+}
+
+const STATUS_LOZENGE: Record<TabKind, (r: ReplayRowView) => ReactNode> = {
+  blocked: () => null,
+  open: () => <Lozenge appearance="warning">Needs approval</Lozenge>,
+  unchanged: (r) => (outcomeOf(r) === 'blocked' ? <Lozenge appearance="danger">Blocked either way</Lozenge> : <Lozenge appearance="success">Passes either way</Lozenge>),
+  allowed: () => <Lozenge appearance="information">No longer blocked</Lozenge>,
+};
+
+/**
+ * One tab's table (UI gate 2 C-B2, C-M1): THE rule once, the reason the rows share once ("All 12: No Finance (sample)
+ * approval found."), then rows of key, date, amount and plan, with a reason only where it differs. 5 rows, then "Show
+ * all N". Fixed column widths, the same in every tab.
+ */
+function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; host: Host; kind: TabKind; planField?: string; rules: RuleWords[] }) {
   const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, PAGE_ROWS);
   if (rows.length === 0) return <p className="rb-meta rb-tab-empty">None in this window.</p>;
+  const shown = all ? rows : rows.slice(0, PAGE_ROWS);
+  const shared = kind === 'unchanged' ? null : sharedClause(rows);
+  const notes = rows.map((r) => rowNote(r, shared?.text ?? null));
+  const anyNote = notes.some(Boolean);
+  const ruleIds = [...new Set(rows.map((r) => r.ruleId).filter((x): x is string => !!x))];
+  const used = rules.filter((r) => ruleIds.includes(r.id));
+  const open = kind === 'open';
+  const outcomeCol = kind !== 'blocked';
   return (
     <div className="rb-stack-150">
+      {(used.length > 0 || shared) && (
+        <div className="rb-stack-050 rb-tab-lead">
+          {used.map((r) => (
+            <RuleSentence key={r.id} rule={r.rule} size="small" />
+          ))}
+          {shared && (
+            <p className="rb-p">
+              <strong>{shared.count === rows.length ? `All ${rows.length.toLocaleString('en-US')}` : `${shared.count} of ${rows.length}`}:</strong>{' '}
+              {shared.text}
+            </p>
+          )}
+        </div>
+      )}
       <div className="rb-table-wrap">
         <table className="rb-table rb-preview-table">
+          <colgroup>
+            <col className="rb-col-request" />
+            <col className="rb-col-amount" />
+            <col className="rb-col-plan" />
+            {open && <col className="rb-col-approvals" />}
+            {(outcomeCol || anyNote) && <col />}
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">Request</th>
               <th scope="col" className="rb-num-col">Amount</th>
               <th scope="col">{planField ?? 'Details'}</th>
-              <th scope="col">{open ? 'Approvals so far' : 'Approver at the time'}</th>
-              <th scope="col" className="rb-cell-wide">Outcome and reason</th>
+              {open && <th scope="col">Approvals so far</th>}
+              {(outcomeCol || anyNote) && <th scope="col">{outcomeCol ? 'Outcome' : 'Note'}</th>}
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => {
               const url = issueUrl(host, r.key);
               const plan = planField ? r.values.find((v) => v.field === planField) : r.values[0];
-              const approvers = r.approvers.filter((a) => a.decision === 'approved');
+              const approvers = r.approvers.filter((a) => a.decision === 'approved' && !a.late);
+              const note = notes[rows.indexOf(r)];
               return (
                 <tr key={r.key}>
                   <td className="rb-cell-primary" data-label="Request">
@@ -119,45 +179,21 @@ function Rows({ rows, host, open, planField }: { rows: ReplayRowView[]; host: Ho
                     >
                       {r.key}
                     </a>
-                    <span className="rb-meta">{open ? `Requested ${dayText(r.date)}` : dayText(r.date)}</span>
+                    <span className="rb-meta">{open ? `Requested ${dayText(r.date)}` : dayText(stripDate(r))}</span>
                   </td>
                   <td className="rb-num rb-num-col" data-label="Amount">
                     {r.amount !== undefined ? valueWords(r.amount, r.amountField ?? 'Amount') : <span className="rb-subtlest">–</span>}
                   </td>
                   <td data-label={planField ?? 'Details'}>{plan ? plan.value : <span className="rb-subtlest">–</span>}</td>
-                  <td data-label={open ? 'Approvals so far' : 'Approver at the time'}>
-                    {approvers.length ? (
-                      <span className="rb-stack-025">
-                        {approvers.map((a, i) => (
-                          <span key={i} className="rb-block">
-                            {a.name}
-                            {a.late && <span className="rb-meta-inline"> · after the transition, so it didn't count</span>}
-                          </span>
-                        ))}
+                  {open && <td data-label="Approvals so far">{approvers.length ? approvers.map((a) => a.name).join(', ') : <span className="rb-subtle">None yet</span>}</td>}
+                  {(outcomeCol || anyNote) && (
+                    <td data-label={outcomeCol ? 'Outcome' : 'Note'} className={!outcomeCol && !note ? 'rb-cell-empty' : undefined}>
+                      <span className="rb-stack-050">
+                        {STATUS_LOZENGE[kind](r)}
+                        {kind === 'unchanged' ? <span className="rb-reason-text">{rowOutcome(r)}</span> : note && <span className="rb-reason-text">{note}</span>}
                       </span>
-                    ) : (
-                      <span className="rb-subtle">None</span>
-                    )}
-                  </td>
-                  <td data-label="Outcome and reason">
-                    <span className="rb-stack-050">
-                      {!open && outcomeOf(r) === 'blocked' ? (
-                        <span className="rb-row rb-row--tight">
-                          <Lozenge appearance="danger">Blocked now</Lozenge>
-                          <span className="rb-meta-inline">and under the edit</span>
-                        </span>
-                      ) : (
-                        <span className="rb-row rb-row--tight">
-                          <span className="rb-visually-hidden">{open ? 'Now: ' : 'Under the rules in force: '}</span>
-                          <Lozenge appearance={RESULT_APPEARANCE[r.before]}>{RESULT_LABEL[r.before]}</Lozenge>
-                          <span aria-hidden="true" className="rb-subtle">→</span>
-                          <span className="rb-visually-hidden">under the edit: </span>
-                          <Lozenge appearance={RESULT_APPEARANCE[r.after]}>{RESULT_LABEL[r.after]}</Lozenge>
-                        </span>
-                      )}
-                      <span className="rb-reason-text">{readableReason(r.reason)}</span>
-                    </span>
-                  </td>
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -165,7 +201,9 @@ function Rows({ rows, host, open, planField }: { rows: ReplayRowView[]; host: Ho
         </table>
       </div>
       {rows.length > PAGE_ROWS && !all && (
-        <Button onClick={() => setAll(true)}>{`Show all ${rows.length.toLocaleString('en-US')}`}</Button>
+        <div className="rb-row">
+          <Button onClick={() => setAll(true)}>{`Show all ${rows.length.toLocaleString('en-US')}`}</Button>
+        </div>
       )}
     </div>
   );
@@ -368,8 +406,14 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
 
   // ---- header
   const header = (
-    <header className="rb-editor-header rb-spread rb-spread--top">
+    <header className="rb-editor-header rb-preview-header">
       <div className="rb-stack-100">
+        {/* the one "Back to rules", on the content column (UI gate 2 C-m) */}
+        <div className="rb-back-row">
+          <Button appearance="subtle" spacing="compact" onClick={onBack}>
+            Back to rules
+          </Button>
+        </div>
         <p className="rb-eyebrow">Rulebook · Impact preview</p>
         <Heading size="large" as="h1">
           {s.title}
@@ -379,9 +423,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           {s.policy?.projectKey ? ` · Project ${s.policy.projectKey}` : ''}
         </p>
       </div>
-      <Button appearance="subtle" onClick={onBack}>
-        Back to rules
-      </Button>
     </header>
   );
 
@@ -389,11 +430,10 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     return (
       <main className="rb-editor rb-impact">
         {header}
-        <div className="rb-shell-body">
+        <div className="rb-preview-body">
           <SectionMessage
             appearance="information"
             title={!s.canEdit ? 'Previewing takes edit access' : 'Nothing to preview yet'}
-            actions={[<SectionMessageAction key="back" onClick={onBack}>Back to rules</SectionMessageAction>]}
           >
             <p className="rb-p">
               {!s.canEdit
@@ -405,84 +445,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       </main>
     );
   }
-
-  // ---- 1. the edit
-  const diffLabel = source?.kind === 'draft' ? 'The page draft' : 'Your edit';
-  const editBox = (
-    <section className="rb-stack-150 rb-preview-edit" aria-labelledby="rb-edit-title">
-      <div className="rb-stack-050">
-        <h2 className="rb-section-title" id="rb-edit-title">
-          {differs ? 'Try a different edit' : 'Edit a sentence, then preview it'}
-        </h2>
-        <p className="rb-meta">
-          {differs
-            ? `The page ${s.pageDraftDiffers ? 'draft' : 'text'} is below. Change a sentence to see what that edit would do instead. Nothing is saved to the page.`
-            : `This page matches ${activeVersion ? `v${activeVersion} in force` : 'its rules'}. Change a sentence below (for example an amount) to see what the edit would have done. One sentence per line; nothing is saved to the page.`}
-        </p>
-      </div>
-      <TextArea
-        aria-labelledby="rb-edit-title"
-        value={draftText}
-        minimumRows={Math.min(14, Math.max(4, s.sentences.length + 1))}
-        resize="vertical"
-        onChange={(e) => setDraftText(e.currentTarget.value)}
-      />
-      <div className="rb-row">
-        <Button
-          appearance="primary"
-          isDisabled={draftText.trim() === '' || draftText === pageText}
-          isLoading={busy && source?.kind === 'proposed'}
-          onClick={() => void run({ kind: 'proposed', text: draftText }, windowDays)}
-        >
-          Preview this edit
-        </Button>
-        {start && (
-          <Button appearance="subtle" onClick={() => setEditing(false)}>
-            Cancel
-          </Button>
-        )}
-        {draftText === pageText && <span className="rb-meta-inline">Change a sentence first.</span>}
-      </div>
-    </section>
-  );
-
-  const diffBlock = start && (
-    <section className="rb-stack-100" aria-labelledby="rb-diff-title">
-      <h2 className="rb-section-title" id="rb-diff-title">
-        {`${diffLabel} against ${activeVersion ? `v${activeVersion} in force` : 'no rules'}`}
-      </h2>
-      {start.sentences.length ? (
-        <SentenceDiff sentences={start.sentences} page={s.sentences} label={diffLabel} />
-      ) : (
-        <p className="rb-p rb-subtle">
-          No sentence differs from the version in force, so every request keeps its outcome. Try a different edit to see one.
-        </p>
-      )}
-      {!editing && (
-        <button type="button" className="rb-linkish" onClick={() => setEditing(true)}>
-          {source?.kind === 'draft' ? 'Try a different edit' : 'Change the edit'}
-        </button>
-      )}
-    </section>
-  );
-
-  // ---- notes (not previewed, older open requests)
-  const notes = [...(view?.notes ?? start?.notes ?? [])];
-  const notPreviewed = view?.notPreviewed ?? start?.notPreviewed ?? [];
-  const notesBlock = (notes.length > 0 || notPreviewed.length > 0) && (
-    <SectionMessage appearance="information" title="Not in this preview">
-      <ul className="rb-plain-list rb-stack-050">
-        {notPreviewed.map((n, i) => (
-          <li key={`np-${i}`}>
-            {n.text}: {n.reason.replace(/; not previewed$/, '')}.
-          </li>
-        ))}
-        {notes.map((n, i) => (
-          <li key={`n-${i}`}>{n}</li>
-        ))}
-      </ul>
-    </SectionMessage>
-  );
 
   // ---- window control (one row above the strip); off while a replay is starting, queued or running
   const replaying = busy || (!!start && !view?.result && view?.status !== 'failed' && !expired && !pollError);
@@ -504,6 +466,91 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     </div>
   );
 
+  // ---- 1. the edit
+  const diffLabel = source?.kind === 'draft' ? 'The page draft' : 'Your edit';
+  const editBox = (
+    <section className="rb-stack-150 rb-preview-edit" aria-labelledby="rb-edit-title">
+      <div className="rb-stack-050">
+        <h2 className="rb-section-title" id="rb-edit-title">
+          {differs ? 'Try a different edit' : 'Edit a sentence, then preview it'}
+        </h2>
+        <p className="rb-meta">
+          {differs
+            ? `The page ${s.pageDraftDiffers ? 'draft' : 'text'} is below. Change a sentence to see what that edit would do instead. Nothing is saved to the page.`
+            : `This page matches ${activeVersion ? `v${activeVersion} in force` : 'its rules'}. Change a sentence below (for example an amount) to see what the edit would have done. One sentence per line; nothing is saved to the page.`}
+        </p>
+      </div>
+      {/* grows with its text (UI gate 2 C-M10): every line visible at 390 too */}
+      <TextArea
+        aria-labelledby="rb-edit-title"
+        value={draftText}
+        minimumRows={Math.max(3, draftText.split('\n').length)}
+        resize="smart"
+        onChange={(e) => setDraftText(e.currentTarget.value)}
+      />
+      {windowRow}
+      <div className="rb-row">
+        <Button
+          appearance="primary"
+          isDisabled={draftText.trim() === '' || draftText === pageText}
+          isLoading={busy && source?.kind === 'proposed'}
+          onClick={() => void run({ kind: 'proposed', text: draftText }, windowDays)}
+        >
+          Preview this edit
+        </Button>
+        {start && (
+          <Button appearance="subtle" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        )}
+        {draftText === pageText && <span className="rb-meta-inline">Change a sentence first.</span>}
+      </div>
+    </section>
+  );
+
+  // every error state shows the same context: the header and the message, no stale diff (UI gate 2 C-m)
+  const errorState = !!startError || !!expired || !!pollError || (view?.status === 'failed' && !view.result);
+  const live = !!staged && !!start && staged.replayId === start.replayId && (s.staging?.version === staged.result.version ? s.staging.state === 'active' : !!staged.result.activated);
+  const diffBlock = start && !errorState && !live && (
+    <section className="rb-stack-100" aria-labelledby="rb-diff-title">
+      <h2 className="rb-section-title" id="rb-diff-title">
+        {`${diffLabel} against ${activeVersion ? `v${activeVersion} in force` : 'no rules'}`}
+      </h2>
+      {start.sentences.length ? (
+        <SentenceDiff sentences={start.sentences} page={s.sentences} label={diffLabel} />
+      ) : (
+        <p className="rb-p rb-subtle">
+          No sentence differs from the version in force, so every request keeps its outcome. Try a different edit to see one.
+        </p>
+      )}
+      {!editing && (
+        <button type="button" className="rb-linkish" onClick={() => setEditing(true)}>
+          {source?.kind === 'draft' ? 'Try a different edit' : 'Change the edit'}
+        </button>
+      )}
+    </section>
+  );
+
+  // ---- notes (not previewed, older open requests)
+  const notes = [...(view?.notes ?? start?.notes ?? [])];
+  // A sentence not previewed is said once, on its line in the diff (UI gate 2 C-m); here only the other notes.
+  const diffShowsNotPreviewed = (start?.sentences ?? []).some((x) => x.preview === 'not_previewed' || x.preview === 'no_rule');
+  const notPreviewed = diffShowsNotPreviewed ? [] : (view?.notPreviewed ?? start?.notPreviewed ?? []);
+  const notesBlock = !errorState && (notes.length > 0 || notPreviewed.length > 0) && (
+    <SectionMessage appearance="information" title="Not in this preview">
+      <ul className="rb-plain-list rb-stack-050">
+        {notPreviewed.map((n, i) => (
+          <li key={`np-${i}`}>
+            {n.text}: {n.reason.replace(/; not previewed$/, '')}.
+          </li>
+        ))}
+        {notes.map((n, i) => (
+          <li key={`n-${i}`}>{n}</li>
+        ))}
+      </ul>
+    </SectionMessage>
+  );
+
   // ---- the stage bar: "Stage change", then the staged change's status (live from the editor's state while it waits)
   const stagedHere = staged && start && staged.replayId === start.replayId ? staged : null;
   const stagedView: StagingView | null = stagedHere
@@ -518,78 +565,70 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         ...(stagedHere.result.activated ? { flagged: 0, unchecked: stagedHere.result.activated.checking } : {}),
       }
     : null;
-  const nextVersion = Math.max(s.policy?.latestVersion ?? 0, activeVersion ?? 0) + 1;
+  // THE target version: the server's (latest + 1), the same one stageChange stages (UI gate 2 C-B1a)
+  const nextVersion = s.policy?.nextVersion ?? Math.max(s.policy?.latestVersion ?? 0, activeVersion ?? 0) + 1;
   const proposed = source?.kind === 'proposed';
   const stageBar = (openCount: number) => {
     if (stagedView) {
       const differs = stagedView.state === 'staged' && stagedView.publishedDiffers !== undefined;
+      if (stagedView.state === 'staged' && (differs || stagedView.expired)) {
+        // UI gate 2 C-M4: a warning, with the way out; the results below are dimmed as the earlier text's
+        return (
+          <SectionMessage
+            appearance="warning"
+            title={stagedView.expired ? `v${stagedView.version} expired before it went live` : `v${stagedView.version} didn't go live`}
+            actions={[
+              <SectionMessageAction key="again" onClick={() => rerun()}>Preview again</SectionMessageAction>,
+              ...(onUnstage ? [<SectionMessageAction key="unstage" onClick={() => void unstageIt()}>Unstage</SectionMessageAction>] : []),
+            ]}
+          >
+            <p className="rb-p">{stagedView.expired ? STAGING_EXPIRED : PUBLISHED_DIFFERS}</p>
+          </SectionMessage>
+        );
+      }
       return (
-        <div className="rb-stack-150">
-          <div className="rb-stage-bar rb-stage-bar--done">
-            <div className="rb-stack-050">
-              <StagingStatus staging={stagedView} />
-              <p className="rb-meta">
-                {stagedView.state === 'active'
-                  ? `v${stagedView.version} is in force in ${s.policy?.projectKey ?? 'the project'} now.`
-                  : stagedView.expired
-                    ? STAGING_EXPIRED
-                    : differs
-                    ? PUBLISHED_DIFFERS
-                    : proposed
-                      ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
-                      : `Publish the page with this text to make it live.${openCount ? ` Rulebook then comments on the ${plural(openCount, 'open request')} it affects.` : ''}`}
-              </p>
-            </div>
-            <div className="rb-row">
-              {stagedView.state === 'active' ? (
-                <Button appearance="primary" onClick={onBack}>
-                  Back to rules
-                </Button>
-              ) : (
-                <>
-                  <Button appearance="subtle" onClick={onBack}>
-                    Back to rules
-                  </Button>
-                  {onUnstage && (
-                    <Button isLoading={stageBusy} onClick={() => void unstageIt()}>
-                      Unstage
-                    </Button>
-                  )}
-                  {differs || stagedView.expired ? (
-                    <Button appearance="primary" onClick={() => rerun()}>
-                      Preview again
-                    </Button>
-                  ) : (
-                    <Button appearance="primary" onClick={() => void openPage(pageId, true)}>
-                      Open page to publish
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
+        <div className="rb-stage-bar rb-stage-bar--done">
+          <div className="rb-stack-050">
+            <StagingStatus staging={stagedView} />
+            <p className="rb-meta">
+              {stagedView.state === 'active'
+                ? `v${stagedView.version} is in force in ${s.policy?.projectKey ?? 'the project'} now.`
+                : proposed
+                  ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
+                  : `Publish the page with this text to make it live.${openCount ? ` Rulebook then comments on the ${plural(openCount, 'open request')} it affects.` : ''}`}
+            </p>
           </div>
+          {stagedView.state !== 'active' && (
+            <div className="rb-row">
+              {onUnstage && (
+                <Button isLoading={stageBusy} onClick={() => void unstageIt()}>
+                  Unstage
+                </Button>
+              )}
+              <Button appearance="primary" onClick={() => void openPage(pageId, true)}>
+                Open page to publish
+              </Button>
+            </div>
+          )}
         </div>
       );
     }
-    const notPreviewedCount = (view?.notPreviewed ?? start?.notPreviewed ?? []).length;
     const replaces = s.staging?.state === 'staged' ? ` It replaces v${s.staging.version}, staged ${shortDate(s.staging.stagedAt)}.` : '';
+    // After a refusal, staging this preview can't work: "Preview again" first (UI gate 2 C-m)
+    const blocked = !!stageError;
     return (
       <div className="rb-stack-150">
         <div className="rb-stage-bar">
           <div className="rb-stack-025">
-            <p className="rb-p rb-strong">Stage this change</p>
+            <p className="rb-p rb-strong">{`Stage this change as v${nextVersion}`}</p>
             <p className="rb-meta" id="rb-stage-help">
-              {`It goes live as v${nextVersion} when the page is published with this text.`}
+              {'It goes live when the page is published with this text.'}
               {openCount ? ` The ${plural(openCount, 'open request')} it affects then ${openCount === 1 ? 'gets' : 'get'} a comment.` : ''}
-              {notPreviewedCount ? ` ${plural(notPreviewedCount, 'sentence')} ${notPreviewedCount === 1 ? "wasn't" : "weren't"} previewed: ${notPreviewedCount === 1 ? 'its rule stays' : 'their rules stay'} as before.` : ''}
               {replaces}
             </p>
           </div>
           <div className="rb-row">
-            <Button appearance="subtle" onClick={onBack}>
-              Back to rules
-            </Button>
-            <Button appearance="primary" isLoading={stageBusy} aria-describedby="rb-stage-help" onClick={() => void stageIt()}>
+            <Button appearance="primary" isLoading={stageBusy} isDisabled={blocked} aria-describedby="rb-stage-help" onClick={() => void stageIt()}>
               Stage change
             </Button>
           </div>
@@ -601,7 +640,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
             actions={
               stageError.code === 'PREVIEW_AGAIN' || stageError.code === 'PREVIEW_EXPIRED'
                 ? [<SectionMessageAction key="again" onClick={() => rerun()}>Preview again</SectionMessageAction>]
-                : undefined
+                : [<SectionMessageAction key="retry" onClick={() => setStageError(null)}>Try again</SectionMessageAction>]
             }
           >
             <p className="rb-p">{stageError.error}</p>
@@ -677,53 +716,79 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     );
   } else if (busy || (start && !result)) {
     results = <ProgressBlock start={start} view={view} />;
+  } else if (result && groups && figures && windowStart && windowEnd && stagedView?.state === 'active') {
+    // UI gate 2 C-M4: once live, the edit's what-if gives way to what is in force now
+    resultsShown = true;
+    results = (
+      <div className="rb-stack-200">
+        {stageBar(openAffectedOf(result))}
+        <section className="rb-stack-100" aria-labelledby="rb-live-title">
+          <Heading size="small" as="h2" id="rb-live-title">
+            {`v${stagedView.version} is in force`}
+          </Heading>
+          <p className="rb-p">
+            {`Jira checks ${s.policy?.projectKey ?? 'the project'} against v${stagedView.version} from now on.`}
+            {stagedView.flagged || stagedView.unchecked
+              ? ` Rulebook commented on ${plural(stagedView.flagged ?? 0, 'open request')} the change affects${stagedView.unchecked ? `; ${stagedView.unchecked} ${stagedView.unchecked === 1 ? 'is' : 'are'} still being checked` : ''}.`
+              : openAffectedOf(result)
+                ? ` Rulebook is commenting on the ${plural(openAffectedOf(result), 'open request')} the change affects.`
+                : ''}
+          </p>
+        </section>
+      </div>
+    );
   } else if (result && groups && figures && windowStart && windowEnd) {
     const empty = groups.past.length === 0;
     const failed = result.failed;
     const failedKeys = failed.flatMap((f) => f.keys);
-    const tabs = [
-      { key: 'blocked', title: 'Would have been blocked', rows: groups.newlyBlocked, open: false },
-      { key: 'open', title: 'Open requests affected', rows: groups.openAffected, open: true },
-      { key: 'unchanged', title: 'Unchanged', rows: groups.unchanged, open: false },
-      ...(groups.newlyAllowed.length > 0 ? [{ key: 'allowed', title: 'Would no longer be blocked', rows: groups.newlyAllowed, open: false }] : []),
+    const openCount = openAffectedOf(result);
+    const passing = groups.unchanged.filter((r) => outcomeOf(r) === 'unchanged').length;
+    const tabs: { key: TabKind; title: string; rows: ReplayRowView[] }[] = [
+      { key: 'blocked', title: 'Newly blocked', rows: groups.newlyBlocked },
+      { key: 'open', title: 'Open requests', rows: groups.openAffected },
+      { key: 'unchanged', title: 'Unchanged', rows: groups.unchanged },
+      ...(groups.newlyAllowed.length > 0 ? [{ key: 'allowed' as const, title: 'No longer blocked', rows: groups.newlyAllowed }] : []),
     ];
+    const stale = !!stagedView && stagedView.state === 'staged' && (stagedView.publishedDiffers !== undefined || !!stagedView.expired);
     resultsShown = true;
-    results = (
+    const body = (
       <div className="rb-stack-300">
-        <div className="rb-stack-200">
-          <Headline parts={headlineParts(figures)} text={headline} />
-          {result.partial && (
-            <SectionMessage appearance="warning" title="Some requests couldn't be read">
-              <p className="rb-p">The figures cover the requests Rulebook could read. These were left out:</p>
-              <ul className="rb-plain-list rb-stack-050 rb-gap-050">
-                {failed.map((f, i) => (
-                  <li key={i}>
-                    {f.keys.length ? (
-                      <>
-                        <span className="rb-num">{f.keys.slice(0, 8).join(', ')}</span>
-                        {f.keys.length > 8 ? ` and ${f.keys.length - 8} more` : ''}: {f.reason}
-                      </>
-                    ) : (
-                      f.reason
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {failedKeys.length > 0 && <p className="rb-meta rb-gap-050">{plural(failedKeys.length, 'request')} not previewed.</p>}
-            </SectionMessage>
-          )}
-          {result.hidden > 0 && (
-            <p className="rb-meta">{plural(result.hidden, 'request')} you can't view in Jira {result.hidden === 1 ? 'is' : 'are'} left out of these figures.</p>
-          )}
-        </div>
+        {!empty && (
+          <div className="rb-stack-200">
+            <Headline parts={headlineParts(figures)} text={headline} />
+            {result.partial && (
+              <SectionMessage appearance="warning" title="Some requests couldn't be read">
+                <p className="rb-p">The figures cover the requests Rulebook could read. These were left out:</p>
+                <ul className="rb-plain-list rb-stack-050 rb-gap-050">
+                  {failed.map((f, i) => (
+                    <li key={i}>
+                      {f.keys.length ? (
+                        <>
+                          <span className="rb-num">{f.keys.slice(0, 8).join(', ')}</span>
+                          {f.keys.length > 8 ? ` and ${f.keys.length - 8} more` : ''}: {f.reason}
+                        </>
+                      ) : (
+                        f.reason
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {failedKeys.length > 0 && <p className="rb-meta rb-gap-050">{plural(failedKeys.length, 'request')} not previewed.</p>}
+              </SectionMessage>
+            )}
+            {result.hidden > 0 && (
+              <p className="rb-meta">{plural(result.hidden, 'request')} you can't view in Jira {result.hidden === 1 ? 'is' : 'are'} left out of these figures.</p>
+            )}
+          </div>
+        )}
         <div className="rb-stack-150">
-          {windowRow}
+          {!editing && windowRow}
           {empty ? (
             <section className="rb-empty rb-stack-150" aria-labelledby="rb-preview-empty">
               <Heading size="small" as="h2" id="rb-preview-empty">
-                No past requests in this window
+                {`No past requests in the last ${figures.windowDays} days`}
               </Heading>
-              <p className="rb-p">Nothing went through {s.rules.active[0]?.scope.transitionName ?? 'the governed transition'} in the last {figures.windowDays} days, so there is nothing to replay.</p>
+              <p className="rb-p">{`Nothing went through ${s.rules.active[0]?.scope.transitionName ?? 'the governed transition'} in this window, so there is nothing to replay.`}</p>
               {nextWider && (
                 <div className="rb-row">
                   <Button onClick={() => changeWindow(nextWider)}>{`Pick a wider window: last ${nextWider} days`}</Button>
@@ -731,26 +796,45 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
               )}
             </section>
           ) : (
-            <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} />
+            <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} notRead={figures.notRead ?? 0} />
           )}
         </div>
-        {stageBar(groups.openAffected.length)}
-        <Tabs id="rb-preview-tabs">
-          <TabList>
+        {!stale && stageBar(openCount)}
+        {!empty && (
+          <Tabs id="rb-preview-tabs">
+            {/* short labels on a row that scrolls rather than wraps (UI gate 2 C-M9) */}
+            <div className="rb-tabs-scroll">
+              <TabList>
+                {tabs.map((t) => (
+                  <Tab key={t.key}>{`${t.title} (${t.rows.length.toLocaleString('en-US')})`}</Tab>
+                ))}
+              </TabList>
+            </div>
             {tabs.map((t) => (
-              <Tab key={t.key}>{`${t.title} (${t.rows.length.toLocaleString('en-US')})`}</Tab>
+              <TabPanel key={t.key}>
+                <div className="rb-tab-body rb-stack-100">
+                  {t.key === 'unchanged' && t.rows.length > 0 && (
+                    <p className="rb-meta">{`${passing.toLocaleString('en-US')} pass either way · ${(t.rows.length - passing).toLocaleString('en-US')} blocked under both`}</p>
+                  )}
+                  <Rows rows={t.rows} host={host} kind={t.key} planField={planField} rules={result.rules ?? []} />
+                </div>
+              </TabPanel>
             ))}
-          </TabList>
-          {tabs.map((t) => (
-            <TabPanel key={t.key}>
-              <div className="rb-tab-body">
-                <Rows rows={t.rows} host={host} open={t.open} planField={planField} />
-              </div>
-            </TabPanel>
-          ))}
-        </Tabs>
+          </Tabs>
+        )}
         {feedback && <FeedbackPrompt onSave={(input) => safe(api.saveFeedback(input))} />}
       </div>
+    );
+    results = stale ? (
+      <div className="rb-stack-200">
+        {stageBar(openCount)}
+        <div className="rb-stale">
+          <p className="rb-meta rb-stale-note">These results are for the earlier text.</p>
+          <div className="rb-stale-body">{body}</div>
+        </div>
+      </div>
+    ) : (
+      body
     );
   }
 
@@ -761,7 +845,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         {editing && editBox}
         {diffBlock}
         {notesBlock}
-        {!resultsShown && windowRow}
+        {!resultsShown && !editing && windowRow}
         {results}
       </div>
     </main>

@@ -852,6 +852,23 @@ span.rb-stack-075 {
     padding: var(--ds-space-100) 0;
   }
 }
+/* Preview cards at 390 (UI gate 2 C-M9): key and date on one line, the same layout for every card; no empty rows */
+@media (max-width: 599px) {
+  .rb-preview-table td.rb-cell-primary {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--ds-space-100);
+    padding-bottom: var(--ds-space-050);
+  }
+  .rb-preview-table td.rb-cell-primary .rb-meta {
+    display: inline;
+    margin-top: 0;
+  }
+  .rb-preview-table td.rb-cell-empty {
+    display: none;
+  }
+}
 
 /* Stacks win over the element resets above (lists, definition lists) that set margin: 0 */
 .rb-stack-050 > * + * {
@@ -1012,6 +1029,11 @@ button.rb-pq-chip:hover {
 .rb-rs-token--num {
   font-family: var(--ds-font-family-code);
   font-size: 0.9375em;
+}
+/* The approval count: body font, tabular figures (design direction, amended for UI gate 2 J-m16) */
+.rb-rs-token--count,
+.rb-tok-pill--count {
+  font-variant-numeric: tabular-nums;
 }
 .rb-rs-glue {
   white-space: nowrap;
@@ -1422,6 +1444,52 @@ button.rb-pq-chip:hover {
 }
 .rb-preview-headline {
   max-width: 72ch;
+  /* the wow sentence: font.heading.medium, inline, figures bold (UI gate 2 C-B2) */
+  font: var(--ds-font-heading-medium);
+  font-weight: var(--ds-font-weight-regular);
+}
+.rb-preview-headline .rb-figure {
+  font-weight: var(--ds-font-weight-bold);
+}
+.rb-back-row {
+  margin-left: calc(-1 * var(--ds-space-075));
+}
+/* The rule and the reason the rows share, said once above the table */
+.rb-tab-lead {
+  max-width: 100ch;
+}
+.rb-preview-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.rb-col-request {
+  width: 22%;
+}
+.rb-col-amount {
+  width: 14%;
+}
+.rb-col-plan {
+  width: 16%;
+}
+.rb-col-approvals {
+  width: 18%;
+}
+/* Tabs scroll sideways rather than wrap (C-M9) */
+.rb-tabs-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.rb-tabs-scroll [role='tablist'] {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+/* Results of an earlier text (C-M4): dimmed, said so */
+.rb-stale-note {
+  margin-bottom: var(--ds-space-150);
+}
+.rb-stale-body {
+  opacity: 0.55;
 }
 .rb-pq-chip--none {
   visibility: hidden;
@@ -1565,8 +1633,23 @@ html[data-color-mode='dark'] .rb-strip {
 }
 .rb-legend-item {
   display: inline-flex;
-  align-items: flex-end;
+  /* glyphs sit on the text baseline (UI gate 2 C-m) */
+  align-items: baseline;
   gap: var(--ds-space-075);
+}
+/* A partial result's "not read" band (C-M3): hatched, never a data colour */
+.rb-strip-unread {
+  fill: url(#rb-unread-hatch);
+  stroke: var(--ds-border);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.rb-legend .rb-strip-unread {
+  fill: var(--ds-background-neutral);
+}
+.rb-strip-hatch {
+  stroke: var(--ds-border-bold);
+  stroke-width: 1.5;
 }
 .rb-legend-glyph {
   flex: none;

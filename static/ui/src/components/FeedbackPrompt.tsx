@@ -31,9 +31,10 @@ export function FeedbackPrompt({ onSave, initial }: { onSave: Save; initial?: { 
   if (state === 'dismissed') return null;
   if (state === 'already') {
     return (
-      <section className="rb-feedback" aria-live="polite">
-        <p className="rb-p">You've already answered. Thanks.</p>
-      </section>
+      // UI gate 2 C-m: a plain line, not the prompt's box (there is nothing to answer)
+      <p className="rb-meta" role="status">
+        You've already answered this question. Thanks.
+      </p>
     );
   }
   if (state === 'sent') {

@@ -16,6 +16,8 @@ type Common = {
   /** The word as it reads in the sentence. */
   text: string;
   numeric?: boolean;
+  /** The approval count: body font with tabular figures, not font.code (UI gate 2 J-m16). */
+  count?: boolean;
   invalid?: boolean;
   disabled?: boolean;
 };
@@ -73,7 +75,7 @@ export function TokenEditor(props: MenuProps | InputProps) {
       <button
         ref={button}
         type="button"
-        className={`rb-tok-pill${props.numeric ? ' rb-tok-pill--num' : ''}${props.invalid ? ' is-invalid' : ''}`}
+        className={`rb-tok-pill${props.count ? ' rb-tok-pill--count' : props.numeric ? ' rb-tok-pill--num' : ''}${props.invalid ? ' is-invalid' : ''}`}
         aria-haspopup={props.kind === 'menu' ? 'listbox' : 'dialog'}
         aria-expanded={open}
         aria-controls={open ? popId : undefined}

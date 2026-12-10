@@ -33,8 +33,8 @@ export type ReplayRowView = {
 
 /** A previewed rule's structure for THE rule sentence (the same shape as the home's RuleWordsView). */
 export type ReplayRuleWords = {
-  conditions: { fieldId: string; fieldName: string; op: string; value: unknown }[];
-  exceptions: { fieldId: string; fieldName: string; op: string; value: unknown }[];
+  conditions: { fieldId: string; fieldName: string; op: '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in'; value: number | string | string[] }[];
+  exceptions: { fieldId: string; fieldName: string; op: '>' | '>=' | '<' | '<=' | '=' | '!=' | 'in'; value: number | string | string[] }[];
   requirement: { group: string; minCount: number };
   scope: { transitionName: string; issueTypeOrRequestType?: string };
 };

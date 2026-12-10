@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FEEDBACK_MAX, commentCounter, runKey, windowChange,
-  TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf, stripDate,
+  TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, layoutDays, tickHeights, unreadSpan, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf, stripDate,
   progressText,
 } from './previewModel';
 import type { ReplayRowView, ReplayView, RuleView } from './types';
@@ -32,8 +32,11 @@ function fixture() {
   return rows;
 }
 
-const view = (rows: ReplayRowView[]): Pick<ReplayView, 'result'> => ({
-  result: { total: rows.length, blockedBefore: 0, blockedAfter: 0, newlyBlocked: [], newlyAllowed: [], openAffected: [], rows, hidden: 0, failed: [], partial: false },
+const view = (rows: ReplayRowView[], over: Partial<NonNullable<ReplayView['result']>> = {}): Pick<ReplayView, 'result'> => ({
+  result: {
+    total: rows.length, blockedBefore: 0, blockedAfter: 0, newlyBlocked: [], newlyAllowed: [], openAffected: [], rows, hidden: 0, failed: [], partial: false,
+    openAffectedCount: groupRows(rows).openAffected.length, rules: [], notRead: 0, ...over,
+  },
 });
 
 describe('impact preview model', () => {
@@ -56,10 +59,10 @@ describe('impact preview model', () => {
     expect(expectOpen).toBeGreaterThan(0);
     // newest first
     expect(g.newlyBlocked.map((r) => r.date)).toEqual([...g.newlyBlocked.map((r) => r.date)].sort().reverse());
-    // Unchanged lists the requests blocked under both rules first, then the passing ones
-    const firstPassing = g.unchanged.findIndex((r) => outcomeOf(r) === 'unchanged');
-    expect(firstPassing).toBe(expectBoth);
-    expect(g.unchanged.slice(0, expectBoth).every((r) => outcomeOf(r) === 'blocked')).toBe(true);
+    // Unchanged lists the requests that pass either way first, then those blocked under both rules (UI gate 2 C-m)
+    const passing = 140 - expectNewly - expectBoth;
+    expect(g.unchanged.findIndex((r) => outcomeOf(r) === 'blocked')).toBe(passing);
+    expect(g.unchanged.slice(0, passing).every((r) => outcomeOf(r) === 'unchanged')).toBe(true);
     expect(outcomeCounts(rows)).toEqual({ unchanged: 140 - expectNewly - expectBoth, blocked: expectBoth, newly_blocked: expectNewly, newly_allowed: 0 });
   });
 
@@ -76,6 +79,48 @@ describe('impact preview model', () => {
     expect(headlineText(f)).toBe(
       `${expectNewly} of the last 30 days' 140 requests would have been newly blocked by the edit. ${expectOpen} open requests now need Finance approval.`,
     );
+  });
+
+  it('UI gate 2 C-B1a: open requests affected is the stored figure, not a recount of the rows shown', () => {
+    const stored = expectOpen + 2; // two open requests the caller can't view
+    expect(headlineFigures(view(rows, { openAffectedCount: stored }), 30, 'Finance')!.openAffected).toBe(stored);
+  });
+
+  it('UI gate 2 C-M3: a partial result says how many requests were read and how many were not', () => {
+    const read = rows.filter((r) => r.date < '2026-12-01');
+    const pastRead = read.filter((r) => !r.open).length;
+    const newly = groupRows(read).newlyBlocked.length;
+    const f = headlineFigures(view(read, { partial: true, notRead: 40 }), 30, 'Finance')!;
+    expect(f.notRead).toBe(40);
+    expect(headlineText(f)).toMatch(new RegExp(`^${newly} of the ${pastRead} requests Rulebook could read \\(40 not read\\) would have been newly blocked by the edit\\.`));
+    // Not partial: no "not read" figure, whatever the field says.
+    expect(headlineFigures(view(read, { notRead: 40 }), 30)!.notRead).toBeUndefined();
+    const band = unreadSpan(read, START, END, 40)!;
+    const s = layoutStrip(read, START, END, 1300);
+    expect(band.to).toBe(s.days - 1);
+    expect(band.from).toBe(Math.max(...s.ticks.map((t) => t.day)) + 1);
+    expect(unreadSpan(read, START, END, 0)).toBeNull();
+  });
+
+  it('UI gate 2 C-M2: 24/36/48px marks from 900px; below 600px one stacked mark per day, one row, every request counted', () => {
+    expect(tickHeights(1280)).toEqual({ unchanged: 24, blocked: 36, newly_blocked: 48, newly_allowed: 36 });
+    expect(tickHeights(899)).toEqual(TICK_HEIGHT);
+    const d = layoutDays(rows, START, END, 358);
+    const s = layoutStrip(rows, START, END, 1300);
+    expect(d.days).toBe(s.days);
+    expect(d.columns.reduce((n, c) => n + c.rows.length, 0)).toBe(140);
+    expect(d.columns.reduce((n, c) => n + c.counts.newly_blocked, 0)).toBe(expectNewly);
+    expect(new Set(d.columns.map((c) => c.day)).size).toBe(d.columns.length);
+    for (const c of d.columns) {
+      expect(c.x).toBeGreaterThan(0);
+      expect(c.x).toBeLessThan(358);
+    }
+    expect(d.labels.length).toBeGreaterThanOrEqual(4);
+    expect(d.labels.length).toBeLessThanOrEqual(5);
+    // A 7-day strip labels every day (C-m).
+    const week = rows.filter((r) => r.date >= '2026-12-01');
+    expect(layoutStrip(week, '2026-12-01T00:00:00Z', '2026-12-07T00:00:00Z', 1300).lines[0].weeks).toHaveLength(7);
+    expect(layoutDays(week, '2026-12-01T00:00:00Z', '2026-12-07T00:00:00Z', 358).labels).toHaveLength(7);
   });
 
   it('pluralises, says "None", and adds the loosened count', () => {
@@ -162,8 +207,8 @@ describe('impact preview model', () => {
   });
 
   it('reads progress against the approximate count', () => {
-    expect(progressText(62, 140, 'running')).toBe('Replaying 87 of about 140 requests…');
-    expect(progressText(0, 1, 'queued')).toBe('Waiting to start · about 1 request in the window');
+    expect(progressText(62, 140, 'running')).toBe('Replaying 87 of about 140 requests, open ones included…');
+    expect(progressText(0, 1, 'queued')).toBe('Waiting to start · about 1 request, open ones included');
   });
 
   it('re-runs the last source on a window change, also a proposed edit while its box is open; caches per source and window', () => {

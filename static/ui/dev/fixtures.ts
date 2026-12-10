@@ -1,6 +1,8 @@
 /**
- * DEV HARNESS ONLY. SAMPLE DATA: a made-up refund policy, project and groups used to render every UI state for the
- * UI review gate. None of it is a real customer, page or record.
+ * DEV HARNESS ONLY. SAMPLE DATA: the sample Rulebook itself sets up (project "Refunds (sample)" RFS, group "Finance
+ * (sample)", transition "Pay refund", page "Sample: Refund & Payments Policy"), so every state tells the live demo's
+ * one story (UI gate 2 C-B1b, J-m6): v1 ($500) in force, the page edited to $300, previewed and staged as v2. The
+ * figures come from the real generator and evaluator (fixturesPreview.ts). None of it is a real customer or record.
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView, StagingView } from '../src/types';
 import * as P from './fixturesPreview';
@@ -27,16 +29,20 @@ const PROJECT = 'RFS';
 const NOW = Date.now();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 
+const GROUP = P.GROUP;
+export const PAGE_TITLE = 'Sample: Refund & Payments Policy';
+/** The sample page's sentences (src/sample/policy.ts), word for word. */
 const TEXT = [
-  'Refund policy',
-  'Refunds over $500 require Finance approval before Pay refund.',
-  'Enterprise customers are exempt from the Finance approval step.',
-  'Refunds over $5,000 require two Finance approvals before Pay refund.',
-  "Goodwill refunds rely on the support agent's judgment.",
-  'Every refund over $50 needs Support leads approval before Approve refund.',
-  'Questions about this policy go to the finance operations channel.',
+  'This page is the refund policy for customers of the Refunds (sample) project.',
+  `Refunds over $500 require ${GROUP} approval before payment unless the customer is on an Enterprise plan.`,
+  `Refunds over $5,000 require two ${GROUP} approvals before payment.`,
+  `Refunds for customers in a billing dispute need extra care, and Finance should use judgment before paying them.`,
+  'An approval by the person who requested the refund does not count.',
+  'Each refund request records the amount, the customer plan and the request date.',
 ];
-const ids = ['a1f0c3d2e1', 'b2e1d4c3f2', 'c3d2e5f4a3', 'd4c3f6a5b4', 'e5b4a7b6c5', 'f6a5b8c7d6', 'a7b6c9d8e7'];
+const ids = ['a1f0c3d2e1', 'b2e1d4c3f2', 'c3d2e5f4a3', 'd4c3f6a5b4', 'e5b4a7b6c5', 'f6a5b8c7d6'];
+/** Open requests the $500 -> $300 edit affects: computed by the real evaluator, the same figure on every surface. */
+const OPEN_AFFECTED = P.sampleRows().filter((r) => r.open && (r.after === 'block' || r.after === 'indeterminate') && r.before !== 'block' && r.before !== 'indeterminate').length;
 const sentences = (over: Partial<Record<number, Partial<SentenceView>>> = {}): SentenceView[] =>
   TEXT.map((text, i) => ({ id: ids[i], n: i + 1, text, diff: 'same', ...over[i] }));
 
@@ -44,16 +50,15 @@ const CATALOGS: Catalogs = {
   fields: [
     { id: 'customfield_10050', name: 'Amount', type: 'number' },
     { id: 'customfield_10051', name: 'Customer plan', type: 'option' },
-    { id: 'customfield_10052', name: 'Refund reason', type: 'option' },
-    { id: 'customfield_10053', name: 'Region', type: 'text' },
+    { id: 'customfield_10052', name: 'Refund reason', type: 'text' },
   ],
   transitions: [
     { id: '31', name: 'Pay refund', toStatusId: '10003' },
-    { id: '21', name: 'Approve refund', toStatusId: '10002' },
-    { id: '41', name: 'Reject', toStatusId: '10004' },
+    { id: '21', name: 'Approve', toStatusId: '10002' },
+    { id: '41', name: 'Reopen', toStatusId: '10001' },
   ],
-  issueTypes: ['Refund request', 'Task'],
-  groups: ['Finance', 'Support leads', 'Legal'],
+  issueTypes: ['Task'],
+  groups: [GROUP, 'jira-software-users', 'site-admins'],
 };
 
 const cite = (i: number, changed = false) => ({ sentenceId: ids[i], n: i + 1, text: TEXT[i], changed });
@@ -66,43 +71,40 @@ function rules(status: RuleView['status'], version: number): RuleView[] {
   const approvedAt = status === 'active' ? daysAgo(18) : undefined;
   return [
     {
-      id: `r-refund-500-v${version}`, version, status, sentenceIds: [ids[1], ids[2]], cites: [cite(1), cite(2)], scope: scope('31'),
+      id: `r-refund-500-v${version}`, version, status, sentenceIds: [ids[1]], cites: [cite(1)], scope: scope('31'),
       conditions: [{ fieldId: 'customfield_10050', fieldName: 'Amount', op: '>', value: 500 }],
       exceptions: [{ fieldId: 'customfield_10051', fieldName: 'Customer plan', op: '=', value: 'Enterprise' }],
-      requirement: { group: 'Finance', minCount: 1 }, ...(approvedAt ? { approvedAt } : {}),
+      requirement: { group: GROUP, minCount: 1 }, ...(approvedAt ? { approvedAt } : {}),
     },
     {
-      id: `r-refund-5000-v${version}`, version, status, sentenceIds: [ids[3]], cites: [cite(3)], scope: scope('31'),
+      id: `r-refund-5000-v${version}`, version, status, sentenceIds: [ids[2]], cites: [cite(2)], scope: scope('31'),
       conditions: [{ fieldId: 'customfield_10050', fieldName: 'Amount', op: '>', value: 5000 }], exceptions: [],
-      requirement: { group: 'Finance', minCount: 2 }, ...(approvedAt ? { approvedAt } : {}),
-    },
-    {
-      id: `r-refund-50-v${version}`, version, status, sentenceIds: [ids[5]], cites: [cite(5)],
-      scope: { ...scope('21'), issueTypeOrRequestType: 'Refund request' },
-      conditions: [{ fieldId: 'customfield_10050', fieldName: 'Amount', op: '>', value: 50 }], exceptions: [],
-      requirement: { group: 'Support leads', minCount: 1 }, ...(approvedAt ? { approvedAt } : {}),
+      requirement: { group: GROUP, minCount: 2 }, ...(approvedAt ? { approvedAt } : {}),
     },
   ];
 }
 
 const NEEDS_HUMAN = [
-  `"${TEXT[4].replace(/\.$/, '')}": relies on judgment ("use judgment", "where appropriate" or similar), which cannot be checked automatically.`,
+  `"${TEXT[3].replace(/\.$/, '')}": relies on judgment ("use judgment", "where appropriate" or similar), which cannot be checked automatically.`,
+  `"${TEXT[4].replace(/\.$/, '')}": says who may approve, which Rulebook already applies to every rule (a requester's own approval never counts).`,
 ];
 
 type StateOver = Partial<PolicyState> & { policy?: PolicyState['policy'] };
 function state(over: StateOver = {}): PolicyState {
   const base: PolicyState = {
-    pageId: SAMPLE_PAGE_ID, title: 'Refund policy', pageVersion: 4, policy: null,
+    pageId: SAMPLE_PAGE_ID, title: PAGE_TITLE, pageVersion: 4, policy: null,
     rules: { draft: [], staged: [], active: [] }, needsHuman: [], sentences: sentences(), removedSentences: [],
-    coverage: { version: null, mapped: 0, total: 7, needsHuman: 0, text: '0 of 7 sentences mapped' },
+    coverage: { version: null, mapped: 0, total: 6, needsHuman: 0, text: '0 of 6 sentences mapped' },
     pageChanged: false, draftPending: false, canEdit: true, catalogs: CATALOGS,
   };
   return { ...base, ...over };
 }
-const linked = (o: Partial<NonNullable<PolicyState['policy']>> = {}): PolicyState['policy'] => ({
-  id: 'sample-policy', projectKey: PROJECT, latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo', draftedAt: daysAgo(0), ...o,
-});
-const MAPPED = { version: 1, mapped: 4, total: 7, needsHuman: 1, text: '4 of 7 sentences mapped · 1 needs a human' };
+const linked = (o: Partial<NonNullable<PolicyState['policy']>> = {}): PolicyState['policy'] => {
+  const p = { id: 'sample-policy', projectKey: PROJECT, latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo' as const, draftedAt: daysAgo(0), ...o };
+  // the server's one target version (nextVersionOf): latest + 1, or in force + 1
+  return { ...p, nextVersion: o.nextVersion ?? Math.max(p.latestVersion, p.activeVersion ?? 0) + 1 };
+};
+const MAPPED = { version: 1, mapped: 2, total: 6, needsHuman: 2, text: '2 of 6 sentences mapped · 2 need a human' };
 
 const S = {
   empty: state(),
@@ -133,7 +135,7 @@ const S = {
 };
 
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
-const projects = ok([{ key: PROJECT, name: 'Refund Service' }, { key: 'FIN', name: 'Finance Operations' }]);
+const projects = ok([{ key: PROJECT, name: 'Refunds (sample)' }]);
 const byline = (location = '') => ({ type: 'confluence:contentBylineItem', content: { id: SAMPLE_PAGE_ID, type: 'page' }, location });
 const editor = (query = `?pageId=${SAMPLE_PAGE_ID}`) => ({
   type: 'confluence:globalPage',
@@ -175,10 +177,13 @@ async function editToken(root: HTMLElement, label: string, value: string) {
   await wait(200);
 }
 
-const changedSentences = sentences({
-  1: { text: 'Refunds over $300 require Finance approval before Pay refund.', diff: 'changed', before: TEXT[1] },
-  6: { id: 'b8c7d0e9f8', text: 'Refunds to a new card need a Finance check before Pay refund.', diff: 'added' },
-});
+const TEXT_300 = TEXT[1].replace('$500', '$300');
+const changedSentences = [
+  ...sentences({ 1: { text: TEXT_300, diff: 'changed', before: TEXT[1] } }),
+  { id: 'b8c7d0e9f8', n: 7, text: `Refunds to a new card need a ${GROUP} check before payment.`, diff: 'added' as const },
+];
+/** The real demo path: v1 in force, the page's unpublished draft says $300 (previewed at once). */
+const pageDraft = (): PolicyState => ({ ...S.active, pageDraftDiffers: true, draftSentences: TEXT.map((t) => t.replace('$500', '$300')) });
 
 export const SCENARIOS: Scenario[] = [
   // ---------------- byline
@@ -272,10 +277,10 @@ export const SCENARIOS: Scenario[] = [
     extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
   },
   {
-    view: 'editor', name: 'selected', title: 'Sentence selected', note: 'Sentence §4 selected: its rule card is highlighted.',
+    view: 'editor', name: 'selected', title: 'Sentence selected', note: 'Sentence §3 selected: its rule card is highlighted.',
     extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
     after: async (root) => {
-      const el = await waitFor(() => root.querySelector<HTMLButtonElement>(`button[data-sentence-id="${ids[3]}"]`));
+      const el = await waitFor(() => root.querySelector<HTMLButtonElement>(`button[data-sentence-id="${ids[2]}"]`));
       el.click();
     },
   },
@@ -292,7 +297,7 @@ export const SCENARIOS: Scenario[] = [
         rules: {
           ...S.drafts.rules,
           draft: S.drafts.rules.draft.map((r, i) =>
-            i === 2 ? { ...r, conditions: [{ fieldId: 'customfield_10999', fieldName: 'Refund total', op: '>' as const, value: 50 }] } : r),
+            i === 1 ? { ...r, conditions: [{ fieldId: 'customfield_10999', fieldName: 'Refund total', op: '>' as const, value: 5000 }] } : r),
         },
       }),
     },
@@ -304,20 +309,29 @@ export const SCENARIOS: Scenario[] = [
       getPolicyState: ok(S.drafts),
       updateRule: {
         ok: false,
-        error: "This rule can't be saved: Finance has 2 members, so 3 approvals could never be given.",
-        fieldErrors: [{ path: 'requirement.minCount', message: 'Finance has 2 members' }],
+        error: `This rule can't be saved: ${GROUP} has 2 members, so 3 approvals could never be given.`,
+        fieldErrors: [{ path: 'requirement.minCount', message: `${GROUP} has 2 members` }],
       },
     },
     after: (root) => editToken(root, 'Number of approvals', '3'),
   },
   {
-    view: 'editor', name: 'approved', title: 'Approved (success Flag)', note: 'After "Approve 3 rules" on a first version: Flag bottom-left, rules in force.',
+    view: 'editor', name: 'approved', title: 'Approved (success Flag)', note: 'After "Approve 2 rules" on a first version: Flag bottom-left, rules in force, Pay refund runs the check.',
     extension: editor(), storage: COACH_DISMISSED,
     responses: {
       getPolicyState: (_p, n) => ok(n === 0 ? S.drafts : S.active),
-      approveRules: ok({ staged: 3, activated: 3, activatesOnPublish: false }),
+      approveRules: ok({ staged: 2, activated: 2, activatesOnPublish: false, enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }] }),
     },
-    after: (root) => click(root, 'Approve 3 rules'),
+    after: (root) => click(root, 'Approve 2 rules'),
+  },
+  {
+    view: 'editor', name: 'approved-no-check', title: 'Approved, check missing (J-B1)', note: 'Approved, but Pay refund does not run "Rulebook policy check": the exact path to add it.',
+    extension: editor(), storage: COACH_DISMISSED,
+    responses: {
+      getPolicyState: (_p, n) => ok(n === 0 ? S.drafts : S.active),
+      approveRules: ok({ staged: 2, activated: 2, activatesOnPublish: false, enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'missing' }] }),
+    },
+    after: (root) => click(root, 'Approve 2 rules'),
   },
   {
     view: 'editor', name: 'staged', title: 'Later version (draft beside the version in force)', note: 'v2 draft beside v1 in force: each changed rule shows its change.',
@@ -348,16 +362,16 @@ export const SCENARIOS: Scenario[] = [
       getPolicyState: ok({
         ...S.drafts,
         sentences: changedSentences,
-        removedSentences: [{ id: ids[6], text: TEXT[6], n: 7 }],
+        removedSentences: [{ id: ids[5], text: TEXT[5], n: 6 }],
         pageChanged: true,
-        rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(1, true), cite(2)] } : r)) },
+        rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(1, true)] } : r)) },
       }),
     },
   },
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 2, total: 7, needsHuman: 1, text: '2 of 7 sentences mapped · 1 needs a human' } }) },
+    responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } }) },
   },
   ...previewScenarios(),
   ...stagingScenarios(),
@@ -365,16 +379,17 @@ export const SCENARIOS: Scenario[] = [
 
 // ---------------- stage -> publish (Task 14)
 function stagingScenarios(): Scenario[] {
-  const sv = (o: Partial<StagingView> = {}): StagingView => ({ version: 2, state: 'staged', stagedAt: daysAgo(0), notPreviewed: 0, openAffected: 3, ...o });
+  const sv = (o: Partial<StagingView> = {}): StagingView => ({ version: 2, state: 'staged', stagedAt: daysAgo(0), notPreviewed: 0, openAffected: OPEN_AFFECTED, ...o });
+  const staged = { version: 2, staged: 2, notPreviewed: 0, openAffected: OPEN_AFFECTED };
   const stagedState = (o: Partial<StagingView> = {}) => ({ ...S.staged, pageChanged: true, staging: sv(o) });
-  const text300 = 'Refunds over $300 require Finance approval before Pay refund.';
+  const text300 = TEXT_300;
   const activeV2 = rules('active', 2).map((r, i) => (i === 0
-    ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(1), text: text300 }, cite(2)] }
+    ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(1), text: text300 }] }
     : { ...r, approvedAt: daysAgo(0) }));
   const liveState = state({
     policy: linked({ latestVersion: 2, activeVersion: 2, activeSince: daysAgo(0), draftedAt: daysAgo(0) }),
     rules: { draft: [], staged: [], active: activeV2 }, needsHuman: NEEDS_HUMAN, coverage: { ...MAPPED, version: 2 },
-    staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 3 }), pageVersion: 5,
+    staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: OPEN_AFFECTED }), pageVersion: 5,
     // the published page now says $300 (what was previewed and staged)
     sentences: sentences({ 1: { text: text300 } }),
   });
@@ -388,7 +403,7 @@ function stagingScenarios(): Scenario[] {
     await wait(700);
   };
   /** Before staging: v1 in force and the page draft says $300 (previewed at once). */
-  const edited = state({ ...S.active, pageChanged: true, sentences: changedSentences.slice(0, 6) });
+  const edited = pageDraft();
   /** getPolicyState: the edited page first, then (after staging) the given state. */
   const before = (after: PolicyState): Responder => (_p, n) => ok(n === 0 ? edited : after);
   return [
@@ -405,7 +420,7 @@ function stagingScenarios(): Scenario[] {
       ...pre, name: 'preview-staged', title: 'Stage: staged (Flag)', note: 'After Stage change: Flag bottom-left, the bar shows "v2 staged · goes live on publish".',
       responses: {
         getPolicyState: before(stagedState()), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
-        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
+        stageChange: ok(staged), getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
       },
       after: stage,
     },
@@ -413,7 +428,7 @@ function stagingScenarios(): Scenario[] {
       ...pre, name: 'preview-staged-differs', title: 'Stage: published text differs', note: 'The page was published with other text: staged stays, "Preview again".',
       responses: {
         getPolicyState: before(stagedState({ publishedDiffers: 5 })), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
-        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), getDraftStatus: ok({ latestVersion: 2, staging: sv({ publishedDiffers: 5 }) }),
+        stageChange: ok(staged), getDraftStatus: ok({ latestVersion: 2, staging: sv({ publishedDiffers: 5 }) }),
       },
       after: stage,
     },
@@ -421,7 +436,7 @@ function stagingScenarios(): Scenario[] {
       ...pre, name: 'preview-staged-live', title: 'Stage: already published (live at once)', note: 'The page already had the previewed text: v2 live, open requests flagged.',
       responses: {
         getPolicyState: before(liveState), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
-        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3, activated: { checking: 3 } }),
+        stageChange: ok({ ...staged, activated: { checking: OPEN_AFFECTED } }),
       },
       after: stage,
     },
@@ -448,7 +463,7 @@ function stagingScenarios(): Scenario[] {
       extension: editor(), storage: COACH_DISMISSED,
       responses: {
         getPolicyState: (_p, n) => ok(n === 0 ? stagedState() : liveState),
-        getDraftStatus: ok({ latestVersion: 2, staging: sv({ state: 'active', flagged: 3 }) }),
+        getDraftStatus: ok({ latestVersion: 2, staging: sv({ state: 'active', flagged: OPEN_AFFECTED }) }),
       },
       after: async () => {
         await wait(5600);
@@ -471,7 +486,7 @@ function stagingScenarios(): Scenario[] {
       extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 1, unchecked: 2 }) }) },
     },
     {
-      view: 'byline', name: 'activated-late', title: 'Activated after an unstage', note: 'The publish won the race: "v2 active (unstage came too late)", nobody flagged.',
+      view: 'byline', name: 'activated-late', title: 'Activated after an unstage', note: 'The publish won the race: "Unstage arrived after publish; v2 is in force.", nobody flagged.',
       extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 0, unstagedLate: true }) }) },
     },
     {
@@ -487,7 +502,7 @@ function stagingScenarios(): Scenario[] {
       ...pre, name: 'preview-unstaged', title: 'Stage: unstaged again', note: 'Stage change, then Unstage: Flag "Unstaged v2", the bar offers Stage change again.',
       responses: {
         getPolicyState: (_p, n) => ok(n === 1 ? stagedState() : edited), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
-        stageChange: ok({ version: 2, staged: 3, notPreviewed: 0, openAffected: 3 }), unstageChange: ok({ version: 2 }),
+        stageChange: ok(staged), unstageChange: ok({ version: 2 }),
         getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
       },
       after: async (root) => {
@@ -509,11 +524,11 @@ function previewScenarios(): Scenario[] {
     const days = Number(/-(\d+)$/.exec(String(p.replayId ?? ''))?.[1] ?? 30);
     const { windowStart: _s, windowEnd: _e, ...keep } = o.start ?? P.started();
     // sample rows for that window (the 30-day sample scaled), unless the state gives its own
-    const rows = o.rows ?? (days === 30 ? undefined : P.sampleRows(500, 300, Math.round((140 * days) / 30), 9, days));
+    const rows = o.rows ?? (days === 30 ? undefined : P.sampleRows(500, o.to ?? 300, days));
     return ok(P.replayView({ ...o, ...(rows ? { rows } : {}), start: P.started({ ...keep, windowDays: days, replayId: `sample-replay-${days}` }) }));
   };
   const draft = (getReplay: Responder, extra: Record<string, Responder> = {}): Record<string, Responder> => ({
-    getPolicyState: ok(S.pending), startReplay: P.startFor(), getReplay, feedbackPrompt: noPrompt, saveFeedback: ok({ saved: true }), ...extra,
+    getPolicyState: ok(pageDraft()), startReplay: P.startFor(), getReplay, feedbackPrompt: noPrompt, saveFeedback: ok({ saved: true }), ...extra,
   });
   const tab = (label: string) => async (root: HTMLElement) => {
     const t = await waitFor(() => [...root.querySelectorAll<HTMLElement>('[role="tab"]')].find((x) => x.textContent?.startsWith(label)) ?? null);
@@ -527,8 +542,13 @@ function previewScenarios(): Scenario[] {
     area.dispatchEvent(new Event('input', { bubbles: true }));
     await wait(100);
   };
-  const notes = P.started({ sentences: P.DIFF_NOTES, notPreviewed: [{ text: '"Refunds to a new card should be checked by Finance where appropriate"', reason: 'needs a human (relies on judgment: "where appropriate"); not previewed' }], notes: ["Open requests created more than 90 days ago aren't previewed."] });
+  const notes = P.started({ sentences: P.DIFF_NOTES, notPreviewed: [{ text: `"${P.NEW_CARD.replace(/\.$/, '')}"`, reason: 'needs a human (relies on judgment: "where appropriate"); not previewed' }], notes: ["Open requests created more than 90 days ago aren't previewed."] });
   const loosened = P.started({ sentences: P.DIFF_800 });
+  // a partial run: the newest 40 past requests not read (the replay reads oldest first)
+  const all = P.sampleRows();
+  const pastKeys = all.filter((r) => !r.open).sort((a, b) => a.date.localeCompare(b.date)).map((r) => r.key);
+  const unread = pastKeys.slice(-40);
+  const partialRows = all.filter((r) => !unread.includes(r.key));
   return [
     {
       ...base, name: 'preview-draft-diff', title: 'Preview: page draft, done', note: 'Draft differs: previewed at once. Diff, headline, strip, tabs.',
@@ -549,7 +569,7 @@ function previewScenarios(): Scenario[] {
       },
     },
     {
-      ...base, name: 'preview-progress', title: 'Preview: replaying', note: '"Replaying 87 of about 149…", progress bar, skeleton strip.',
+      ...base, name: 'preview-progress', title: 'Preview: replaying', note: '"Replaying 84 of about 145 requests, open ones included…", progress bar, skeleton strip.',
       responses: draft(ok(P.replayView({ status: 'running', progress: 58 }))),
     },
     {
@@ -573,13 +593,18 @@ function previewScenarios(): Scenario[] {
     },
     {
       ...base, name: 'preview-allowed', title: 'Preview: loosening edit', note: '$500 to $800: a fourth tab, "Would no longer be blocked".',
-      responses: draft(done({ start: loosened, rows: P.sampleRows(500, 800) }), { startReplay: P.startFor({ sentences: P.DIFF_800 }) }),
+      responses: draft(done({ start: loosened, to: 800 }), { startReplay: P.startFor({ sentences: P.DIFF_800 }) }),
+      // captured once the replay is done (UI gate 2 C-M12), not at "Waiting to start"
+      after: async (root) => {
+        await waitFor(() => root.querySelector('.rb-strip-plot'), 6000);
+        await wait(900);
+      },
     },
     {
       ...base, name: 'preview-partial', title: 'Preview: partial result', note: 'One chunk unread: the banner says which and why.',
       responses: draft(done({
-        rows: P.sampleRows().slice(0, 100).concat(P.sampleRows().filter((r) => r.open)),
-        extra: { partial: true, failed: [{ keys: Array.from({ length: 40 }, (_, i) => `RFS-${220 + i}`), reason: 'Jira asked Rulebook to slow down, so these requests were not read.' }] },
+        rows: partialRows,
+        extra: { partial: true, notRead: unread.length, failed: [{ keys: unread, reason: 'Jira asked Rulebook to slow down, so these requests were not read.' }] },
       })),
     },
     {
@@ -640,6 +665,11 @@ function previewScenarios(): Scenario[] {
     {
       ...base, name: 'preview-feedback', title: 'Preview: feedback prompt', note: 'First completed preview: the one-question prompt below the results.',
       responses: draft(done(), { feedbackPrompt: ok({ show: true }) }),
+      after: async (root) => {
+        await waitFor(() => root.querySelector('.rb-feedback'), 6000);
+        root.querySelector('.rb-feedback')?.scrollIntoView({ block: 'center' });
+        await wait(300);
+      },
     },
     {
       ...base, name: 'preview-feedback-over', title: 'Preview: feedback comment too long', note: '612 characters: the counter is an error and Send is off (nothing is cut).',
@@ -666,7 +696,7 @@ function previewScenarios(): Scenario[] {
     },
     {
       ...base, name: 'preview-read-only', title: 'Preview: read-only user', note: 'No edit access: no replay is started.',
-      responses: { getPolicyState: ok({ ...S.pending, canEdit: false, catalogs: null }) },
+      responses: { getPolicyState: ok({ ...pageDraft(), canEdit: false, catalogs: null }) },
     },
   ];
 }
