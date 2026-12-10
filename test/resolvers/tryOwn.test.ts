@@ -39,12 +39,18 @@ function setup(initial: Opts = {}) {
   const pages = new Map<string, PageStorage>();
   const created: { spaceId: string; title: string; storage: string }[] = [];
   let nextId = 5000;
+  let depth = 0;
   const deps: TryDeps = {
     repo,
     prepare: async () => {},
-    guarded: (key, kind, run) => {
+    guarded: async (key, kind, run) => {
       order.push(`guarded:${kind}`);
-      return limiter.guarded(key, kind, run);
+      depth++;
+      try {
+        return await limiter.guarded(key, kind, run);
+      } finally {
+        depth--;
+      }
     },
     assertCanEditPage: async () => {
       order.push('editPage');
@@ -65,7 +71,11 @@ function setup(initial: Opts = {}) {
       order.push('catalogs');
       return FIELDS;
     },
-    getTransitions: async () => TRANSITIONS,
+    getTransitions: async () => {
+      // a transition read is a server read: it must run inside a limiter block (review 16b round 1, finding 3)
+      order.push(depth > 0 ? 'getTransitions' : 'getTransitions:unguarded');
+      return TRANSITIONS;
+    },
     getIssueTypes: async () => ['Task'],
     getGroups: async () => GROUPS,
     canViewPage: async () => true,
@@ -141,7 +151,8 @@ describe('draftFromSentence', () => {
       sentence: TRY_EXAMPLE,
       completed: false,
     });
-    expect(order).toEqual(['projectAdmin', 'guarded:draft', 'catalogs']);
+    expect(order.filter((o) => !o.startsWith('getTransitions'))).toEqual(['projectAdmin', 'guarded:draft', 'catalogs']);
+    expect(order).not.toContain('getTransitions:unguarded');
   });
 
   it('identity comes from the context only', async () => {
@@ -277,10 +288,24 @@ describe('createPolicyFromSentence', () => {
   it('UI gate 2 J-B1: says whether Jira runs Rulebook policy check on the picked transition', async () => {
     const APP = '35c913d0-fae3-4e8c-a7f0-4f8bd57251ae';
     const { deps, order } = setup();
-    Object.assign(deps, { appId: APP, getWorkflowTransitions: async () => [{ id: '31', name: 'Pay refund', validators: [] }] });
+    let workflowReads = 0;
+    Object.assign(deps, {
+      appId: APP,
+      getWorkflowTransitions: async () => (workflowReads++, [
+        { id: '31', name: 'Pay refund', toStatusId: '10003', validators: [] },
+        // another workflow's '31' to another status carries the check: not the picked transition (round 1, finding 2)
+        { id: '31', name: 'Close', toStatusId: '10009', validators: [{ ruleKey: 'forge:expression-validator', parameters: { key: `ari:cloud:ecosystem::extension/${APP}/env-1/static/rulebook-validator` } }] },
+      ]),
+    });
+    const transitionReads = () => order.filter((o) => o.startsWith('getTransitions')).length;
     const out = await createPolicyFromSentence(input(TRY_EXAMPLE, { spaceId: '200' }), CONTEXT, deps);
     expect(out.enforcement).toEqual({ transitionId: '31', transitionName: 'Pay refund', state: 'missing' });
     expect(order.filter((o) => o.startsWith('guarded'))).toEqual(['guarded:draft', 'guarded:read']);
+    // Review 16b round 1, finding 3: the name comes from the guarded draft, so no transition read outside the limiter,
+    // and the workflow is read once.
+    expect(order).not.toContain('getTransitions:unguarded');
+    expect(transitionReads()).toBeGreaterThan(0);
+    expect(workflowReads).toBe(1);
   });
 
   it('creates the page as the caller, links the project and saves the rule as a draft through the shared save path', async () => {

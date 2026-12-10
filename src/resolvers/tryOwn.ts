@@ -319,12 +319,16 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
   const c = await checked(input, context, deps, () => {
     if (!SPACE_ID.test(spaceId)) throw new EditorInputError(PICK_SPACE);
   });
+  // The picked transition as the guarded draft read it: its name and destination status for the check below, with no
+  // second (unguarded) transition read (review 16b round 1, finding 3).
+  let target: { id: string; name: string; toStatusId?: string } = { id: c.transitionId, name: '' };
   // One point for the whole: the draft, the page and its saved draft (the same save path as Draft without Rovo).
   const out = await deps.guarded({ user: c.caller.accountId }, 'draft', async (): Promise<GuardResult<TryCreated>> => {
     const { draft, cat } = await draftIn(c, deps);
     if (!draft.candidate) throw new EditorInputError(NEEDS_HUMAN_CREATE);
     const built = buildRule(draft.candidate, 1, cat, { policyId: 'try-your-own', version: 1, projectKey: c.projectKey });
     if (!built.rule) throw new EditorInputError(NEEDS_HUMAN_CREATE);
+    target = { id: built.rule.scope.transitionId, name: built.rule.scope.transitionName, toStatusId: built.rule.scope.toStatusId };
 
     const spaceKey = await deps.getSpaceKey(spaceId).catch(() => '');
     const before = await earlierPage(deps, c.caller.accountId, c.projectKey, spaceKey, draft.sentence.text);
@@ -357,8 +361,7 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
   });
   const created = settled(out);
   // Whether Jira will run the check on the picked transition (the caller administers the project: checked above).
-  const name = (await deps.getTransitions(c.projectKey).catch(() => [])).find((t) => t.id === c.transitionId)?.name ?? '';
-  const map = await enforcementOf(deps, c.caller, [{ projectKey: c.projectKey, transitions: [{ id: c.transitionId, name }] }]);
+  const map = await enforcementOf(deps, c.caller, [{ projectKey: c.projectKey, transitions: [target] }]);
   const enforcement = map.get(c.projectKey)?.[0];
   return enforcement ? { ...created, enforcement } : created;
 }
