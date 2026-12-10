@@ -23,13 +23,13 @@ import type { ActiveRules, Decision, DecisionEvidence, InvalidRuleRow, Repo, Sto
  * transition are known (the store listed rules for this project and destination status) on anything outside our
  * code: a platform call that throws (PlatformError of any status incl. 429/5xx, Forge fetch/rate-limit errors,
  * network errors) and the time guard. An attacker can cause those (security review M1), so they never allow.
- * Fails CLOSED with STORE_RETRY_MESSAGE (logs `indeterminate` when logging works) when the first store read
- * (prepare, listActiveRulesForProject) fails with a platform or Forge SQL error, a throttle (429) or the time guard:
- * the validator runs only on transitions an admin chose to govern, and an attacker who can load the store must not
- * turn enforcement off (security gate 2 M1(c), re-ruling gate 1 M1).
- * Fails OPEN (allows, logs `not_checked`) only on our own code errors: anything thrown that isn't a platform or SQL
- * error (on the first store read too), an invalid rule row (that rule only), an evaluator throw (that rule only), a
- * rule field that doesn't exist on the issue (configuration), a payload without a destination status.
+ * Fails CLOSED with STORE_RETRY_MESSAGE (logs `indeterminate` when logging works) on ANY throw while the first store
+ * read (prepare, listActiveRulesForProject) is in flight, and on the time guard during it: the validator runs only on
+ * transitions an admin chose to govern, and an attacker who can make the store fail in any way must not turn
+ * enforcement off (security gate 2 M1(c), re-ruling gate 1 M1; no allowlist of error classes).
+ * Fails OPEN (allows, logs `not_checked`) only on our own code errors after the rules are known, outside any platform
+ * call: an invalid rule row (that rule only), an evaluator throw (that rule only), other errors of our evaluation code,
+ * a rule field that doesn't exist on the issue (configuration), a payload without a destination status.
  *
  * The result is decided first; decision writes are best-effort afterwards and never change it (a failing or slow
  * logDecision still returns the computed refusal).
@@ -119,22 +119,6 @@ const PLATFORM_ERROR_NAMES = new Set([
   'PlatformError', 'ValidatorTimeoutError', 'FetchError', 'HttpError', 'ProxyRequestError', 'ApiNotReadyError',
   'TooManyRequestsError', 'RateLimitError',
 ]);
-/** Errors raised by @forge/sql: ForgeSQLError and its subclasses (ForgeSQLAPIError, migration errors) keep this name. */
-const SQL_ERROR_NAMES = new Set(['ForgeSQLError', 'ForgeSQLAPIError', 'MigrationExecutionError', 'MigrationCheckPointError']);
-
-/** A throttle answer, whatever the class: `status` (PlatformError, fetch errors) or `responseDetails.status` (Forge SQL). */
-function isThrottle(e: unknown): boolean {
-  if (!isObj(e) && !(e instanceof Error)) return false;
-  const o = e as { status?: unknown; responseDetails?: { status?: unknown } };
-  return o.status === 429 || o.responseDetails?.status === 429;
-}
-
-/** A failure of the first store read that isn't our code: the platform, Forge SQL, a throttle, or the time guard. */
-export function isStoreFailure(e: unknown): boolean {
-  if (e instanceof ValidatorTimeoutError || isThrottle(e)) return true;
-  return e instanceof Error && (PLATFORM_ERROR_NAMES.has(e.name) || SQL_ERROR_NAMES.has(e.name));
-}
-
 /**
  * A transition-screen value overlaid on a stored field. Jira sends options/users sometimes as id-only objects:
  * such a value is accepted only when its id is the stored value's id (then the stored value is used).
@@ -610,8 +594,8 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
       return { result: false, errorMessage };
     }
 
-    // The first store read failed outside our code (platform, Forge SQL, throttle, time guard): refuse (M1(c)).
-    if (state.storeRead && isStoreFailure(e)) {
+    // Anything thrown while the first store read is in flight, or the time guard during it, refuses (M1(c)).
+    if (state.storeRead) {
       await writeAll([decision({ result: 'indeterminate', reason: NOT_CHECKED_STORE })], budget);
       console.warn(`validator: refused ${key}, can't read the rules right now (${cls})`);
       return { result: false, errorMessage: STORE_RETRY_MESSAGE };

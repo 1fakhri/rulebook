@@ -345,13 +345,30 @@ describe('validator on the governed transition', () => {
       expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
     });
 
-    it('our own code error on the first store read still fails open (not a platform or SQL error)', async () => {
-      const { deps, repo, decisions } = await setup();
-      repo.listActiveRulesForProject = async () => { throw new TypeError("Cannot read properties of undefined (reading 'rules')"); };
+    it('a generic Error thrown by prepare during the store read refuses (no allowlist of error classes)', async () => {
+      const { deps, decisions } = await setup({ deps: { prepare: async () => { throw new Error('connection reset'); } } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+      expect((await decisions())[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_STORE });
+    });
+
+    it('an AbortError, a TypeError or a thrown string during the store read refuses', async () => {
+      const throws: (() => never)[] = [
+        () => { throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }); },
+        () => { throw new TypeError('fetch failed'); },
+        () => { throw 'socket closed'; },
+      ];
+      for (const t of throws) {
+        const { deps, repo } = await setup();
+        repo.listActiveRulesForProject = async () => t();
+        expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+      }
+    });
+
+    it('a TypeError from our evaluation after the rules loaded still fails open', async () => {
+      const { deps, decisions } = await setup({ deps: { evaluate: () => { throw new TypeError("Cannot read properties of undefined (reading 'op')"); } } });
       expect(await validateTransition(payload(), deps)).toEqual({ result: true });
-      expect(await decisions()).toEqual([expect.objectContaining({ result: 'not_checked', reason: NOT_CHECKED_INTERNAL })]);
-      const b = await setup();
-      b.repo.listActiveRulesForProject = async () => { throw new Error('our own bug'); };
+      expect((await decisions())[0]).toMatchObject({ result: 'not_checked', ruleId: RULE.id });
+      const b = await setup({ deps: { evaluate: () => null as never } });
       expect(await validateTransition(payload(), b.deps)).toEqual({ result: true });
     });
 
