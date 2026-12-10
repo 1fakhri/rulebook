@@ -1035,42 +1035,58 @@ export async function sampleStep(input: unknown, context: unknown, deps: SampleD
   if (!(await deps.repo.claimSampleLease(latest.id, new Date(now.getTime() + LEASE_MS).toISOString(), now.toISOString()))) {
     return { ...viewOf(latest, now), busy: true };
   }
+  // The snapshot above was read before the claim: re-read and re-check under the lease, then work on the fresh state
+  // only (security gate 2 re-check 1, N3). Any refusal hands the lease back.
+  const fresh = await deps.repo.getSample().catch(async (e) => {
+    await deps.repo.releaseSampleLease(latest.id).catch(() => {});
+    throw e;
+  });
+  const fd = fresh?.details as SampleDetails | undefined;
+  if (!fresh || fresh.id !== setupId || !fd || fd.startedBy !== caller.accountId) {
+    await deps.repo.releaseSampleLease(latest.id).catch(() => {});
+    if (fresh && fresh.id === setupId && fd) throw new SampleError(OTHER_ADMIN);
+    throw new AuthzError();
+  }
+  if (fd.status !== 'running') {
+    await deps.repo.releaseSampleLease(latest.id).catch(() => {});
+    return viewOf(fresh, now);
+  }
 
   const c: Ctx = {
     deps,
     caller,
-    setup: latest,
-    d,
-    marker: markerOf(latest.id),
-    markers: [latest.id, ...(d.carriedFrom ?? [])].map(markerOf),
-    requests: generateSample(d.seed, d.today).requests,
+    setup: fresh,
+    d: fd,
+    marker: markerOf(fresh.id),
+    markers: [fresh.id, ...(fd.carriedFrom ?? [])].map(markerOf),
+    requests: generateSample(fd.seed, fd.today).requests,
     firstHistoryUnit: true,
   };
-  d.error = undefined;
-  d.leaseUntil = undefined; // the lease lives in its own column now
+  fd.error = undefined;
+  fd.leaseUntil = undefined; // the lease lives in its own column now
   await save(c);
   const started = Date.now();
   const budget = deps.budgetMs ?? STEP_BUDGET_MS;
   try {
     // At least one unit per call, then more while the budget lasts.
-    for (let first = true; d.step < STEPS.length && (first || Date.now() - started < budget); first = false) {
-      if (await STEPS[d.step].run(c)) d.step++;
-      if (d.step >= STEPS.length) d.status = 'done';
+    for (let first = true; fd.step < STEPS.length && (first || Date.now() - started < budget); first = false) {
+      if (await STEPS[fd.step].run(c)) fd.step++;
+      if (fd.step >= STEPS.length) fd.status = 'done';
       await save(c);
     }
   } catch (e) {
     if (isConsentError(e)) {
       await save(c);
-      await deps.repo.releaseSampleLease(latest.id);
+      await deps.repo.releaseSampleLease(fresh.id);
       throw e; // the platform asks the user to allow access, then the next step resumes
     }
-    d.error = messageOf(e, STEPS[d.step]?.label(d) ?? 'Finishing');
-    if (e instanceof SampleError && e.terminal) d.status = 'failed';
+    fd.error = messageOf(e, STEPS[fd.step]?.label(fd) ?? 'Finishing');
+    if (e instanceof SampleError && e.terminal) fd.status = 'failed';
     if (!(e instanceof SampleError || e instanceof PlatformError)) console.error(`sample step failed (${e instanceof Error ? e.name : 'UnknownError'})`);
-    else console.warn(`sample step ${STEPS[d.step]?.key} stopped: ${e instanceof PlatformError ? `${e.what} ${e.status}` : 'refused'}`);
+    else console.warn(`sample step ${STEPS[fd.step]?.key} stopped: ${e instanceof PlatformError ? `${e.what} ${e.status}` : 'refused'}`);
   }
   await save(c);
-  await deps.repo.releaseSampleLease(latest.id);
+  await deps.repo.releaseSampleLease(fresh.id);
   return viewOf(c.setup, deps.now());
 }
 

@@ -211,6 +211,45 @@ describe('sample setup', () => {
     expect((await sampleStep({ setupId: v.setupId }, ctx(), h.deps)).busy).toBeUndefined();
   });
 
+  it('N3: the step works on the setup re-read after the claim, never the snapshot from before it', async () => {
+    const h = harness();
+    const v = await sampleStart({}, ctx(), h.deps);
+    // Another tab finishes a step between this call's read and its claim: the snapshot goes stale.
+    const claim = h.repo.claimSampleLease.bind(h.repo);
+    const advance = async (over: Partial<SampleDetails>) => {
+      const cur = (await h.repo.getSample('RFS'))!;
+      await h.repo.recordSample({ ...cur, details: { ...(cur.details as SampleDetails), ...over } });
+    };
+    h.repo.claimSampleLease = async (...a) => {
+      await advance({ status: 'failed', error: 'stopped by the other tab' });
+      return claim(...a);
+    };
+    const calls = h.site.calls.length;
+    const out = await sampleStep({ setupId: v.setupId }, ctx(), h.deps);
+    expect(out.status).toBe('failed'); // the fresh state, not the stale 'running' snapshot
+    expect(h.site.calls.length).toBe(calls); // no step ran
+    expect(((await h.repo.getSample('RFS'))!.details as SampleDetails).status).toBe('failed'); // nothing stale saved over it
+    // and the lease was handed back
+    h.repo.claimSampleLease = claim;
+    expect(await h.repo.claimSampleLease(v.setupId, '2099-01-01T00:00:00.000Z', h.deps.now().toISOString())).toBe(true);
+  });
+
+  it('N3: a fresh read whose starter or id changed refuses, with the lease handed back', async () => {
+    const h = harness();
+    const v = await sampleStart({}, ctx(), h.deps);
+    const claim = h.repo.claimSampleLease.bind(h.repo);
+    h.repo.claimSampleLease = async (...a) => {
+      const cur = (await h.repo.getSample('RFS'))!;
+      await h.repo.recordSample({ ...cur, details: { ...(cur.details as SampleDetails), startedBy: 'acc-someone-else' } });
+      return claim(...a);
+    };
+    const calls = h.site.calls.length;
+    await expect(sampleStep({ setupId: v.setupId }, ctx(), h.deps)).rejects.toThrow();
+    expect(h.site.calls.length).toBe(calls);
+    h.repo.claimSampleLease = claim;
+    expect(await h.repo.claimSampleLease(v.setupId, '2099-01-01T00:00:00.000Z', h.deps.now().toISOString())).toBe(true);
+  });
+
   it('L6: an expired lease (a killed run) can be claimed again; a live one cannot', async () => {
     const h = harness();
     const v = await sampleStart({}, ctx(), h.deps);
