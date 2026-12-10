@@ -1,3 +1,4 @@
+import { flagEventOf, replayEventOf } from './queue/events';
 import { queueErrorText } from './queue/queueError';
 import Resolver from '@forge/resolver';
 import { getAppContext } from '@forge/api';
@@ -257,16 +258,14 @@ const consumerDeps = (): ConsumerDeps => ({
   now: () => new Date(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 });
-const consumer = new Resolver();
-consumer.define('replay-listener', async (req) => {
-  const p = (req?.payload ?? {}) as { replayId?: unknown; body?: { replayId?: unknown } };
-  const replayId = p.replayId ?? p.body?.replayId;
-  const probe = (p as { probe?: unknown; body?: { probe?: unknown } }).probe ?? (p as { body?: { probe?: unknown } }).body?.probe;
+/** @forge/events v2+ consumer: the manifest names this function directly; the event is `{ body: { replayId } }`. */
+export const replayConsumer = async (event: unknown): Promise<void> => {
+  const probe = ((event ?? {}) as { body?: { probe?: unknown } }).body?.probe;
   if (typeof probe === 'string') console.log(`queue probe received (${probe.slice(0, 40)})`); // TEMPORARY DIAGNOSTIC
-  if (typeof replayId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(replayId)) return;
-  await runReplay(replayId, consumerDeps());
-});
-export const replayConsumer = consumer.getDefinitions();
+  const e = replayEventOf(event);
+  if (!e) return;
+  await runReplay(e.replayId, consumerDeps());
+};
 
 /** Rovo `action` functions (manifest keys rovo-read-policy-page, rovo-save-draft-rules, rovo-check-policy). */
 export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);
@@ -315,17 +314,13 @@ export const pageUpdated = async (event: unknown): Promise<void> => {
 };
 
 /** Flag consumer (manifest `consumer` on queue rulebook-flags; function flag-consumer, 120 s): stageChange's activations. */
-const flags = new Resolver();
-flags.define('flag-listener', async (req) => {
+export const flagConsumer = async (event: unknown): Promise<void> => {
   const startedAt = Date.now();
-  const p = (req?.payload ?? {}) as { stagingId?: unknown; pageVersion?: unknown; body?: { stagingId?: unknown; pageVersion?: unknown } };
-  const stagingId = p.stagingId ?? p.body?.stagingId;
-  const pageVersion = Number(p.pageVersion ?? p.body?.pageVersion);
-  if (typeof stagingId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(stagingId) || !Number.isInteger(pageVersion) || pageVersion < 1) return;
-  const out = await runFlags(stagingId, pageVersion, { ...activationDeps(startedAt), prepare: ensureSchema });
+  const e = flagEventOf(event);
+  if (!e) return;
+  const out = await runFlags(e.stagingId, e.pageVersion, { ...activationDeps(startedAt), prepare: ensureSchema });
   console.log(`flag consumer: ${flagSummary(out)}`);
-});
-export const flagConsumer = flags.getDefinitions();
+};
 
 /** Daily scheduled trigger (manifest `scheduledTrigger` rulebook-daily-purge): old replays and limiter counters. */
 export const purgeDaily = async (): Promise<void> => {

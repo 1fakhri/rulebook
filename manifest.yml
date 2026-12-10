@@ -121,17 +121,15 @@ modules:
       engine: mysql
   consumer:
     # The as-of replay (src/queue/replayConsumer.ts): startReplay pushes {replayId}; one run stops reading at 780 s.
+    # @forge/events v2+ shape: the consumer names its function directly (the v1 `resolver` block is deprecated, and
+    # pushes from @forge/events 3.x were refused with 400 while the consumers used it).
     - key: rulebook-replay-consumer
       queue: rulebook-replay
-      resolver:
-        function: replay-consumer
-        method: replay-listener
+      function: replay-consumer
     # Flags the open requests of an activation "Stage change" made (src/triggers/pageUpdated.ts runFlags).
     - key: rulebook-flag-consumer
       queue: rulebook-flags
-      resolver:
-        function: flag-consumer
-        method: flag-listener
+      function: flag-consumer
   trigger:
     # Stage -> publish (src/triggers/pageUpdated.ts): a publish with exactly the staged text activates the staged rules.
     - key: rulebook-page-updated

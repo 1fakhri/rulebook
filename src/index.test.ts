@@ -91,17 +91,18 @@ describe('index wiring', () => {
     }
   });
 
-  it('registers the replay resolvers and the replay consumer method; bad events are ignored', async () => {
-    await import('./index');
+  it('registers the replay resolvers and exports the v2 replay consumer function; bad events are ignored', async () => {
+    const mod = await import('./index');
     for (const name of ['startReplay', 'getReplay']) {
       expect(defined.has(name), name).toBe(true);
       expect(await defined.get(name)!({ payload: { pageId: '1', replayId: 'r1' }, context: {} }))
         .toEqual({ ok: false, error: "You don't have permission for this." });
     }
-    expect(defined.has('replay-listener')).toBe(true);
+    expect(defined.has('replay-listener')).toBe(false); // no resolver-style consumer (deprecated v1 shape)
     const before = env.sqlQueries;
-    await defined.get('replay-listener')!({ payload: { replayId: '../../x' } });
-    await defined.get('replay-listener')!({ payload: {} });
+    await mod.replayConsumer({ body: { replayId: '../../x' }, jobId: 'j' });
+    await mod.replayConsumer({ body: {} });
+    await mod.replayConsumer(undefined);
     expect(env.sqlQueries).toBe(before);
   });
 
@@ -141,15 +142,15 @@ describe('index wiring', () => {
     expect(typeof mod.purgeDaily).toBe('function');
   });
 
-  it('registers unstageChange and the flag consumer method; bad flag events never touch the store', async () => {
-    await import('./index');
+  it('registers unstageChange and exports the v2 flag consumer function; bad flag events never touch the store', async () => {
+    const mod = await import('./index');
     expect(await defined.get('unstageChange')!({ payload: { pageId: '1' }, context: {} }))
       .toEqual({ ok: false, error: "You don't have permission for this." });
-    expect(defined.has('flag-listener')).toBe(true);
+    expect(defined.has('flag-listener')).toBe(false);
     const before = env.sqlQueries;
-    await defined.get('flag-listener')!({ payload: { stagingId: '../../x', pageVersion: 2 } });
-    await defined.get('flag-listener')!({ payload: { stagingId: 'st1', pageVersion: 0 } });
-    await defined.get('flag-listener')!({ payload: {} });
+    await mod.flagConsumer({ body: { stagingId: '../../x', pageVersion: 2 } });
+    await mod.flagConsumer({ body: { stagingId: 'st1', pageVersion: 0 } });
+    await mod.flagConsumer({ body: {} });
     expect(env.sqlQueries).toBe(before);
   });
 });
