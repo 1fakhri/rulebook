@@ -13,9 +13,13 @@ export type OutcomeInput = {
 };
 export type OutcomeRule = { requirement: { group: string; minCount: number } };
 
-/** "1 Finance approval before Pay refund" in an evaluator reason: the requirement, when no rule is at hand. */
+/**
+ * "1 Finance approval before Pay refund" in an evaluator reason: the requirement, when no rule is at hand. Anchored on
+ * the start or the ", " after the conditions ("When Amount is over $5,000 and Customer plan is Pro, 1 Finance …"), so a
+ * number inside a condition is never taken for the count.
+ */
 function requirementIn(reason: string): OutcomeRule | undefined {
-  const m = /(\d+) (.+?) approvals? before /.exec(reason);
+  const m = /(?:^|, )(\d+) (.+?) approvals? before /.exec(reason);
   return m ? { requirement: { minCount: Number(m[1]), group: m[2] } } : undefined;
 }
 

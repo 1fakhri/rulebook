@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  rowOutcome,
   FEEDBACK_MAX, commentCounter, runKey, windowChange,
   TICK_HEIGHT, TICK_PITCH, TICK_WIDTH, editGroup, layoutDays, tickHeights, unreadSpan, groupRows, headlineFigures, headlineText, layoutStrip, nearestTick, outcomeCounts, outcomeOf, stripDate,
   progressText,
@@ -240,5 +241,23 @@ describe('readableReason', () => {
     );
     expect(readableReason('x is required, but only 1 valid approval was found.')).toBe('x is required, but only 1 valid approval was found.');
     expect(readableReason('Finance approval found.')).toBe('Finance approval found.');
+  });
+});
+
+describe('rowOutcome reads the deciding rule (review fix round 1)', () => {
+  const reason = 'When Amount is over $5,000 and Customer plan is Pro, 2 Finance approvals before Pay refund is required, but only 1 valid approval was found.';
+  const row = {
+    key: 'RFS-9', open: false, date: '2026-12-01', dateSource: 'created', values: [], approvers: [], before: 'pass', after: 'block', reason, ruleId: 'r2',
+  } as unknown as ReplayRowView;
+  const rules = [
+    { id: 'r1', rule: { requirement: { group: 'Legal', minCount: 1 } } },
+    { id: 'r2', rule: { requirement: { group: 'Finance', minCount: 2 } } },
+  ];
+  it('uses the rule the row names', () => {
+    expect(rowOutcome(row, rules)).toBe('Only 1 of 2 Finance approvals found.');
+  });
+  it('and reads the reason correctly without it', () => {
+    expect(rowOutcome(row)).toBe('Only 1 of 2 Finance approvals found.');
+    expect(rowOutcome({ ...row, ruleId: 'gone' }, rules)).toBe('Only 1 of 2 Finance approvals found.');
   });
 });

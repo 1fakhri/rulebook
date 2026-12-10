@@ -1,10 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { outcomeClause } from '../../../../src/domain/outcome';
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { RESULT_LABEL, plural, shortDate } from '../format';
 import {
-  DAY_STRIP, OUTCOME_LABEL, TICK_HEIGHT, dayLabel, layoutDays, layoutStrip, nearestTick, outcomeCounts, stripDate, tickHeights, unreadSpan,
-  type DayColumn, type Outcome, type StripTick,
+  DAY_STRIP, OUTCOME_LABEL, TICK_HEIGHT, dayLabel, layoutDays, layoutStrip, nearestTick, outcomeCounts, rowOutcome, stripDate, tickHeights, unreadSpan,
+  type DayColumn, type Outcome, type RowRules, type StripTick,
 } from '../previewModel';
 import type { ReplayRowView, ReplayVerdict } from '../types';
 
@@ -30,12 +29,11 @@ const DAY_STACK = 40;
 
 const verdictWord = (v: ReplayVerdict) => RESULT_LABEL[v];
 
-/** What the edit found for a request: only the outcome clause; the rule itself is worded once, by RuleSentence (C-M1). */
-export const rowOutcome = (r: ReplayRowView) => outcomeClause({ result: r.after, reason: r.reason });
+export { rowOutcome };
 
-export function tickSummary(r: ReplayRowView): string {
+export function tickSummary(r: ReplayRowView, rules?: RowRules): string {
   const amount = r.amount !== undefined ? `, ${valueWords(r.amount, r.amountField ?? 'Amount')}` : '';
-  return `${r.key}, ${shortDate(`${stripDate(r)}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${rowOutcome(r)}`;
+  return `${r.key}, ${shortDate(`${stripDate(r)}T12:00:00Z`)}${amount}: ${verdictWord(r.before)} under the rules in force, ${verdictWord(r.after).toLowerCase()} under the edit. ${rowOutcome(r, rules)}`;
 }
 
 function TickMark({ outcome, x, w, pitch, heights = TICK_HEIGHT, base = baseOf(TICK_HEIGHT) }: {
@@ -98,7 +96,7 @@ export function StripLegend({ rows, notRead = 0 }: { rows: ReplayRowView[]; notR
   );
 }
 
-function Tooltip({ tick, left, top }: { tick: StripTick; left: number; top: number }) {
+function Tooltip({ tick, left, top, rules }: { tick: StripTick; left: number; top: number; rules?: RowRules }) {
   const r = tick.row;
   const plan = r.values[0];
   const approvers = r.approvers.filter((a) => a.decision === 'approved' && !a.late).map((a) => a.name);
@@ -118,7 +116,7 @@ function Tooltip({ tick, left, top }: { tick: StripTick; left: number; top: numb
         <span className="rb-subtle">under the edit:</span> <strong>{verdictWord(r.after)}</strong>
       </p>
       <p className="rb-strip-tip-line rb-subtle">{approvers.length ? `Approved by ${approvers.join(', ')}` : 'No approval at the time'}</p>
-      <p className="rb-strip-tip-reason">{rowOutcome(r)}</p>
+      <p className="rb-strip-tip-reason">{rowOutcome(r, rules)}</p>
     </div>
   );
 }
@@ -254,8 +252,10 @@ function DayStrip({ rows, windowStart, windowEnd, width, label, notRead, hintId 
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0 }: {
+export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0, rules }: {
   rows: ReplayRowView[]; windowStart: string; windowEnd: string; label: string; notRead?: number;
+  /** The result's rules by id: each row's clause reads its deciding rule's requirement (review fix round 1). */
+  rules?: RowRules;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   /** The strip's own box, measured in both layouts (the plot element differs between them). */
@@ -397,14 +397,14 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0 
             )}
           </svg>
         ))}
-        {tick && <Tooltip tick={tick} left={tipLeft} top={tipTop} />}
+        {tick && <Tooltip tick={tick} left={tipLeft} top={tipTop} rules={rules} />}
       </div>
       <p id={hintId} className="rb-visually-hidden">
         One mark per request, on the day it went through the transition. Use the left and right arrow keys to read each request. The tabs below list them all.
       </p>
       {/* read out for keyboard moves only; hovering is visual (the tooltip) and would flood a screen reader */}
       <p className="rb-visually-hidden" aria-live="polite">
-        {tick && keyboard ? tickSummary(tick.row) : ''}
+        {tick && keyboard ? tickSummary(tick.row, rules) : ''}
       </p>
       <StripLegend rows={rows} notRead={notRead} />
     </div>

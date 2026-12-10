@@ -2,6 +2,7 @@
  * The impact preview's figures, computed from a replay result (never literals): outcome categories, the headline
  * sentence, tab lists and the outcome strip's layout. Pure functions, unit-tested in previewModel.test.ts.
  */
+import { outcomeClause } from '../../../src/domain/outcome';
 import type { ReplayRowView, ReplayVerdict, ReplayView, RuleView } from './types';
 
 export type Outcome = 'unchanged' | 'blocked' | 'newly_blocked' | 'newly_allowed';
@@ -416,4 +417,18 @@ export function commentCounter(length: number): { over: boolean; text: string } 
  */
 export function readableReason(reason: string): string {
   return reason.replace(/but only 0 valid approvals were found\./, 'but no valid approval was found.');
+}
+
+
+/** The rules of a result, by id (getReplay's `rules`): what a row's `ruleId` names. */
+export type RowRules = { id: string; rule: { requirement: { group: string; minCount: number } } }[];
+
+/**
+ * What the edit found for a request: only the outcome clause; the rule itself is worded once, by RuleSentence (C-M1).
+ * The deciding rule (the row's `ruleId`) gives the requirement, so a reason is never parsed for it when the rule is
+ * at hand (review fix round 1: multi-condition rules).
+ */
+export function rowOutcome(r: ReplayRowView, rules?: RowRules): string {
+  const rule = r.ruleId ? rules?.find((x) => x.id === r.ruleId)?.rule : undefined;
+  return outcomeClause({ result: r.after, reason: r.reason }, rule);
 }

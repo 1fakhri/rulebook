@@ -9,7 +9,7 @@ import { router } from '@forge/bridge';
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { api } from '../api';
 import { FeedbackPrompt } from '../components/FeedbackPrompt';
-import { OutcomeStrip, rowOutcome } from '../components/OutcomeStrip';
+import { OutcomeStrip } from '../components/OutcomeStrip';
 import { RuleSentence } from '../components/RuleSentence';
 import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
@@ -19,7 +19,7 @@ import { stageCard } from '../stageCopy';
 import { openPage, type Host } from '../host';
 import {
   editGroup, groupRows, headlineFigures, headlineParts, headlineText, openAffectedOf, outcomeOf, progressText, runKey, stripDate, windowChange,
-  type HeadlinePart, type PreviewSource,
+  rowOutcome, type HeadlinePart, type PreviewSource,
 } from '../previewModel';
 import type { PolicyState, ReplayRowView, ReplayView, Result, StageResult, StagingView, StartReplayResult } from '../types';
 
@@ -90,17 +90,20 @@ type TabKind = 'blocked' | 'open' | 'unchanged' | 'allowed';
 type RuleWords = NonNullable<ReplayView['result']>['rules'][number];
 
 /** A late approval doesn't count: said on its row, because it is why that row differs. */
-function rowNote(r: ReplayRowView, shared: string | null): string | null {
+function rowNote(r: ReplayRowView, shared: string | null, rules: RuleWords[]): string | null {
   const late = r.approvers.filter((a) => a.decision === 'approved' && a.late).map((a) => a.name);
-  const clause = rowOutcome(r);
+  const clause = rowOutcome(r, rules);
   if (late.length) return `${clause} ${late.join(', ')} approved after it was paid, so it didn't count.`;
   return clause === shared ? null : clause;
 }
 
 /** The clause most rows of a list share (the one stated once above the table), and how many share it. */
-function sharedClause(rows: ReplayRowView[]): { text: string; count: number } | null {
+function sharedClause(rows: ReplayRowView[], rules: RuleWords[]): { text: string; count: number } | null {
   const tally = new Map<string, number>();
-  for (const r of rows) tally.set(rowOutcome(r), (tally.get(rowOutcome(r)) ?? 0) + 1);
+  for (const r of rows) {
+    const c = rowOutcome(r, rules);
+    tally.set(c, (tally.get(c) ?? 0) + 1);
+  }
   const [text, count] = [...tally.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
   return text ? { text, count: count! } : null;
 }
@@ -121,8 +124,8 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
   const [all, setAll] = useState(false);
   if (rows.length === 0) return <p className="rb-meta rb-tab-empty">None in this window.</p>;
   const shown = all ? rows : rows.slice(0, PAGE_ROWS);
-  const shared = kind === 'unchanged' ? null : sharedClause(rows);
-  const notes = rows.map((r) => rowNote(r, shared?.text ?? null));
+  const shared = kind === 'unchanged' ? null : sharedClause(rows, rules);
+  const notes = rows.map((r) => rowNote(r, shared?.text ?? null, rules));
   const anyNote = notes.some(Boolean);
   const ruleIds = [...new Set(rows.map((r) => r.ruleId).filter((x): x is string => !!x))];
   const used = rules.filter((r) => ruleIds.includes(r.id));
@@ -191,7 +194,7 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
                   <td data-label={outcomeCol ? 'Outcome' : 'Note'} className={!outcomeCol && !note ? 'rb-cell-empty' : undefined}>
                     <span className="rb-stack-050">
                       {STATUS_LOZENGE[kind](r)}
-                      {kind === 'unchanged' ? <span className="rb-reason-text">{rowOutcome(r)}</span> : note && <span className="rb-reason-text">{note}</span>}
+                      {kind === 'unchanged' ? <span className="rb-reason-text">{rowOutcome(r, rules)}</span> : note && <span className="rb-reason-text">{note}</span>}
                     </span>
                   </td>
                 </tr>
@@ -796,7 +799,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
               )}
             </section>
           ) : (
-            <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} notRead={figures.notRead ?? 0} />
+            <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} notRead={figures.notRead ?? 0} rules={result.rules ?? []} />
           )}
         </div>
         {!stale && stageBar(openCount)}
