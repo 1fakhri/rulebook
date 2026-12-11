@@ -46,7 +46,7 @@ Each rule in the rules array is:
 - A text value (with =, != or in) must be whole words copied from the cited sentence (at least 2 characters), or one of the field's options; at most 100 characters each and 20 values in a list. A number must be written in the cited sentence. At most 5 conditions and exceptions in a rule. Rulebook sends anything else to needsHuman.
 - op is one of: > >= < <= = != in. Use > >= < <= only with number fields and a number value. Use "in" with a list of values. Use = and != with one value.
 - conditions must all be true for the rule to apply. exceptions use the same shape; if any exception is true, the rule doesn't apply (use them for "unless ..." clauses).
-- minCount is how many different approvers from the group are needed (1 unless the sentence says otherwise).
+- minCount is how many different approvers from the group are needed: 1 unless the sentence states a number (as a digit or a word such as "two"); Rulebook sends any other count to needsHuman.
 - If the sentence limits the rule to one issue type or request type, add "issueTypeOrRequestType": "<name>" inside scope, using a name from the issueTypes list. Otherwise leave it out.
 - The server fills in the project, the transition name, the destination status and the field names from the catalogs, and gives each rule its id. Don't send ids, versions or statuses.
 

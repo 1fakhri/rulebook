@@ -401,6 +401,18 @@ describe('updateRule', () => {
     expect((await repo.listRules((await policyOf()).id))[0].conditions[0].value).toEqual(['300', '750']);
   });
 
+  it('round 3 hardening: the editor dedupes and sorts in lists and refuses invisible characters', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed();
+    const [draft] = await repo.listRules((await policyOf()).id);
+    const out = await updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { conditions: [{ fieldId: 'customfield_amount', op: 'in', value: [750, '300', 750, 1200] }] } }, CONTEXT, deps);
+    expect(out.conditions[0].value).toEqual(['300', '750', '1200']); // numeric order for numbers
+    const res = await editorResolver(updateRule, () => deps)({
+      payload: { pageId: PAGE_ID, ruleId: draft.id, patch: { exceptions: [{ fieldId: 'customfield_tier', op: '=', value: 'Gold\u3164' }] } }, context: CONTEXT,
+    });
+    expect(res).toMatchObject({ ok: false, fieldErrors: [{ path: 'exceptions.0.value' }] });
+  });
+
   it("refuses another policy's rule (no IDOR through the page id)", async () => {
     const { deps, seed, repo, policyOf } = setup();
     await seed();

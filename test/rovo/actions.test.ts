@@ -221,9 +221,9 @@ describe('saveDraftRules', () => {
 
   it("group names match the catalog case-insensitively and are stored in the catalog's spelling", async () => {
     const { repo, deps } = setup();
-    await save(deps, [candidate({ requirement: { type: 'approval', group: 'finance', minCount: 2, timing: 'before_transition' } })]);
+    await save(deps, [candidate({ requirement: { type: 'approval', group: 'finance', minCount: 1, timing: 'before_transition' } })]);
     const [rule] = await storedRules(repo);
-    expect(rule.requirement).toEqual({ type: 'approval', group: 'Finance', minCount: 2, timing: 'before_transition' });
+    expect(rule.requirement).toEqual({ type: 'approval', group: 'Finance', minCount: 1, timing: 'before_transition' });
   });
 
   it('a number comparison on a non-number field goes to needsHuman', async () => {
@@ -838,5 +838,38 @@ describe('round 3: R2-1, an in list on a number field', () => {
     // and the evaluator matches the issue's number against them
     const { evaluateRule } = await import('../../src/domain/evaluate');
     expect(evaluateRule({ ...rule, status: 'active' }, { fields: { customfield_amount: 5000 }, approvals: [], requesterAccountId: 'x', transitionAt: NOW }).result).not.toBe('not_applicable');
+  });
+});
+
+describe('round 3 hardening', () => {
+  it('in lists are stored deduped and sorted', async () => {
+    const { repo, deps } = setup();
+    const out = await save(deps, [candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: 'in', value: ['Gold', 'enterprise', 'Enterprise', 'Standard', 'GOLD'] }] })]);
+    expect(out.saved).toBe(1);
+    expect((await storedRules(repo))[0].exceptions[0].value).toEqual(['Enterprise', 'Gold', 'Standard']);
+  });
+
+  it('agent path: an approver count over 1 must be written in a cited sentence (digit or number word); 1 needs no mention', async () => {
+    const xhtml = '<p>Refunds over $5,000 require two Finance approvals before the refund is paid.</p><p>Refunds over $9,000 require 3 Finance approvals before the refund is paid.</p>';
+    const { repo, deps } = setup({ page: page(xhtml) });
+    const [two, three] = splitSentences(xhtml);
+    const rule = (s: { id: string }, minCount: number, amount: number) => candidate({
+      sentenceIds: [s.id], exceptions: [],
+      conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op: '>', value: amount }],
+      requirement: { type: 'approval', group: 'Finance', minCount, timing: 'before_transition' },
+    });
+    const out = await save(deps, [rule(two, 2, 5000), rule(three, 3, 9000), rule(two, 1, 5000), rule(two, 4, 5000), rule(three, 7, 9000)]);
+    expect(out.saved).toBe(3);
+    expect((await storedRules(repo)).map((r) => r.requirement.minCount).sort()).toEqual([1, 2, 3]);
+    expect(out.needsHuman).toEqual([needsHumanItem(two, 'other'), needsHumanItem(three, 'other')]);
+  });
+
+  it('tag characters, variation selectors and the invisible fillers are refused on every value path', async () => {
+    const { deps } = setup();
+    const bad = ['\u{E0041}', '\uFE0F', '\u{E0100}', '\u00AD', '\u034F', '\u180E', '\u115F', '\u1160', '\u3164', '\uFFA0'];
+    for (const ch of bad) {
+      const out = await save(deps, [candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: `Enter${ch}prise` }] })]);
+      expect(out.saved).toBe(0);
+    }
   });
 });

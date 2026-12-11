@@ -58,7 +58,11 @@ export const MAX_CONDITIONS = 5;
 export const MIN_SENTENCE_VALUE_CHARS = 2;
 export const VALUE_NOT_IN_SENTENCE = 'value not in the sentence';
 // eslint-disable-next-line no-control-regex
-const FORBIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
+const FORBIDDEN =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+/** Number words an approver count may be written as (re-check 2 hardening), two to twenty. */
+const NUMBER_WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
+  'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 const WORD = '[\\p{L}\\p{N}]';
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The numbers written in a sentence: "5000", "5,000", "$5,000", "1.5". */
@@ -102,11 +106,18 @@ function checkValue(
   if (Array.isArray(value)) {
     if (value.length > MAX_IN_VALUES) return { problem: `a list has more than ${MAX_IN_VALUES} values` };
     const out: unknown[] = [];
+    const seen = new Set<string>();
     for (const v of value) {
       const r = one(v);
       if ('problem' in r) return r;
+      // Stored deduped (the shared fold) and sorted: numbers in numeric order, text alphabetically (re-check 2).
+      const key = typeof r.value === 'string' ? normalizeText(r.value) : String(r.value);
+      if (seen.has(key)) continue;
+      seen.add(key);
       out.push(r.value);
     }
+    const numeric = out.every((x) => typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)));
+    out.sort((a, b) => (numeric ? Number(a) - Number(b) : String(a).localeCompare(String(b), 'en')));
     return { value: out };
   }
   return one(value);
@@ -195,6 +206,12 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   const group = cat.groups.find((g) => g.toLowerCase() === groupIn.toLowerCase());
   if (!group) problem('requirement.group', `group ${groupIn ? quote(groupIn) : '(none)'} isn't a Jira group`);
   const minCount = req.minCount === undefined ? 1 : Number(req.minCount);
+  // The agent's approver count over 1 must be written in a cited sentence, as a digit or a word (re-check 2).
+  const countWritten = (n: number) =>
+    citedNumbers.has(n) || (NUMBER_WORDS[n] !== undefined && citedTexts.some((t) => new RegExp(`(?<!${WORD})${NUMBER_WORDS[n]}(?!${WORD})`, 'iu').test(t)));
+  if (opts.values === 'agent' && Number.isInteger(minCount) && minCount > 1 && minCount <= MAX_APPROVER_COUNT && !countWritten(minCount)) {
+    problem('requirement.minCount', 'the approver count is not written in the sentence');
+  }
   if (!Number.isInteger(minCount) || minCount < 1 || minCount > MAX_APPROVER_COUNT) {
     problem('requirement.minCount', `approver count ${String(req.minCount).slice(0, 20)} is not between 1 and ${MAX_APPROVER_COUNT}`);
   }
