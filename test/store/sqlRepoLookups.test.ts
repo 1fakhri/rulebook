@@ -105,17 +105,25 @@ describe('SqlRepo validator lookups', () => {
 
   it('ensureSchema runs the migrations once per process after a success, and retries after a failure', async () => {
     vi.resetModules();
-    let runs = 0;
-    let failNext = true;
+    let tableCreates = 0;
+    let failures = 2; // the statement and its one retry
     vi.doMock('@forge/sql', () => ({
-      migrationRunner: { enqueue() { return this; }, run: async () => { runs++; if (failNext) { failNext = false; throw new Error('x'); } } },
-      sql: {},
+      sql: {
+        executeDDL: async (q: string) => {
+          if (q.startsWith('CREATE TABLE IF NOT EXISTS __migrations')) {
+            tableCreates++;
+            if (failures-- > 0) throw new Error('x');
+          }
+          return { rows: [] };
+        },
+        prepare: () => ({ bindParams: () => ({ execute: async () => ({ rows: { affectedRows: 1 } }) }) }),
+      },
     }));
     const { ensureSchema } = await import('../../src/store/sqlRepo');
     await expect(ensureSchema()).rejects.toThrow('x');
     await ensureSchema();
     await ensureSchema();
-    expect(runs).toBe(2);
+    expect(tableCreates).toBe(3);
     vi.doUnmock('@forge/sql');
   });
 

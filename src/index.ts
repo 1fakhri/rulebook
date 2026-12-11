@@ -309,3 +309,17 @@ export const purgeDaily = async (): Promise<void> => {
   const out = await dailyPurge({ repo: new SqlRepo(), prepare: ensureSchema });
   console.log(`daily purge: ${out.replays} replays, ${out.limits} limit counters, ${out.stagings} stagings`);
 };
+
+/**
+ * Install and upgrade lifecycle trigger (manifest `trigger` rulebook-lifecycle: avi:forge:installed:app and
+ * avi:forge:upgraded:app): sets the schema up right after install, before the first page load (Task 16d). Best effort:
+ * every resolver still runs ensureSchema first, so a failure here is logged by class and left to that path.
+ */
+export const appLifecycle = async (_event?: unknown): Promise<void> => {
+  try {
+    await ensureSchema();
+    console.log('lifecycle: schema ready');
+  } catch (e) {
+    console.error(`lifecycle schema setup failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+  }
+};

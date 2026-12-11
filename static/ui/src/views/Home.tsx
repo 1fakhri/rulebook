@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Heading from '@atlaskit/heading';
 import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
 import { LoadError } from '../components/LoadError';
+import { firstLoadWithRetry } from '../firstLoad';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { SkeletonLine } from '../components/Skeleton';
 import type { Host } from '../host';
@@ -68,11 +69,16 @@ export function Home({ host }: { host: Host }) {
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const focusRuleId = host.ruleParam;
 
+  /** Only the page's first load retries by itself (a fresh install's first calls can race the schema setup). */
+  const firstLoad = useRef(true);
   const load = useCallback(async () => {
     setError(null);
     setNeedsAccess(false);
     setList(null);
-    const [policies, status] = await Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
+    const both = () => Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
+    const first = firstLoad.current;
+    firstLoad.current = false;
+    const [policies, status] = first ? await firstLoadWithRetry(both, ([p]) => (p.ok ? null : p.error)) : await both();
     if (status.ok) setSample(status.data);
     if (policies.ok) setList(policies.data);
     else setError(policies.error);

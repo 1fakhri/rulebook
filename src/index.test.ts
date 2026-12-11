@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const defined = vi.hoisted(() => new Map<string, (req: unknown) => unknown>());
-const env = vi.hoisted(() => ({ sqlUp: false, admin: false, sqlQueries: 0, permissionUrls: [] as string[] }));
+const env = vi.hoisted(() => ({ sqlUp: false, admin: false, sqlQueries: 0, ddl: 0, permissionUrls: [] as string[] }));
 vi.mock('@forge/resolver', () => ({
   default: class {
     define(name: string, fn: (req: unknown) => unknown) {
@@ -26,11 +26,15 @@ vi.mock('@forge/api', () => ({
   getAppContext: () => ({ appAri: { appId: 'app-1' }, environmentAri: { environmentId: 'env-1' }, appVersion: '7.1.0', environmentType: 'PRODUCTION' }),
 }));
 vi.mock('@forge/sql', () => ({
-  migrationRunner: (() => {
-    const runner = { enqueue: () => runner, run: async () => { if (!env.sqlUp) throw new Error('sql unavailable'); } };
-    return runner;
-  })(),
-  sql: { prepare: () => ({ bindParams: () => ({ execute: async () => { env.sqlQueries++; return { rows: [{ n: 2 }] }; } }) }) },
+  sql: {
+    // Schema setup (src/store/schema.ts) runs DDL: it fails while the store is down.
+    executeDDL: async () => {
+      if (!env.sqlUp) throw new Error('sql unavailable');
+      env.ddl++;
+      return { rows: [] };
+    },
+    prepare: () => ({ bindParams: () => ({ execute: async () => { env.sqlQueries++; return { rows: [{ n: 2 }] }; } }) }),
+  },
 }));
 
 describe('index wiring', () => {
@@ -39,6 +43,21 @@ describe('index wiring', () => {
     const { STORE_RETRY_MESSAGE } = await import('./validator/governedTransition');
     const out = await validate({ issue: { id: '1', key: 'PAY-1' }, transition: { id: 31, to: { id: '3' } } });
     expect(out).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+  });
+
+  it('appLifecycle (install and upgrade trigger) sets the schema up, and never throws when the store is down', async () => {
+    vi.resetModules();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    Object.assign(env, { sqlUp: false, ddl: 0 });
+    const { appLifecycle } = await import('./index');
+    await expect(appLifecycle({ eventType: 'avi:forge:installed:app' })).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalledWith('lifecycle schema setup failed (Error)');
+    env.sqlUp = true;
+    await expect(appLifecycle({ eventType: 'avi:forge:upgraded:app' })).resolves.toBeUndefined();
+    expect(env.ddl).toBeGreaterThan(0);
+    errors.mockRestore();
+    env.sqlUp = false;
+    vi.resetModules();
   });
 
   it('validate with no issue key allows the transition', async () => {

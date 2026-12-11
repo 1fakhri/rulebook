@@ -137,6 +137,13 @@ modules:
       function: page-updated
       events:
         - avi:confluence:updated:page
+    # Install and upgrade (src/index.ts appLifecycle): runs the schema migrations right after install (Task 16d), so the
+    # first page load doesn't race several resolvers setting up a brand-new database. Resolvers still run them lazily.
+    - key: rulebook-lifecycle
+      function: lifecycle
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
   scheduledTrigger:
     # Daily purge (src/triggers/purge.ts): replays older than 14 days, limiter counters older than 2 days, stagings (and their notices) older than 90 days.
     - key: rulebook-daily-purge
@@ -165,6 +172,8 @@ modules:
       timeoutSeconds: 120
     - key: daily-purge
       handler: index.purgeDaily
+    - key: lifecycle
+      handler: index.appLifecycle
 resources:
   - key: main
     path: static/ui/build

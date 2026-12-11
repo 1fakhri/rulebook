@@ -7,6 +7,7 @@ import type { JiraIssue } from '../src/platform/jira';
 import type { JsmApprovals } from '../src/platform/jsm';
 import { PlatformError } from '../src/platform/http';
 import { MemoryRepo } from '../src/store/memoryRepo';
+import { createSchemaSetup } from '../src/store/schema';
 import type { Policy, StoredDecision } from '../src/store/repo';
 import { HIDDEN_POLICY, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
 import { AMOUNT_RULE, POLICY_XHTML } from './fixtures/policies';
@@ -330,6 +331,25 @@ describe('validator on the governed transition', () => {
       const { deps, decisions } = await setup({ deps: { prepare: async () => { throw new ForgeSQLError('Failed to execute migration'); } } });
       expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
       expect((await decisions())[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_STORE });
+    });
+
+    it('the real schema setup (Task 16d) still refuses when the store keeps failing: only duplicate-object errors count as applied', async () => {
+      const down = {
+        executeDDL: async () => { throw new ForgeSQLError('sql unavailable', { status: 500 }); },
+        prepare: () => ({ bindParams: () => ({ execute: async () => { throw new ForgeSQLError('sql unavailable'); } }) }),
+      };
+      const { deps, decisions } = await setup({ deps: { prepare: createSchemaSetup(down, { sleep: async () => {} }) } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
+      expect((await decisions())[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_STORE });
+    });
+
+    it('a duplicate ROW error from the store during schema setup is not read as applied (refuses)', async () => {
+      const dup = {
+        executeDDL: async () => { throw new ForgeSQLError("Duplicate entry 'x' for key 'PRIMARY'"); },
+        prepare: () => ({ bindParams: () => ({ execute: async () => ({}) }) }),
+      };
+      const { deps } = await setup({ deps: { prepare: createSchemaSetup(dup, { sleep: async () => {} }) } });
+      expect(await validateTransition(payload(), deps)).toEqual({ result: false, errorMessage: STORE_RETRY_MESSAGE });
     });
 
     it('the time guard during the first store read refuses', async () => {

@@ -1,7 +1,7 @@
 import type { WorkflowTransition } from '../domain/enforcement';
-import { migrationRunner, sql } from '@forge/sql';
+import { sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
-import { MIGRATIONS } from './migrations';
+import { createSchemaSetup } from './schema';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
@@ -10,25 +10,12 @@ import {
 } from './repo';
 
 /**
- * Lazy schema migration. Resolvers call `await ensureSchema()` first. Memoized per module instance
- * (i.e. per warm Forge container); migrationRunner itself is idempotent, so a cold start just re-runs a
- * cheap "already applied" check. A failure clears the memo so the next call retries.
- * Chosen over an installation trigger: the lazy path also self-heals if an upgrade adds migrations.
+ * Lazy schema migration. Resolvers call `await ensureSchema()` first. One in-flight run per module instance (a warm
+ * Forge container), safe when parallel first calls on a fresh install run it in several containers at once (Task 16d,
+ * src/store/schema.ts). A failure clears the memo so the next call retries. The install and upgrade lifecycle trigger
+ * (index.appLifecycle) runs it as well, right after install; this lazy path still self-heals if that didn't run.
  */
-let schemaReady: Promise<void> | null = null;
-export function ensureSchema(): Promise<void> {
-  if (!schemaReady) {
-    schemaReady = (async () => {
-      let runner = migrationRunner;
-      for (const m of MIGRATIONS) runner = runner.enqueue(m.name, m.statement);
-      await runner.run();
-    })().catch((e) => {
-      schemaReady = null;
-      throw e;
-    });
-  }
-  return schemaReady;
-}
+export const ensureSchema: () => Promise<void> = createSchemaSetup(sql);
 
 type Row = Record<string, any>;
 
