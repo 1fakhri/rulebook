@@ -392,6 +392,15 @@ describe('updateRule', () => {
     expect(await edit([], [{ fieldId: 'customfield_amount', op: '>', value: 1234 }])).toMatchObject({ ok: true, data: { conditions: [{ value: 1234 }] } });
   });
 
+  it('round 3 R2-1: the editor saves an in list on a number field (canonical strings)', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed();
+    const [draft] = await repo.listRules((await policyOf()).id);
+    const out = await updateRule({ pageId: PAGE_ID, ruleId: draft.id, patch: { conditions: [{ fieldId: 'customfield_amount', op: 'in', value: [300, '750'] }] } }, CONTEXT, deps);
+    expect(out.conditions[0]).toMatchObject({ op: 'in', value: ['300', '750'] });
+    expect((await repo.listRules((await policyOf()).id))[0].conditions[0].value).toEqual(['300', '750']);
+  });
+
   it("refuses another policy's rule (no IDOR through the page id)", async () => {
     const { deps, seed, repo, policyOf } = setup();
     await seed();

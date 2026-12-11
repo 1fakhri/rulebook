@@ -822,3 +822,21 @@ describe('H1 round 2, tightened (review of the value check)', () => {
     expect(list.needsHuman[0]).toBe(needsHumanItem(REFUND, 'value_not_in_sentence'));
   });
 });
+
+describe('round 3: R2-1, an in list on a number field', () => {
+  it('the agent: items written in the sentence are kept as canonical strings and the rule is saved', async () => {
+    const xhtml = `<p>Refunds of 500 or 5,000 require Finance approval before the refund is paid.</p>`;
+    const { repo, deps } = setup({ page: page(xhtml) });
+    const s = splitSentences(xhtml)[0];
+    const out = await save(deps, [candidate({
+      sentenceIds: [s.id], exceptions: [],
+      conditions: [{ fieldId: 'customfield_amount', fieldName: 'Refund amount', op: 'in', value: [500, '5,000'] }],
+    })]);
+    expect(out.saved).toBe(1);
+    const [rule] = await storedRules(repo);
+    expect(rule.conditions[0].value).toEqual(['500', '5000']);
+    // and the evaluator matches the issue's number against them
+    const { evaluateRule } = await import('../../src/domain/evaluate');
+    expect(evaluateRule({ ...rule, status: 'active' }, { fields: { customfield_amount: 5000 }, approvals: [], requesterAccountId: 'x', transitionAt: NOW }).result).not.toBe('not_applicable');
+  });
+});

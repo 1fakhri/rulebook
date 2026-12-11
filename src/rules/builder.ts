@@ -73,11 +73,14 @@ type ValueCheck = { value: unknown } | { problem: string };
 function checkValue(
   value: unknown, numeric: boolean, field: { options?: string[] }, mode: 'agent' | 'editor', cited: string[], numbers: Set<number>,
 ): ValueCheck {
+  const inList = Array.isArray(value);
   const one = (v: unknown): ValueCheck => {
     if (typeof v === 'number' || (numeric && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v.replace(/[$,]/g, ''))))) {
       const n = typeof v === 'number' ? v : Number(String(v).replace(/[$,]/g, ''));
+      if (!Number.isFinite(n)) return { problem: VALUE_NOT_IN_SENTENCE };
       if (mode === 'agent' && !numbers.has(n)) return { problem: VALUE_NOT_IN_SENTENCE };
-      return { value: typeof v === 'number' ? v : n };
+      // An `in` list holds strings (the schema; the evaluator compares numbers numerically): its canonical "5000".
+      return { value: inList ? String(n) : n };
     }
     if (typeof v !== 'string') return { value: v }; // the schema refuses it
     if (FORBIDDEN.test(v) || v.normalize('NFKC') !== v) return { problem: "a value has characters Rulebook can't accept" };
