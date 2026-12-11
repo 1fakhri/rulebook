@@ -74,3 +74,47 @@ export function shownNeedsHuman(stored: unknown, sentences: Pick<Sentence, 'text
 }
 
 const codeOfCopy = (copy: string): ReasonCode => REASON_CODES.find((c) => `${NEEDS_HUMAN_REASONS[c]}.` === copy) ?? 'other';
+
+/**
+ * Which code wins when two items cite the same sentence: the more specific first. The builder's catalog findings
+ * (a value, a field, a group, a step) come before the readings of the wording, and `other` comes last. A fixed order, so
+ * the result never depends on which writer's item came first.
+ */
+export const CODE_SPECIFICITY: ReasonCode[] = [
+  'value_not_in_sentence', 'no_field', 'no_group', 'no_transition', 'or', 'judgment', 'soft', 'not_requirement', 'other',
+];
+
+/**
+ * Items as stored (Task 16d, the selection channel): sorted by the cited sentence's place on the page, at most one per
+ * sentence (the more specific code, CODE_SPECIFICITY), then at most one item that cites no sentence. Items are read back
+ * from their stored form (needsHumanItem): the longest quoted sentence that is followed by exactly one of the copies.
+ * Anything else counts as the sentence-less `other` item.
+ */
+export function orderNeedsHuman(items: string[], sentences: Pick<Sentence, 'text'>[]): string[] {
+  const copies = new Map<string, ReasonCode>(REASON_CODES.map((c) => [`${NEEDS_HUMAN_REASONS[c]}.`, c]));
+  const heads = sentences.map((s, i) => ({ p: `${headOf(s)}: `, s, i })).sort((a, b) => b.p.length - a.p.length || a.i - b.i);
+  const rank = (c: ReasonCode) => CODE_SPECIFICITY.indexOf(c);
+  const best = new Map<number, { s: Pick<Sentence, 'text'>; code: ReasonCode }>();
+  let loose: ReasonCode | null = null;
+  for (const item of items) {
+    let hit: { s: Pick<Sentence, 'text'>; i: number; code: ReasonCode } | undefined;
+    for (const h of heads) {
+      const code = item.startsWith(h.p) ? copies.get(item.slice(h.p.length)) : undefined;
+      if (code) {
+        // the same text may be on the page twice: its first place
+        const i = sentences.findIndex((x) => headOf(x) === headOf(h.s));
+        hit = { s: h.s, i, code };
+        break;
+      }
+    }
+    if (!hit) {
+      const code = copies.get(item) ?? 'other';
+      if (loose === null || rank(code) < rank(loose)) loose = code;
+      continue;
+    }
+    const prev = best.get(hit.i);
+    if (!prev || rank(hit.code) < rank(prev.code)) best.set(hit.i, { s: hit.s, code: hit.code });
+  }
+  const out = [...best.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => needsHumanItem(v.s, v.code));
+  return loose === null ? out : [...out, needsHumanItem(null, loose)];
+}

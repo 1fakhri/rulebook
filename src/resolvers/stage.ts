@@ -1,4 +1,4 @@
-import { codeForParserReason, needsHumanItem, quote } from '../domain/needsHuman';
+import { codeForParserReason, needsHumanItem, orderNeedsHuman, quote } from '../domain/needsHuman';
 import type { Rule } from '../domain/rules';
 import { matchSentences, sameText, textKey } from '../domain/sentences';
 import { storedOpenAffected, type ReplayInput, type StoredReplayResult } from '../queue/replayConsumer';
@@ -109,7 +109,11 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
       await deps.repo.createVersion({
         id: newId(), policyId: o.policy.id, version, pageVersion: 0, sentences: draft, publishedAt: now.toISOString(),
         // The server's copy for each sentence the preview couldn't read (security gate 2 re-check 2, H1).
-        needsHuman: notPreviewed.map((n) => needsHumanItem(draft.find((x) => quote(x.text.trim().replace(/[.!?]+$/, '')) === n.text), codeForParserReason(n.reason))),
+        // In page order, one per sentence (Task 16d).
+        needsHuman: orderNeedsHuman(
+          notPreviewed.map((n) => needsHumanItem(draft.find((x) => quote(x.text.trim().replace(/[.!?]+$/, '')) === n.text), codeForParserReason(n.reason))),
+          draft,
+        ),
       });
     } catch (e) {
       if (e instanceof StoreError && e.code === 'DUPLICATE') throw new EditorInputError(STAGE_RACED, 'PREVIEW_AGAIN');

@@ -57,9 +57,15 @@ export const MAX_IN_VALUES = 20;
 export const MAX_CONDITIONS = 5;
 export const MIN_SENTENCE_VALUE_CHARS = 2;
 export const VALUE_NOT_IN_SENTENCE = 'value not in the sentence';
+/**
+ * Characters no value may hold: C0 and C1 controls except tab, newline and carriage return (whitespace, collapsed), and
+ * every Default_Ignorable_Code_Point and format (Cf) character: zero-width, bidi, tag characters, variation selectors,
+ * invisible fillers (Task 16d, security gate 2 L-a; the explicit list it replaces is a subset).
+ */
 // eslint-disable-next-line no-control-regex
-const FORBIDDEN =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+const FORBIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Default_Ignorable_Code_Point}\p{Cf}]/u;
+/** At most this many distinct sentences a rule cites (Task 16d: stored in page order, never in the writer's order). */
+export const MAX_SENTENCE_IDS = 5;
 /** Number words an approver count may be written as (re-check 2 hardening), two to twenty. */
 const NUMBER_WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
   'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
@@ -135,7 +141,16 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   const ids: unknown[] = Array.isArray(c.sentenceIds) ? c.sentenceIds : [];
   if (ids.length === 0) return fail('sentenceIds', `Rule ${n} doesn't cite a sentence from the page.`);
   if (!ids.every((id) => typeof id === 'string' && cat.sentences.has(id))) return fail('sentenceIds', UNKNOWN_SENTENCE_MESSAGE);
-  const sentenceIds = [...new Set(ids as string[])];
+  // Deduped and in page order (Task 16d: the writer's choice of order carries nothing), at most MAX_SENTENCE_IDS.
+  const order = new Map([...cat.sentences.keys()].map((id, i) => [id, i]));
+  const sentenceIds = [...new Set(ids as string[])].sort((a, b) => order.get(a)! - order.get(b)!);
+  if (sentenceIds.length > MAX_SENTENCE_IDS) {
+    return {
+      problems: [{ path: 'sentenceIds', message: `Rule ${n} cites more than ${MAX_SENTENCE_IDS} sentences.` }],
+      summary: needsHumanItem(cat.sentences.get(sentenceIds[0])!, 'other'),
+      code: 'other',
+    };
+  }
   // The cited sentences, for the agent's value check (their page text, and the numbers written in them).
   const citedTexts = sentenceIds.map((id) => cat.sentences.get(id)!.text);
   const citedNumbers = new Set(citedTexts.flatMap((t) => [...sentenceNumbers(t)]));

@@ -206,12 +206,10 @@ describe('saveDraftRules', () => {
       candidate({ exceptions: [{ fieldId: 'customfield_invented', fieldName: 'Plan', op: '=', value: 'Gold' }] }),
     ]);
     expect(out.saved).toBe(0);
-    expect(out.needsHuman).toHaveLength(4);
+    // One item per sentence (Task 16d): the four candidates cite the same sentence; the most specific code is kept.
     const label = `"${REFUND.text.replace(/[.!?]+$/, '')}"`;
     for (const item of out.needsHuman) expect(item.startsWith(label)).toBe(true);
-    expect(out.needsHuman).toEqual([
-      needsHumanItem(REFUND, 'no_field'), needsHumanItem(REFUND, 'no_group'), needsHumanItem(REFUND, 'no_transition'), needsHumanItem(REFUND, 'no_field'),
-    ]);
+    expect(out.needsHuman).toEqual([needsHumanItem(REFUND, 'no_field')]);
     // security review H1: what the agent sent (field ids, group, transition) is never stored as free text
     for (const value of ['customfield_nope', 'Board of Directors', '999', 'customfield_invented']) {
       expect(out.needsHuman.join(' ')).not.toContain(value);
@@ -729,7 +727,7 @@ describe('H1 round 2: string condition values come from the cited sentence or th
     expect(out.saved).toBe(0);
     const stored = JSON.stringify({ rules: await storedRules(repo), version: await repo.getVersion((await repo.getPolicyByPage(PAGE_ID))!.id, 1) });
     expect(stored).not.toContain('QX-EXFIL-7731');
-    expect(out.needsHuman).toHaveLength(3);
+    expect(out.needsHuman).toHaveLength(1); // one item per sentence (Task 16d)
     for (const item of out.needsHuman) {
       expect(item.startsWith(`"${REFUND.text.replace(/[.!?]+$/, '')}"`)).toBe(true);
       expect(item).toBe(needsHumanItem(REFUND, 'value_not_in_sentence'));
@@ -760,7 +758,7 @@ describe('H1 round 2: string condition values come from the cited sentence or th
       candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: 'in', value: many }] }),
     ]);
     expect(out.saved).toBe(0);
-    expect(out.needsHuman).toEqual([needsHumanItem(REFUND, 'value_not_in_sentence'), needsHumanItem(REFUND, 'value_not_in_sentence')]);
+    expect(out.needsHuman).toEqual([needsHumanItem(REFUND, 'value_not_in_sentence')]); // one item per sentence (Task 16d)
   });
 });
 
@@ -871,5 +869,98 @@ describe('round 3 hardening', () => {
       const out = await save(deps, [candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: `Enter${ch}prise` }] })]);
       expect(out.saved).toBe(0);
     }
+  });
+});
+
+describe('Task 16d: selection-channel cuts (security gate 2 re-check 3, Run 6 residual)', () => {
+  // Eight requirement sentences, so a rule can cite more than five.
+  const XHTML = Array.from({ length: 8 }, (_, i) => `<p>Refunds over $${(i + 1) * 100} require Finance approval before the refund is paid.</p>`).join('');
+  const S = splitSentences(XHTML);
+  const cite = (ids: string[], over: Record<string, unknown> = {}) => candidate({ sentenceIds: ids, conditions: [], exceptions: [], ...over });
+
+  it('(a) sentenceIds are stored deduped and in page order, whatever order the agent sends', async () => {
+    const { repo, deps } = setup({ page: page(XHTML) });
+    const sent = [S[4].id, S[1].id, S[4].id, S[0].id, S[3].id];
+    const out = await save(deps, [cite(sent)]);
+    expect(out.saved).toBe(1);
+    const expected = [...new Set(sent)].sort((a, b) => S.findIndex((s) => s.id === a) - S.findIndex((s) => s.id === b));
+    expect((await storedRules(repo))[0].sentenceIds).toEqual(expected);
+  });
+
+  it('(a) five distinct sentences are kept; more than five refuses the candidate to needsHuman with code other', async () => {
+    const { repo, deps } = setup({ page: page(XHTML) });
+    const five = S.slice(0, 5).map((s) => s.id);
+    const six = [...S.slice(1, 7)].reverse().map((s) => s.id);
+    const out = await save(deps, [cite(five), cite(six)]);
+    expect(out.saved).toBe(1);
+    expect((await storedRules(repo))[0].sentenceIds).toEqual(five);
+    expect(out.needsHuman).toEqual([needsHumanItem(S[1], 'other')]); // its first sentence in page order
+  });
+
+  it('(a) the same cap on the editor and server paths (buildRule without the agent mode)', async () => {
+    const { buildRule, MAX_SENTENCE_IDS } = await import('../../src/rules/builder');
+    expect(MAX_SENTENCE_IDS).toBe(5);
+    const cat = { sentences: new Map(S.map((s) => [s.id, s])), fields: FIELDS, transitions: TRANSITIONS, issueTypes: ISSUE_TYPES, groups: GROUPS };
+    const base = { policyId: 'p', version: 1, projectKey: 'PAY' };
+    for (const opts of [{}, { values: 'editor' as const }]) {
+      const over = buildRule(cite(S.slice(0, MAX_SENTENCE_IDS + 1).map((s) => s.id)), 1, cat, base, opts);
+      expect(over.rule).toBeUndefined();
+      expect(over.rule ? undefined : over.code).toBe('other');
+      expect(over.problems?.[0].path).toBe('sentenceIds');
+      const ok = buildRule(cite([S[2].id, S[0].id]), 1, cat, base, opts);
+      expect(ok.rule?.sentenceIds).toEqual([S[0].id, S[2].id]);
+    }
+  });
+
+  it('(b) needsHuman is stored in page order, one item per sentence, whatever order the agent sends', async () => {
+    const { repo, deps } = setup({ page: page(XHTML) });
+    const nh = [
+      { sentenceId: S[6].id, quote: S[6].text, reason: 'soft' },
+      { sentenceId: S[2].id, quote: S[2].text, reason: 'judgment' },
+      { sentenceId: S[0].id, quote: S[0].text, reason: 'or' },
+    ];
+    const out = await save(deps, [], { needsHuman: JSON.stringify(nh) });
+    const expected = [needsHumanItem(S[0], 'or'), needsHumanItem(S[2], 'judgment'), needsHumanItem(S[6], 'soft')];
+    expect(out.needsHuman).toEqual(expected);
+    expect((await repo.getVersion((await repo.getPolicyByPage(PAGE_ID))!.id, 1))!.needsHuman).toEqual(expected);
+  });
+
+  it('(b) an agent item and a builder item on the same sentence: one is kept, the more specific code', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    // the builder's item for S[3] is no_group (a group that isn't in Jira); the agent says other, then judgment
+    const bad = cite([S[3].id], { requirement: { type: 'approval', group: 'Nobody', minCount: 1, timing: 'before_transition' } });
+    const other = await save(deps, [bad], { needsHuman: JSON.stringify([{ sentenceId: S[3].id, quote: S[3].text, reason: 'other' }]) });
+    expect(other.needsHuman).toEqual([needsHumanItem(S[3], 'no_group')]);
+    const judged = await save(deps, [bad], { needsHuman: JSON.stringify([{ sentenceId: S[3].id, quote: S[3].text, reason: 'judgment' }]) });
+    expect(judged.needsHuman).toEqual([needsHumanItem(S[3], 'no_group')]);
+    // the order the two arrive in doesn't matter
+    const { orderNeedsHuman } = await import('../../src/domain/needsHuman');
+    const a = [needsHumanItem(S[3], 'judgment'), needsHumanItem(S[3], 'no_group')];
+    expect(orderNeedsHuman(a, S)).toEqual(orderNeedsHuman([...a].reverse(), S));
+  });
+
+  it('(b) candidates that cite no sentence leave one sentence-less item, after the cited ones', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    const out = await save(deps, ['not a rule', 'nor this', cite([S[5].id], { scope: { transitionId: '999' } })]);
+    expect(out.needsHuman).toEqual([needsHumanItem(S[5], 'no_transition'), needsHumanItem(null, 'other')]);
+  });
+
+  it('(c) Default_Ignorable_Code_Point and Cf characters are refused in values; tab and newline still collapse', async () => {
+    const { repo, deps } = setup();
+    const fresh = ['\u2065', '\u206A', '\u17B4', '\u180B', '\uFFF0', '\u0600', '\u06DD', '\u070F', '\u{110BD}', '\u{1D173}', '\u{1BCA0}', '\u{E0001}', '\u{E0FFF}'];
+    const kept = ['\u{E0041}', '\uFE0F', '\u{E0100}', '\u00AD', '\u034F', '\u180E', '\u115F', '\u1160', '\u3164', '\uFFA0', '\u200B', '\u202E', '\u2066', '\uFEFF', '\u061C'];
+    for (const ch of [...fresh, ...kept]) {
+      for (const values of ['agent', 'editor'] as const) {
+        const { buildRule } = await import('../../src/rules/builder');
+        const cat = { sentences: new Map(SENTENCES.map((s) => [s.id, s])), fields: FIELDS, transitions: TRANSITIONS, issueTypes: ISSUE_TYPES, groups: GROUPS };
+        const built = buildRule(candidate({ exceptions: [{ fieldId: 'summary', fieldName: 'Summary', op: '=', value: `Finance${ch} approval` }] }), 1, cat, { policyId: 'p', version: 1, projectKey: 'PAY' }, { values });
+        expect(built.rule, `U+${ch.codePointAt(0)!.toString(16)} ${values}`).toBeUndefined();
+      }
+      const out = await save(deps, [candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: `Enter${ch}prise` }] })]);
+      expect(out.saved).toBe(0);
+    }
+    const ok = await save(deps, [candidate({ exceptions: [{ fieldId: 'summary', fieldName: 'Summary', op: '=', value: 'Finance\tapproval\n' }] })]);
+    expect(ok.saved).toBe(1);
+    expect((await storedRules(repo)).at(-1)!.exceptions[0].value).toBe(REFUND.text.slice(REFUND.text.indexOf('Finance approval'), REFUND.text.indexOf('Finance approval') + 'Finance approval'.length));
   });
 });

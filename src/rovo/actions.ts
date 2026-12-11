@@ -1,7 +1,7 @@
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
 import { UNKNOWN_SENTENCE_MESSAGE, buildRule, type Catalogs } from '../rules/builder';
-import { REASON_CODES, isReasonCode, needsHumanItem } from '../domain/needsHuman';
+import { REASON_CODES, isReasonCode, needsHumanItem, orderNeedsHuman } from '../domain/needsHuman';
 import { PolicyTooLargeError, normalizeText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
@@ -380,13 +380,15 @@ export async function saveDraftVersion(
   const drafted = draft(sentences, cat);
 
   const rules: Rule[] = [];
-  const needsHuman = [...drafted.needsHuman];
+  const items = [...drafted.needsHuman];
   drafted.candidates.forEach((c, i) => {
     // The agent's string values must come from the cited sentence or the field's options (security gate 2 H1).
     const built = buildRule(c, i + 1, cat, { policyId, version, projectKey }, source === 'rovo' ? { values: 'agent' } : {});
     if (built.rule) rules.push(built.rule);
-    else needsHuman.push(built.summary);
+    else items.push(built.summary);
   });
+  // Stored in page order, one per sentence (Task 16d: the writer's order and repeats carry nothing).
+  const needsHuman = orderNeedsHuman(items, sentences);
   const dropped = drafted.dropped
     ? ` ${drafted.dropped} needs-a-human item${drafted.dropped === 1 ? ' was' : 's were'} not kept: each must give the id and exact text of a sentence on this page.`
     : '';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  NEEDS_HUMAN_REASONS, REASON_CODES, codeForParserReason, codeForProblems, needsHumanItem, shownNeedsHuman,
+  NEEDS_HUMAN_REASONS, REASON_CODES, codeForParserReason, codeForProblems, needsHumanItem, orderNeedsHuman, shownNeedsHuman, CODE_SPECIFICITY,
 } from '../../src/domain/needsHuman';
 import { splitSentences } from '../../src/domain/sentences';
 import { POLICY_XHTML } from '../fixtures/policies';
@@ -51,5 +51,30 @@ describe('needs-a-human reasons are server codes (security gate 2 re-check 2, H1
     expect(codeForProblems([{ path: 'scope.transitionId', message: 'x' }])).toBe('no_transition');
     expect(codeForProblems([{ path: 'exceptions.1.value', message: 'value not in the sentence' }])).toBe('value_not_in_sentence');
     expect(codeForProblems([{ path: 'requirement.minCount', message: 'x' }])).toBe('other');
+  });
+});
+
+describe('orderNeedsHuman (Task 16d: the selection channel)', () => {
+  const S = [{ text: 'Refunds need Finance approval.' }, { text: 'Refunds need Finance approval.": Not a requirement' }, { text: 'Legal reviews contracts.' }];
+
+  it('sorts by page order, keeps one item per sentence (the more specific code), and one sentence-less item last', () => {
+    const items = [
+      needsHumanItem(null, 'other'), needsHumanItem(S[2], 'soft'), needsHumanItem(S[0], 'other'), needsHumanItem(null, 'other'),
+      needsHumanItem(S[0], 'judgment'), needsHumanItem(S[2], 'no_group'),
+    ];
+    expect(orderNeedsHuman(items, S)).toEqual([needsHumanItem(S[0], 'judgment'), needsHumanItem(S[2], 'no_group'), needsHumanItem(null, 'other')]);
+  });
+
+  it("reads a sentence whose text contains '\": ' as that sentence, not as a shorter one it starts with", () => {
+    expect(orderNeedsHuman([needsHumanItem(S[1], 'soft'), needsHumanItem(S[0], 'or')], S)).toEqual([needsHumanItem(S[0], 'or'), needsHumanItem(S[1], 'soft')]);
+  });
+
+  it('text that is not a stored item becomes the sentence-less other item', () => {
+    expect(orderNeedsHuman(['free text from somewhere'], S)).toEqual([needsHumanItem(null, 'other')]);
+  });
+
+  it('every code has a place in the specificity order, other last', () => {
+    expect([...CODE_SPECIFICITY].sort()).toEqual([...REASON_CODES].sort());
+    expect(CODE_SPECIFICITY.at(-1)).toBe('other');
   });
 });
