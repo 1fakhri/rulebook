@@ -5,6 +5,7 @@ import SectionMessage from '@atlaskit/section-message';
 import { router } from '@forge/bridge';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
+import { setupProgress } from '../sampleProgress';
 import type { SampleStatusResult, SampleView } from '../types';
 
 /**
@@ -125,7 +126,7 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
   }
 
   const p = view?.progress;
-  const pct = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
+  const shown = p ? setupProgress(p, running) : null;
   const done = view?.status === 'done';
   const resumable = view?.status === 'running';
   const group = view?.group ?? 'Finance (sample)';
@@ -150,23 +151,25 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
         </p>
       )}
 
-      {p && (running || resumable) && (
+      {p && shown && (running || resumable) && (
         <div className="rb-stack-100">
-          {/* "Step 2 of 12: Creating the workflow" (UI gate 2 J-m5); a paused bar is neutral, not brand blue */}
+          {/* "Step 2 of 12: Creating the workflow" (UI gate 2 J-m5); the bar fills by steps, so no percentage can disagree
+              with the step count (Task 16d); a paused bar is neutral, not brand blue */}
           <p className="rb-p rb-strong" aria-live="polite">
-            {p.step && p.steps ? `Step ${p.step} of ${p.steps}: ${p.label}` : p.label}
+            {shown.headline}
           </p>
           <div
             className={`rb-progress${running ? '' : ' rb-progress--paused'}`}
             role="progressbar"
             aria-label="Sample setup progress"
             aria-valuemin={0}
-            aria-valuemax={p.total}
-            aria-valuenow={p.done}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(100 * shown.fraction)}
+            aria-valuetext={shown.headline}
           >
-            <div className="rb-progress-fill" style={{ width: `${pct}%` }} />
+            <div className="rb-progress-fill" style={{ width: `${(100 * shown.fraction).toFixed(1)}%` }} />
           </div>
-          <p className="rb-meta">{running ? `${pct}% done. You can leave this page; setup carries on when you come back.` : `${pct}% done. Paused.`}</p>
+          <p className="rb-meta">{shown.meta}</p>
         </div>
       )}
 

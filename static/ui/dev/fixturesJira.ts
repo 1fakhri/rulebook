@@ -191,9 +191,14 @@ const decisionsBy: Responder = (p) => {
 };
 
 const ADMIN_NOT_SET_UP: SampleStatusResult = { state: 'not_set_up', canSetUp: true };
+/** Step 11 of 13, 75 of 145 sample requests created: done = 10 config steps + 75, total = 10 + 2 x 145 + 1. */
+export const SAMPLE_RUNNING_PROGRESS = {
+  done: 85, total: 301, label: 'Creating sample requests (75 of 145)', step: 11, steps: 13, part: { done: 75, total: 145 },
+};
 const SAMPLE_RUNNING = {
   setupId: 's1', status: 'running', projectKey: 'RFS', group: 'Finance (sample)',
-  progress: { done: 4, total: 10, label: 'Creating the workflow Requested, Approved, Paid', step: 2, steps: 12 },
+  // The live case of Task 16d, as the server's progressOf reports it (test: src/sampleProgress.test.ts).
+  progress: SAMPLE_RUNNING_PROGRESS,
 } as const;
 const SAMPLE_READY: SampleStatusResult = {
   state: 'ready',
