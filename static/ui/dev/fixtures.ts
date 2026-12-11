@@ -6,6 +6,7 @@
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView, StagingView } from '../src/types';
 import * as P from './fixturesPreview';
+import { codeForParserReason, needsHumanItem } from '../../../src/domain/needsHuman';
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
@@ -84,10 +85,13 @@ function rules(status: RuleView['status'], version: number): RuleView[] {
   ];
 }
 
-const NEEDS_HUMAN = [
-  `"${TEXT[3].replace(/\.$/, '')}": relies on judgment ("use judgment", "where appropriate" or similar), which cannot be checked automatically.`,
-  `"${TEXT[4].replace(/\.$/, '')}": says who may approve, which Rulebook already applies to every rule (a requester's own approval never counts).`,
-];
+/**
+ * Stored "needs a human" items in the server's own form (src/domain/needsHuman.ts: a page sentence and the copy for one
+ * of the nine reason codes), in page order, one per sentence (Task 16d). The agent's codes for the sample page:
+ */
+const NEEDS_HUMAN = [needsHumanItem({ text: TEXT[3] }, 'judgment'), needsHumanItem({ text: TEXT[4] }, 'not_requirement')];
+/** What Rulebook's own parser stores for the same two sentences ("Drafted without Rovo"): judgment, and a negation. */
+const NEEDS_HUMAN_FALLBACK = [needsHumanItem({ text: TEXT[3] }, codeForParserReason('relies on judgment')), needsHumanItem({ text: TEXT[4] }, 'other')];
 
 type StateOver = Partial<PolicyState> & { policy?: PolicyState['policy'] };
 function state(over: StateOver = {}): PolicyState {
@@ -379,7 +383,7 @@ export const SCENARIOS: Scenario[] = [
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok({ ...S.drafts, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } }) },
+    responses: { getPolicyState: ok({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } }) },
   },
   ...previewScenarios(),
   ...stagingScenarios(),

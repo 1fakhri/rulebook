@@ -21,3 +21,24 @@ describe('dev harness preview fixtures', () => {
     );
   });
 });
+
+// Task 16d item 4: the screenshots show the server's real "needs a human" wording.
+describe('dev harness needsHuman fixtures', () => {
+  it('every stored item is in the server form (a page sentence and one of the nine copies), in page order, one per sentence', async () => {
+    const { SCENARIOS } = await import('../dev/fixtures');
+    const { NEEDS_HUMAN_REASONS, orderNeedsHuman, shownNeedsHuman } = await import('../../../src/domain/needsHuman');
+    const copies = Object.values(NEEDS_HUMAN_REASONS).map((c) => `${c}.`);
+    let checked = 0;
+    for (const sc of SCENARIOS) {
+      const r = sc.responses.getPolicyState;
+      if (!r || typeof r !== 'object' || !('ok' in r) || !r.ok) continue;
+      const st = r.data as { needsHuman?: string[]; sentences?: { text: string }[] };
+      if (!st.needsHuman?.length || !st.sentences) continue;
+      expect(shownNeedsHuman(st.needsHuman, st.sentences), sc.name).toEqual(st.needsHuman);
+      expect(orderNeedsHuman(st.needsHuman, st.sentences), sc.name).toEqual(st.needsHuman);
+      for (const item of st.needsHuman) expect(copies.some((c) => item.endsWith(`: ${c}`)), item).toBe(true);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
