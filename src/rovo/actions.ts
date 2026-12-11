@@ -1,6 +1,7 @@
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
-import { UNKNOWN_SENTENCE_MESSAGE, buildRule, quote, type Catalogs } from '../rules/builder';
+import { UNKNOWN_SENTENCE_MESSAGE, buildRule, type Catalogs } from '../rules/builder';
+import { REASON_CODES, isReasonCode, needsHumanItem } from '../domain/needsHuman';
 import { PolicyTooLargeError, normalizeText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
@@ -42,12 +43,13 @@ export const MAX_DRAFT_RULES = 50;
 export const MAX_RULES_INPUT_BYTES = MAX_DRAFT_RULES * MAX_RULE_BYTES;
 /** Caps on the agent's needsHuman items (security review H1): over any cap the whole save is refused, never cut. */
 export const MAX_NEEDS_HUMAN = 100;
-export const MAX_NEEDS_HUMAN_REASON_CHARS = 200;
+/** A reason is a code (src/domain/needsHuman.ts), never text: longer than any code means an unknown one (dropped). */
+const MAX_REASON_CODE_CHARS = 40;
 /** The quote must equal a page sentence; a page body is at most 60 KB, so no real sentence is longer than this. */
 export const MAX_NEEDS_HUMAN_QUOTE_CHARS = 2000;
 const MAX_SENTENCE_ID_CHARS = 20;
 /** Raw cap for the needsHuman input, checked before parsing: every item at its caps, plus JSON overhead. */
-export const MAX_NEEDS_HUMAN_INPUT_BYTES = MAX_NEEDS_HUMAN * (MAX_NEEDS_HUMAN_QUOTE_CHARS + MAX_NEEDS_HUMAN_REASON_CHARS + 200);
+export const MAX_NEEDS_HUMAN_INPUT_BYTES = MAX_NEEDS_HUMAN * (MAX_NEEDS_HUMAN_QUOTE_CHARS + MAX_REASON_CODE_CHARS + 200);
 
 /** A refusal whose message is safe to show the user as is. */
 export class RovoInputError extends Error {
@@ -236,11 +238,11 @@ function parseRules(raw: unknown): unknown[] {
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** One "needs a human" item as the agent sends it: the cited sentence's id, its exact text and a short reason. */
+/** One "needs a human" item as the agent sends it: the cited sentence's id, its exact text and a reason code. */
 export type AgentNeedsHuman = { sentenceId: string; quote: string; reason: string };
 
 const NEEDS_HUMAN_SHAPE =
-  'needsHuman must be a JSON array (as a string) of objects {"sentenceId", "quote", "reason"}: the id and exact text of a page sentence, and a short reason.';
+  `needsHuman must be a JSON array (as a string) of objects {"sentenceId", "quote", "reason"}: the id and exact text of a page sentence, and one reason code (${REASON_CODES.join(', ')}).`;
 
 /**
  * The agent's own "needs a human" items (security review H1). The raw size is capped before parsing; then the item
@@ -253,7 +255,7 @@ export function parseNeedsHuman(raw: unknown): AgentNeedsHuman[] {
   if (typeof raw !== 'string') throw new RovoInputError(NEEDS_HUMAN_SHAPE);
   if (Buffer.byteLength(raw, 'utf8') > MAX_NEEDS_HUMAN_INPUT_BYTES) {
     throw new RovoInputError(
-      `The needs-a-human list is too large. Send at most ${MAX_NEEDS_HUMAN} items, each with a reason of at most ${MAX_NEEDS_HUMAN_REASON_CHARS} characters.`,
+      `The needs-a-human list is too large. Send at most ${MAX_NEEDS_HUMAN} items, each one sentence's id, its text and a reason code.`,
     );
   }
   let list: unknown;
@@ -274,9 +276,6 @@ export function parseNeedsHuman(raw: unknown): AgentNeedsHuman[] {
     if ([...v.quote].length > MAX_NEEDS_HUMAN_QUOTE_CHARS) {
       throw new RovoInputError(`needsHuman item ${n}: the quote is longer than ${MAX_NEEDS_HUMAN_QUOTE_CHARS} characters. Quote only the one cited sentence.`);
     }
-    if ([...v.reason].length > MAX_NEEDS_HUMAN_REASON_CHARS) {
-      throw new RovoInputError(`needsHuman item ${n}: shorten the reason to at most ${MAX_NEEDS_HUMAN_REASON_CHARS} characters.`);
-    }
     out.push({ sentenceId: v.sentenceId, quote: v.quote, reason: v.reason });
   });
   return out;
@@ -284,14 +283,12 @@ export function parseNeedsHuman(raw: unknown): AgentNeedsHuman[] {
 
 /** "The same text" for a quote: the shared normaliser (whitespace and case), the one the value check uses too. */
 const sameQuote = (a: string, b: string) => normalizeText(a) === normalizeText(b);
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
- * The agent's items that may be stored: each must cite a sentence id of this page version and quote that sentence's
- * text exactly (whitespace normalised); the reason must be non-empty. One item per sentence. The stored item is built
- * from the page's own sentence text plus the reason, in the shape draft-without-Rovo uses ("<sentence>": <reason>.).
- * Everything else is dropped: nothing the agent sends is stored except a cited sentence's reason.
+ * The agent's items that may be stored: each must cite a sentence id of this page version, quote that sentence's text
+ * (the shared normaliser), and give one of the reason codes. One item per sentence. The stored item is the page's own
+ * sentence and the server's copy for the code (security gate 2 re-check 2: no agent text is stored at all). Everything
+ * else, an unknown code included, is dropped and counted.
  */
 export function citedNeedsHuman(items: AgentNeedsHuman[], sentences: Sentence[]): { kept: string[]; dropped: number } {
   const byId = new Map(sentences.map((s) => [s.id, s]));
@@ -299,10 +296,10 @@ export function citedNeedsHuman(items: AgentNeedsHuman[], sentences: Sentence[])
   const kept: string[] = [];
   for (const it of items) {
     const s = byId.get(it.sentenceId);
-    const reason = it.reason.replace(/\s+/g, ' ').trim();
-    if (!s || seen.has(s.id) || !sameQuote(it.quote, s.text) || !reason || CONTROL.test(reason)) continue;
+    const code = it.reason.trim();
+    if (!s || seen.has(s.id) || !sameQuote(it.quote, s.text) || !isReasonCode(code)) continue;
     seen.add(s.id);
-    kept.push(`${quote(s.text.trim().replace(/[.!?]+$/, ''))}: ${reason}${/[.!?]$/.test(reason) ? '' : '.'}`);
+    kept.push(needsHumanItem(s, code));
   }
   return { kept, dropped: items.length - kept.length };
 }

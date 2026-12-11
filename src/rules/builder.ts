@@ -1,6 +1,7 @@
 import type { FieldCatalog, ParsedRule, TransitionCatalog } from '../domain/parseFallback';
 import { RuleSchema, type Condition, type Rule } from '../domain/rules';
 import { normalizeText, type Sentence } from '../domain/sentences';
+import { codeForProblems, needsHumanItem, quote, type ReasonCode } from '../domain/needsHuman';
 import { newId } from '../store/repo';
 
 /**
@@ -31,13 +32,13 @@ export type Catalogs = {
  */
 export type BuildProblem = { path: string; message: string };
 /**
- * `summary` is what a failed candidate stores as a needs-a-human item, shown to every page viewer. It names the page
- * sentence and the catalogs only, never a value from the candidate (security review H1: a drafted rule must not be a
- * way to store free text). `problems` keep the values, for the editor's inline errors to the person editing.
+ * `summary` is what a failed candidate stores as a needs-a-human item, shown to every page viewer: the cited page
+ * sentence and the server's copy for `code` (src/domain/needsHuman.ts), never a value from the candidate (security
+ * review H1). `problems` keep the values, for the editor's inline errors to the person editing.
  */
 export type Built =
   | { rule: Rule; problems?: undefined; summary?: undefined }
-  | { rule?: undefined; problems: BuildProblem[]; summary: string };
+  | { rule?: undefined; problems: BuildProblem[]; summary: string; code: ReasonCode };
 export type BuildBase = { policyId: string; version: number; projectKey: string; id?: string };
 /**
  * Where condition values may come from (security gate 2 H1, tightened after review):
@@ -110,11 +111,12 @@ function checkValue(
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
-export const quote = (s: string) => `"${s.length > 300 ? `${s.slice(0, 297)}...` : s}"`;
+export { quote } from '../domain/needsHuman';
 
 /** One candidate (a drafted or edited rule, untrusted) -> a full draft Rule, or its problems. */
 export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase, opts: BuildOptions = {}): Built {
-  const fail = (path: string, message: string, summary = message): Built => ({ problems: [{ path, message }], summary });
+  // A candidate that cites no sentence of the page: its item names no sentence (security gate 2 re-check 2, H1).
+  const fail = (path: string, message: string): Built => ({ problems: [{ path, message }], summary: needsHumanItem(null, 'other'), code: 'other' });
   if (!isObj(c)) return fail('rule', `Rule ${n} is not a rule object.`);
   const ids: unknown[] = Array.isArray(c.sentenceIds) ? c.sentenceIds : [];
   if (ids.length === 0) return fail('sentenceIds', `Rule ${n} doesn't cite a sentence from the page.`);
@@ -123,12 +125,10 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   // The cited sentences, for the agent's value check (their page text, and the numbers written in them).
   const citedTexts = sentenceIds.map((id) => cat.sentences.get(id)!.text);
   const citedNumbers = new Set(citedTexts.flatMap((t) => [...sentenceNumbers(t)]));
-  const label = quote(cat.sentences.get(sentenceIds[0])!.text);
+  const first = cat.sentences.get(sentenceIds[0])!;
   const problems: BuildProblem[] = [];
-  const safe: string[] = [];
-  const problem = (path: string, message: string, summary = message) => {
+  const problem = (path: string, message: string) => {
     problems.push({ path, message });
-    safe.push(summary);
   };
 
   const scopeIn = isObj(c.scope) ? c.scope : {};
@@ -137,16 +137,13 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   const destinations = [...new Set(matches.map((t) => t.toStatusId))];
   if (!transitionId) problem('scope.transitionId', 'no transition was given');
   else if (matches.length === 0) {
-    problem('scope.transitionId', `transition ${transitionId} isn't in project ${base.projectKey}'s workflow`, `the transition isn't in project ${base.projectKey}'s workflow`);
+    problem('scope.transitionId', `transition ${transitionId} isn't in project ${base.projectKey}'s workflow`);
   }
   else if (destinations.length > 1) problem('scope.transitionId', `transition ${transitionId} leads to different statuses in different workflows`);
   const typeIn = text(scopeIn.issueTypeOrRequestType);
   const issueType = typeIn ? cat.issueTypes.find((t) => t.toLowerCase() === typeIn.toLowerCase()) : undefined;
   if (typeIn && !issueType) {
-    problem(
-      'scope.issueTypeOrRequestType', `${quote(typeIn)} isn't an issue type or request type of project ${base.projectKey}`,
-      `the issue type isn't an issue type or request type of project ${base.projectKey}`,
-    );
+    problem('scope.issueTypeOrRequestType', `${quote(typeIn)} isn't an issue type or request type of project ${base.projectKey}`);
   }
 
   const conditionsOf = (list: unknown, what: 'conditions' | 'exceptions'): Condition[] => {
@@ -164,7 +161,7 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
       const fieldId = text(raw.fieldId);
       const field = cat.fields.find((f) => f.id === fieldId);
       if (!field) {
-        problem(`${what}.${i}.fieldId`, `field ${fieldId || '(none)'} isn't one of this project's fields`, `a field isn't one of this project's fields`);
+        problem(`${what}.${i}.fieldId`, `field ${fieldId || '(none)'} isn't one of this project's fields`);
         return;
       }
       if (NUMERIC_OPS.includes(raw.op) && field.type !== 'number') {
@@ -193,18 +190,19 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
   const req = isObj(c.requirement) ? c.requirement : {};
   const groupIn = text(req.group);
   const group = cat.groups.find((g) => g.toLowerCase() === groupIn.toLowerCase());
-  if (!group) problem('requirement.group', `group ${groupIn ? quote(groupIn) : '(none)'} isn't a Jira group`, "the group isn't a Jira group");
+  if (!group) problem('requirement.group', `group ${groupIn ? quote(groupIn) : '(none)'} isn't a Jira group`);
   const minCount = req.minCount === undefined ? 1 : Number(req.minCount);
   if (!Number.isInteger(minCount) || minCount < 1 || minCount > MAX_APPROVER_COUNT) {
-    problem(
-      'requirement.minCount', `approver count ${String(req.minCount).slice(0, 20)} is not between 1 and ${MAX_APPROVER_COUNT}`,
-      `the approver count is not between 1 and ${MAX_APPROVER_COUNT}`,
-    );
+    problem('requirement.minCount', `approver count ${String(req.minCount).slice(0, 20)} is not between 1 and ${MAX_APPROVER_COUNT}`);
   }
   if (req.type !== undefined && req.type !== 'approval') problem('requirement', 'only approval requirements are supported');
   if (req.timing !== undefined && req.timing !== 'before_transition') problem('requirement', 'approvals must come before the transition');
 
-  if (problems.length) return { problems, summary: `${label}: ${[...new Set(safe)].join('; ')}.` };
+  if (problems.length) {
+    // The stored item is the cited sentence and the server's copy for the first problem's code (never input values).
+    const code = codeForProblems(problems);
+    return { problems, summary: needsHumanItem(first, code), code };
+  }
   const t = matches[0];
   const parsed = RuleSchema.safeParse({
     id: base.id ?? newId(),
@@ -227,7 +225,7 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
     const issue = parsed.error.issues[0];
     const message = `the drafted rule isn't valid (${issue?.message ?? 'invalid'})`;
     const path = issue?.path?.length ? issue.path.join('.') : 'rule';
-    return { problems: [{ path, message }], summary: `${label}: the drafted rule isn't valid.` };
+    return { problems: [{ path, message }], summary: needsHumanItem(first, 'other'), code: 'other' };
   }
   return { rule: parsed.data };
 }

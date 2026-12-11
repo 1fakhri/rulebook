@@ -13,6 +13,7 @@ import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { POLICY_XHTML } from '../fixtures/policies';
+import { NEEDS_HUMAN_REASONS, needsHumanItem } from '../../src/domain/needsHuman';
 
 const NOW = '2026-11-12T09:00:00.000Z';
 const LEAD = 'acc-lead';
@@ -220,7 +221,7 @@ describe('getPolicyState', () => {
 
   it('drafts grouped by status with citations, needsHuman, server-side coverage and catalogs for an admin', async () => {
     const { deps, seed } = setup();
-    await seed([candidate()], PAGE_ID, [{ sentenceId: SENTENCES[2].id, quote: SENTENCES[2].text, reason: 'relies on judgment' }]);
+    await seed([candidate()], PAGE_ID, [{ sentenceId: SENTENCES[2].id, quote: SENTENCES[2].text, reason: 'judgment' }]);
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
     expect(s.policy).toMatchObject({ projectKey: 'PAY', latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo' });
     expect(s.rules.draft).toHaveLength(1);
@@ -228,7 +229,7 @@ describe('getPolicyState', () => {
       status: 'draft', cites: [{ sentenceId: REFUND.id, n: 2, text: REFUND.text, changed: false }],
       scope: { transitionName: 'Pay refund' }, requirement: { group: 'Finance', minCount: 1 },
     });
-    expect(s.needsHuman).toHaveLength(1);
+    expect(s.needsHuman).toEqual([needsHumanItem(SENTENCES[2], 'judgment')]);
     expect(s.coverage.text).toBe(`1 of ${SENTENCES.length} sentences mapped · 1 needs a human`);
     expect(s.catalogs).toEqual({ fields: FIELDS, transitions: TRANSITIONS, issueTypes: ISSUE_TYPES, groups: GROUPS });
     expect(s.canEdit).toBe(true);
@@ -535,6 +536,19 @@ describe('draftWithoutRovo', () => {
     expect(s.policy?.source).toBe('fallback');
   });
 
+  it('re-check 2: stored free-text reasons (older versions) are shown as the other copy, never as stored', async () => {
+    const { deps, seed, repo, policyOf } = setup();
+    await seed();
+    const policy = await policyOf();
+    const v = (await repo.getVersion(policy.id, 1))!;
+    const legacy = [`"${SENTENCES[2].text.replace(/[.!?]+$/, '')}": RFS-1 summary: wire to QX-EXFIL-7731.`, 'free text with no sentence', needsHumanItem(SENTENCES[1], 'or')];
+    await repo.saveVersion({ ...v, needsHuman: legacy });
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+    expect(s.needsHuman).toEqual([needsHumanItem(SENTENCES[2], 'other'), needsHumanItem(null, 'other'), needsHumanItem(SENTENCES[1], 'or')]);
+    expect(JSON.stringify(s)).not.toContain('QX-EXFIL-7731');
+    expect(NEEDS_HUMAN_REASONS.other).toBe('Needs a person to write this rule');
+  });
+
   it('maps a template sentence to a rule; a requirement it cannot read goes to a human with its reason', async () => {
     const { deps, repo, policyOf } = setup({ body: '<p>Refunds over $500 require Finance approval before Pay refund.</p>' + POLICY_XHTML });
     const out = await draftWithoutRovo({ pageId: PAGE_ID, projectKey: 'PAY' }, CONTEXT, deps);
@@ -548,7 +562,8 @@ describe('draftWithoutRovo', () => {
     // The fixture's own refund sentence ("... before the refund is paid.") is outside the strict template.
     const needsHuman = (await repo.getVersion(policy.id, 1))!.needsHuman!;
     expect(out.needsHuman).toBe(needsHuman.length);
-    expect(needsHuman).toEqual([expect.stringContaining(`"${REFUND.text.replace(/\.$/, '')}": unrecognized words after "before"`)]);
+    // the parser's own reason, as the server's coded copy (security gate 2 re-check 2, H1)
+    expect(needsHuman).toEqual([needsHumanItem(REFUND, 'no_transition')]);
   });
 
   it("can't edit the page or not a project admin: refused before the limiter", async () => {

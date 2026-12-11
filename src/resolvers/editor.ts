@@ -1,3 +1,4 @@
+import { codeForParserReason, needsHumanItem, shownNeedsHuman } from '../domain/needsHuman';
 import { parseSentence } from '../domain/parseFallback';
 import { enforcementOf } from './enforcement';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
@@ -227,7 +228,8 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     if (r.version !== shownVersion) continue;
     for (const c of r.cites) if (c.n !== null) mappedIds.add(sentences[c.n - 1].id);
   }
-  const needsHuman = version?.needsHuman ?? [];
+  // Map on read (security gate 2 re-check 2, H1): only Rulebook's own copy is shown; stored free text reads as `other`.
+  const needsHuman = shownNeedsHuman(version?.needsHuman ?? [], drafted);
   // A newer draft waits beside the rules in force (more drafts of the live version itself just add to it).
   const draftPending = activeVersion !== null && activeVersion !== latest && (draft.length > 0 || staged.length > 0);
 
@@ -504,7 +506,7 @@ export function fallbackCandidates(sentences: Sentence[], cat: BuildCatalogs, pr
   for (const s of sentences) {
     const parsed = parseSentence(s, cat.fields, cat.transitions, { groups: cat.groups, projectKey });
     if (parsed.rule) candidates.push(candidateOf(parsed.rule));
-    else if (parsed.needsHuman && NORMATIVE.test(s.text)) needsHuman.push(`${quote(s.text.trim().replace(/[.!?]+$/, ''))}: ${parsed.needsHuman}.`);
+    else if (parsed.needsHuman && NORMATIVE.test(s.text)) needsHuman.push(needsHumanItem(s, codeForParserReason(parsed.needsHuman)));
   }
   return { candidates, needsHuman };
 }

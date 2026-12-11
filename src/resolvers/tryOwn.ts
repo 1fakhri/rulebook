@@ -1,3 +1,4 @@
+import { codeForParserReason, needsHumanItem } from '../domain/needsHuman';
 import { NO_TRANSITION_REASON, parseSentence, type TransitionCatalog } from '../domain/parseFallback';
 import { ruleSentence } from '../domain/ruleWords';
 import { PolicyTooLargeError, splitSentences, type Sentence } from '../domain/sentences';
@@ -342,7 +343,7 @@ export async function createPolicyFromSentence(input: Input, context: unknown, d
       for (const s of sentences) {
         const d = draftSentence(s, pageCat, c.projectKey, c.transitionId);
         if (d.candidate) candidates.push(d.candidate);
-        else needsHuman.push(`${quote(s.text.trim().replace(/[.!?]+$/, ''))}: ${d.reason}.`);
+        else needsHuman.push(needsHumanItem(s, codeForParserReason(d.reason))); // the server's copy (re-check 2, H1)
       }
       return { candidates, needsHuman };
     };

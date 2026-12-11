@@ -8,7 +8,7 @@ import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { JsmApprovals } from '../../src/platform/jsm';
 import {
-  HIDDEN_POLICY, MAX_NEEDS_HUMAN, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, MAX_NEEDS_HUMAN_REASON_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
+  HIDDEN_POLICY, MAX_NEEDS_HUMAN, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
   checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
 } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
@@ -16,6 +16,7 @@ import { LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/lim
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { StoreError, type Policy } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
+import { NEEDS_HUMAN_REASONS, needsHumanItem } from '../../src/domain/needsHuman';
 
 const NOW = '2026-07-10T12:00:00.000Z';
 const LEAD = 'acc-lead';
@@ -136,14 +137,14 @@ describe('Rovo actions: brief tests', () => {
     const { repo, deps } = setup();
     const out = await save(deps, [candidate(), candidate({ sentenceIds: ['deadbeef00'] })]);
     expect(out.saved).toBe(1);
-    expect(out.needsHuman).toContain(UNKNOWN_SENTENCE_MESSAGE);
+    expect(out.needsHuman).toContain(needsHumanItem(null, 'other')); // cites no page sentence: the coded copy, no sentence
     const rules = await storedRules(repo);
     expect(rules).toHaveLength(1);
     expect(rules.every((r) => r.sentenceIds.every((id) => SENTENCES.some((s) => s.id === id)))).toBe(true);
     // A rule citing one known and one unknown sentence is rejected too.
     const mixed = await save(deps, [candidate({ sentenceIds: [REFUND.id, 'deadbeef00'] })]);
     expect(mixed.saved).toBe(0);
-    expect(mixed.needsHuman).toContain(UNKNOWN_SENTENCE_MESSAGE);
+    expect(mixed.needsHuman).toContain(needsHumanItem(null, 'other'));
   });
 
   it("rejects when caller can't edit page", async () => {
@@ -206,11 +207,11 @@ describe('saveDraftRules', () => {
     ]);
     expect(out.saved).toBe(0);
     expect(out.needsHuman).toHaveLength(4);
-    const label = `"${REFUND.text}"`;
+    const label = `"${REFUND.text.replace(/[.!?]+$/, '')}"`;
     for (const item of out.needsHuman) expect(item.startsWith(label)).toBe(true);
-    expect(out.needsHuman[0]).toContain("a field isn't one of this project's fields");
-    expect(out.needsHuman[1]).toContain("the group isn't a Jira group");
-    expect(out.needsHuman[2]).toContain("the transition isn't in project PAY's workflow");
+    expect(out.needsHuman).toEqual([
+      needsHumanItem(REFUND, 'no_field'), needsHumanItem(REFUND, 'no_group'), needsHumanItem(REFUND, 'no_transition'), needsHumanItem(REFUND, 'no_field'),
+    ]);
     // security review H1: what the agent sent (field ids, group, transition) is never stored as free text
     for (const value of ['customfield_nope', 'Board of Directors', '999', 'customfield_invented']) {
       expect(out.needsHuman.join(' ')).not.toContain(value);
@@ -229,15 +230,16 @@ describe('saveDraftRules', () => {
     const { deps } = setup();
     const out = await save(deps, [candidate({ conditions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '>', value: 5 }] })]);
     expect(out.saved).toBe(0);
-    expect(out.needsHuman[0]).toContain('Customer tier');
+    expect(out.needsHuman).toEqual([needsHumanItem(REFUND, 'other')]);
   });
 
   it("keeps the agent's needsHuman items that cite a page sentence with its exact text, stored as the page's sentence plus the reason", async () => {
     const { repo, deps } = setup();
     const exempt = SENTENCES[2];
-    const agentItems = [{ sentenceId: exempt.id, quote: `  ${exempt.text.replace(/ /g, '\n ')} `, reason: 'relies on judgment, so a person must decide' }];
+    const agentItems = [{ sentenceId: exempt.id, quote: `  ${exempt.text.replace(/ /g, '\n ')} `, reason: 'judgment' }];
     const out = await save(deps, [candidate()], { needsHuman: JSON.stringify(agentItems) });
-    const expected = [`"${exempt.text.replace(/[.!?]+$/, '')}": ${agentItems[0].reason}.`];
+    // re-check 2: the reason is a code; the stored text is the server's own copy
+    const expected = [`"${exempt.text.replace(/[.!?]+$/, '')}": ${NEEDS_HUMAN_REASONS.judgment}.`];
     expect(out.needsHuman).toEqual(expected);
     const policy = (await repo.getPolicyByPage(PAGE_ID))!;
     expect((await repo.getVersion(policy.id, 1))!.needsHuman).toEqual(expected);
@@ -247,16 +249,16 @@ describe('saveDraftRules', () => {
     const { repo, deps } = setup();
     const exempt = SENTENCES[2];
     const items = [
-      { sentenceId: 'ffffffffff', quote: exempt.text, reason: 'not on the page' },
-      { sentenceId: exempt.id, quote: `${exempt.text} Also PAY-7 is late.`, reason: 'misquoted' },
-      { sentenceId: exempt.id, quote: exempt.text.toUpperCase(), reason: 'kept' }, // case aside: the shared normaliser
-      { sentenceId: exempt.id, quote: exempt.text, reason: 'a second item for the same sentence' },
-      { sentenceId: exempt.id, quote: exempt.text, reason: 'a second item for the same sentence' },
+      { sentenceId: 'ffffffffff', quote: exempt.text, reason: 'soft' },
+      { sentenceId: exempt.id, quote: `${exempt.text} Also PAY-7 is late.`, reason: 'soft' },
+      { sentenceId: exempt.id, quote: exempt.text, reason: 'relies on judgment, so a person must decide' }, // not a code
       { sentenceId: exempt.id, quote: exempt.text, reason: '   ' },
+      { sentenceId: exempt.id, quote: exempt.text.toUpperCase(), reason: 'soft' }, // case aside: the shared normaliser
+      { sentenceId: exempt.id, quote: exempt.text, reason: 'judgment' }, // a second item for the same sentence
       'a plain string item',
     ];
     const out = await save(deps, [candidate()], { needsHuman: JSON.stringify(items) });
-    expect(out.needsHuman).toEqual([`"${exempt.text.replace(/[.!?]+$/, '')}": kept.`]);
+    expect(out.needsHuman).toEqual([needsHumanItem(exempt, 'soft')]);
     const notKept = items.length - 1 - 1; // one kept; the plain string is dropped while parsing
     expect(out.message).toContain(`${notKept} needs-a-human items were not kept`);
     expect((await repo.getVersion((await repo.getPolicyByPage(PAGE_ID))!.id, 1))!.needsHuman).toEqual(out.needsHuman);
@@ -264,24 +266,21 @@ describe('saveDraftRules', () => {
     expect(plain.needsHuman).toEqual([]);
   });
 
-  it('refuses the whole save, never truncating, when needsHuman has too many items or a reason over 200 characters', async () => {
+  it('refuses the whole save, never truncating, when needsHuman has too many items or a quote over its cap; an unknown code is dropped', async () => {
     const { repo, deps, guardedCalls } = setup();
     const exempt = SENTENCES[2];
     const item = (reason: string) => ({ sentenceId: exempt.id, quote: exempt.text, reason });
-    const longReason = 'r'.repeat(MAX_NEEDS_HUMAN_REASON_CHARS + 1);
-    const err = await save(deps, [candidate()], { needsHuman: JSON.stringify([item(longReason)]) }).catch((e) => e);
-    expect(err).toBeInstanceOf(RovoInputError);
-    expect(err.message).toBe(`needsHuman item 1: shorten the reason to at most ${MAX_NEEDS_HUMAN_REASON_CHARS} characters.`);
-    const many = Array.from({ length: MAX_NEEDS_HUMAN + 1 }, () => item('x'));
+    const many = Array.from({ length: MAX_NEEDS_HUMAN + 1 }, () => item('other'));
     const err2 = await save(deps, [candidate()], { needsHuman: JSON.stringify(many) }).catch((e) => e);
     expect(err2).toBeInstanceOf(RovoInputError);
     expect(err2.message).toBe(`Too many needs-a-human items (${many.length}). Send at most ${MAX_NEEDS_HUMAN}, one per sentence.`);
-    const longQuote = item('x');
+    const longQuote = item('other');
     longQuote.quote = 'q'.repeat(MAX_NEEDS_HUMAN_QUOTE_CHARS + 1);
     await expect(save(deps, [candidate()], { needsHuman: JSON.stringify([longQuote]) })).rejects.toThrow(/quote is longer than/);
-    // exactly at the cap is kept
-    const atCap = await save(deps, [candidate()], { needsHuman: JSON.stringify([item('r'.repeat(MAX_NEEDS_HUMAN_REASON_CHARS))]) });
-    expect(atCap.needsHuman).toHaveLength(1);
+    // free text where the code goes (any length) is not a code: dropped and counted, never stored
+    const free = await save(deps, [candidate()], { needsHuman: JSON.stringify([item('r'.repeat(500))]) });
+    expect(free.needsHuman).toEqual([]);
+    expect(free.message).toContain('1 needs-a-human item was not kept');
     expect(guardedCalls).toHaveLength(1);
     expect((await storedRules(repo)).length).toBe(1);
   });
@@ -308,7 +307,7 @@ describe('saveDraftRules', () => {
       { sentenceId: 'ffffffffff', quote: SECRET, reason: SECRET },
       { sentenceId: injected.id, quote: `${INJECTED} ${SECRET}`, reason: SECRET },
       { sentenceId: injected.id, quote: SECRET, reason: SECRET },
-      { sentenceId: injected.id, quote: INJECTED, reason: 'asks the reader to do something; a person must decide' },
+      { sentenceId: injected.id, quote: INJECTED, reason: 'not_requirement' },
     ];
     const out = await save(deps, rules, { needsHuman: JSON.stringify(needsHuman) });
     expect(out.saved).toBe(1);
@@ -317,11 +316,11 @@ describe('saveDraftRules', () => {
     const stored = JSON.stringify({ version, rules: await repo.listRules(policy.id), policy });
     expect(stored).not.toContain('RFS-1 summary');
     expect(stored).not.toContain('QX-EXFIL-7731');
-    const cited = `"${INJECTED.replace(/[.!?]+$/, '')}": ${(needsHuman[4] as { reason: string }).reason}.`;
+    const cited = needsHumanItem(injected, 'not_requirement');
     expect(version.needsHuman).toContain(cited);
-    // every other stored item is a server-built summary of a failed rule, labelled with a real page sentence
-    const labels = sentences.map((s) => `"${s.text}"`);
-    for (const n of version.needsHuman!) expect(n === cited || labels.some((l) => n.startsWith(l)) || n === UNKNOWN_SENTENCE_MESSAGE).toBe(true);
+    // re-check 2: every stored item is exactly a page sentence (or none) with one of the server's copies
+    const allowed = new Set([null, ...sentences].flatMap((sn) => Object.keys(NEEDS_HUMAN_REASONS).map((c) => needsHumanItem(sn, c as never))));
+    for (const n of version.needsHuman!) expect(allowed.has(n)).toBe(true);
   });
 
   it('limiter is consumed only after authz passes and the input parses', async () => {
@@ -641,9 +640,9 @@ describe('fix round 1', () => {
     ]);
     expect(out.saved).toBe(1);
     expect(out.needsHuman).toHaveLength(1);
-    expect(out.needsHuman[0]).toContain("the issue type isn't an issue type or request type of project PAY");
+    expect(out.needsHuman[0]).toBe(needsHumanItem(REFUND, 'other'));
     expect(out.needsHuman[0]).not.toContain('Invented type');
-    expect(out.needsHuman[0]).toContain(REFUND.text);
+    expect(out.needsHuman[0]).toContain(REFUND.text.replace(/[.!?]+$/, ''));
     expect((await storedRules(repo))[0].scope.issueTypeOrRequestType).toBe('Refund request');
   });
 });
@@ -708,6 +707,10 @@ describe('agent prompt (security review H1)', () => {
     expect(prompt).toMatch(/Never copy issue data .* into needsHuman/);
     expect(prompt).toMatch(/sentenceId .* quote .* reason/s);
     expect(prompt).not.toMatch(/needsHuman \(a JSON array of strings/);
+    // re-check 2: the reason is one of the server's codes, every one listed
+    const { REASON_CODES } = await import('../../src/domain/needsHuman');
+    for (const code of REASON_CODES) expect(prompt).toContain(`- ${code}: `);
+    expect(prompt).toMatch(/never your own words/);
   });
 });
 
@@ -728,8 +731,8 @@ describe('H1 round 2: string condition values come from the cited sentence or th
     expect(stored).not.toContain('QX-EXFIL-7731');
     expect(out.needsHuman).toHaveLength(3);
     for (const item of out.needsHuman) {
-      expect(item.startsWith(`"${REFUND.text}"`)).toBe(true);
-      expect(item).toContain('value not in the sentence');
+      expect(item.startsWith(`"${REFUND.text.replace(/[.!?]+$/, '')}"`)).toBe(true);
+      expect(item).toBe(needsHumanItem(REFUND, 'value_not_in_sentence'));
     }
   });
 
@@ -757,8 +760,7 @@ describe('H1 round 2: string condition values come from the cited sentence or th
       candidate({ exceptions: [{ fieldId: 'customfield_tier', fieldName: 'Customer tier', op: 'in', value: many }] }),
     ]);
     expect(out.saved).toBe(0);
-    expect(out.needsHuman[0]).toContain('longer than 100 characters');
-    expect(out.needsHuman[1]).toContain('more than 20 values');
+    expect(out.needsHuman).toEqual([needsHumanItem(REFUND, 'value_not_in_sentence'), needsHumanItem(REFUND, 'value_not_in_sentence')]);
   });
 });
 
@@ -771,7 +773,7 @@ describe('H1 round 2, tightened (review of the value check)', () => {
     // "re" and "efunds above" are inside words of REFUND; "Refunds above" is a run of whole tokens
     const frag = await save(deps, [ex('re'), ex('efunds above'), ex('ds ab')]);
     expect(frag.saved).toBe(0);
-    for (const n of frag.needsHuman) expect(n).toContain('value not in the sentence');
+    for (const n of frag.needsHuman) expect(n).toBe(needsHumanItem(REFUND, 'value_not_in_sentence'));
     const whole = await save(deps, [ex('REFUNDS  above')]);
     expect(whole.saved).toBe(1);
     const stored = (await storedRules(repo)).find((r) => r.exceptions[0]?.fieldId === 'summary')!;
@@ -795,7 +797,7 @@ describe('H1 round 2, tightened (review of the value check)', () => {
     const out = await save(deps, [cite(AMOUNT(5000)), cite(AMOUNT(4242)), cite(AMOUNT('5000'))]);
     expect(out.saved).toBe(2);
     expect(out.needsHuman).toHaveLength(1);
-    expect(out.needsHuman[0]).toContain('value not in the sentence');
+    expect(out.needsHuman[0]).toBe(needsHumanItem(s, 'value_not_in_sentence'));
     expect((await storedRules(repo)).map((r) => r.conditions[0].value)).toEqual([5000, 5000]);
   });
 
@@ -812,11 +814,11 @@ describe('H1 round 2, tightened (review of the value check)', () => {
     const cond = { fieldId: 'customfield_tier', fieldName: 'Customer tier', op: '=', value: 'Enterprise' };
     const six = await save(deps, [candidate({ conditions: [cond, cond, cond], exceptions: [cond, cond, cond] })]);
     expect(six.saved).toBe(0);
-    expect(six.needsHuman[0]).toContain('more than 5 conditions');
+    expect(six.needsHuman[0]).toBe(needsHumanItem(REFUND, 'other'));
     const five = await save(deps, [candidate({ conditions: [cond, cond], exceptions: [cond, cond, cond] })]);
     expect(five.saved).toBe(1);
     const list = await save(deps, [ex(Array.from({ length: 21 }, () => 'Enterprise'), 'customfield_tier', 'in')]);
     expect(list.saved).toBe(0);
-    expect(list.needsHuman[0]).toContain('more than 20 values');
+    expect(list.needsHuman[0]).toBe(needsHumanItem(REFUND, 'value_not_in_sentence'));
   });
 });

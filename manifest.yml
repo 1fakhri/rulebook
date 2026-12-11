@@ -102,8 +102,8 @@ modules:
           type: string
           required: false
           description: >-
-            JSON array (as a string) of sentences that need a person, each an object {"sentenceId", "quote", "reason"}:
-            the sentence id and its exact text from policyTextData, and a reason of at most 200 characters.
+            JSON array (as a string) of {"sentenceId", "quote", "reason"}: a sentence id and its exact text, and a reason
+            code: judgment, or, no_field, no_group, no_transition, soft, not_requirement, value_not_in_sentence, other.
     - key: check-policy
       name: Check policy
       function: rovo-check-policy
