@@ -5,8 +5,9 @@ import Lozenge from '@atlaskit/lozenge';
 import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';
+import { CiteLine } from '../../components/PolicyQuote';
 import { RuleSentence } from '../../components/RuleSentence';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, dateTime, resultCounts, shortDate } from '../../format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, dateTime, resultCounts, shortDate } from '../../format';
 import { SkeletonLine } from '../../components/Skeleton';
 import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
@@ -54,7 +55,13 @@ function RuleCell({ d }: { d: DecisionView }) {
   return (
     <div className="rb-dec-cell">
       <p className="rb-dec-outcome">{d.reason}</p>
-      {d.cite?.visible !== false && <span className="rb-meta">{d.cite ? `${d.cite.policy} ${citation(d.cite)}` : 'Not matched to a rule'}</span>}
+      {/* the policy and its § chips (brand gate suggestion 1) */}
+      {d.cite?.visible !== false &&
+        (d.cite ? (
+          <CiteLine className="rb-meta" policy={d.cite.policy} version={d.cite.version} ns={d.cite.ns?.length ? d.cite.ns : [d.cite.n]} />
+        ) : (
+          <span className="rb-meta">Not matched to a rule</span>
+        ))}
       {d.rule && (
         <div className="rb-dec-rule">
           <RuleSentence rule={d.rule} size="small" />

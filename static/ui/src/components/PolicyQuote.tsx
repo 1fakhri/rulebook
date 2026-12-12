@@ -47,6 +47,23 @@ export function QuoteChip({ n, onClick, label, struck }: { n: number | null; onC
   );
 }
 
+/**
+ * A citation in running text: "Refund policy v2" then the § chips of its sentences (brand gate suggestion 1). The chips
+ * are decorative, so assistive tech reads the same citation as hidden text: "Refund policy v2 §2 §3".
+ */
+export function CiteLine({ policy, version, ns, className }: { policy: string; version: number; ns: (number | null)[]; className?: string }) {
+  const marks = ns.map((n) => `§${n ?? '–'}`).join(' ');
+  return (
+    <span className={['rb-cite-line', className].filter(Boolean).join(' ')}>
+      <span>{`${policy} v${version}`}</span>
+      {ns.map((n, i) => (
+        <QuoteChip key={i} n={n} />
+      ))}
+      <span className="rb-visually-hidden">{` ${marks}`}</span>
+    </span>
+  );
+}
+
 function Line({ item }: { item: QuoteItem }) {
   const body = (
     <>

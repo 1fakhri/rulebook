@@ -1995,6 +1995,16 @@ html[data-color-mode='dark'] .rb-strip {
   gap: var(--ds-space-050);
   min-width: 0;
 }
+/* "Refund policy v2 [§2]": a citation in running text, its § chips inline (brand gate suggestion 1) */
+.rb-cite-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-050);
+}
+.rb-cite-line .rb-pq-chip {
+  margin-top: 0;
+}
 .rb-dec-outcome {
   margin: 0;
   font: var(--ds-font-body);

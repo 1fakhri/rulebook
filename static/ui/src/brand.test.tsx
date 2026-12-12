@@ -12,6 +12,7 @@ import {
   SectionGlyph,
   Wordmark,
 } from './components/Brand';
+import { CiteLine } from './components/PolicyQuote';
 
 const icon = readFileSync(fileURLToPath(new URL('../../icons/rulebook.svg', import.meta.url)), 'utf8');
 const manifest = readFileSync(fileURLToPath(new URL('../../../manifest.yml', import.meta.url)), 'utf8');
@@ -101,5 +102,14 @@ describe('brand layer (design direction, Brand layer)', () => {
     const medium = base.match(/\.(_[a-z0-9]+)\{font-weight:var\(--ds-font-weight-medium,500\)\}/)?.[1];
     expect(medium).toBeTruthy();
     expect(styles).toMatch(new RegExp(`\\.${medium}\\.${medium} \\{\\s*font-weight: var\\(--ds-font-weight-medium\\);\\s*\\}`));
+  });
+
+  it('a citation in running text: the policy and version, then one § chip per sentence, read in full by assistive tech', () => {
+    const cite = { policy: 'Sample: Refund & Payments Policy', version: 2, ns: [2, 3] };
+    const html = renderToStaticMarkup(<CiteLine {...cite} />);
+    const chips = html.match(/<span class="rb-pq-chip" aria-hidden="true">§\d+<\/span>/g) ?? [];
+    expect(chips).toHaveLength(cite.ns.length);
+    expect(html).toContain(`<span>${cite.policy.replace('&', '&amp;')} v${cite.version}</span>`);
+    expect(html).toContain(`<span class="rb-visually-hidden"> ${cite.ns.map((n) => `§${n}`).join(' ')}</span>`);
   });
 });
