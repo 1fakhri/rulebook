@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 
 /**
- * THE policy-quote treatment (the signature element), used on every surface: a 2px `color.border.bold` rule, then
- * each cited sentence with its "§N" chip (`font.code`, `color.text.subtle` on `color.background.neutral`) and its text
+ * THE policy-quote treatment (the signature element), used on every surface: a 2px `color.border.accent.teal` rule
+ * (the brand's signature accent), then each cited sentence with its "§N" chip (`font.code`, `color.text.accent.teal`
+ * on `color.background.accent.teal.subtlest`) and its text
  * in `font.body` at a relaxed line height. `compact` is the byline's single-line variant (chips, then the first
  * sentence cut to one line).
  */

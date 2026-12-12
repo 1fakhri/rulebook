@@ -85,7 +85,8 @@ body {
 }
 .rb-ins {
   text-decoration: underline;
-  text-decoration-color: var(--ds-border-brand);
+  /* signature accent (Brand layer): the inserted text is underlined in teal; the underline, not the colour, is the cue */
+  text-decoration-color: var(--ds-border-accent-teal);
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
@@ -904,7 +905,8 @@ span.rb-stack-075 {
  * THE policy quote (PolicyQuote): one treatment on every surface
  */
 .rb-pq {
-  border-left: 2px solid var(--ds-border-bold);
+  /* signature accent (Brand layer): the policy-quote rule */
+  border-left: 2px solid var(--ds-border-accent-teal);
   padding-left: var(--ds-space-150);
   margin: 0;
   min-width: 0;
@@ -967,8 +969,9 @@ span.rb-stack-075 {
   font-size: 0.75rem;
   line-height: 1.25rem;
   font-weight: var(--ds-font-weight-medium);
-  color: var(--ds-text-subtle);
-  background: var(--ds-background-neutral);
+  /* signature accent (Brand layer): teal text on its subtlest background, >= 4.5:1 light and dark */
+  color: var(--ds-text-accent-teal);
+  background: var(--ds-background-accent-teal-subtlest);
   border-radius: var(--ds-radius-small);
 }
 button.rb-pq-chip {
@@ -977,7 +980,7 @@ button.rb-pq-chip {
   cursor: pointer;
 }
 button.rb-pq-chip:hover {
-  background: var(--ds-background-neutral-hovered);
+  background: var(--ds-background-accent-teal-subtlest-hovered);
 }
 .rb-pq-text {
   flex: 1;
@@ -2043,5 +2046,68 @@ html[data-color-mode='dark'] .rb-strip {
   .rb-table:not(.rb-preview-table) tbody tr:last-child td.rb-cell-primary,
   .rb-table tbody tr:last-child.rb-tr-detail > td {
     display: block;
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Brand layer (design direction, 2026-12-12): the § wordmark and the product header. ADS-native chrome; the only
+ * colour is the signature accent on the glyph (color.text.accent.teal). Not a heading: each page keeps its own H1.
+ */
+.rb-glyph {
+  display: block;
+  flex: none;
+  color: var(--ds-text-accent-teal);
+}
+.rb-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-050);
+  color: var(--ds-text);
+  font: var(--ds-font-heading-small);
+  font-weight: var(--ds-font-weight-semibold);
+  white-space: nowrap;
+}
+.rb-wordmark--compact {
+  font: var(--ds-font-heading-xsmall);
+  font-weight: var(--ds-font-weight-semibold);
+  gap: var(--ds-space-025);
+}
+.rb-product-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-100) var(--ds-space-200);
+  min-height: 32px;
+  padding-bottom: var(--ds-space-150);
+  margin-bottom: var(--ds-space-300);
+  border-bottom: 1px solid var(--ds-border);
+}
+.rb-product-id {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-100);
+  margin: 0;
+  min-width: 0;
+}
+.rb-product-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ds-border);
+  flex: none;
+}
+.rb-product-context {
+  font: var(--ds-font-body);
+  color: var(--ds-text-subtle);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rb-product-actions {
+  margin-left: auto;
+}
+@media (max-width: 599px) {
+  .rb-product-actions {
+    margin-left: 0;
+    width: 100%;
   }
 }
