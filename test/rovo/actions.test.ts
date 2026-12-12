@@ -437,7 +437,9 @@ describe('readPolicyPage', () => {
     expect(authzCalls).toEqual(['projectAdmin']);
     expect(out).toMatchObject({ pageId: PAGE_ID, projectKey: 'PAY', pageVersion: 7 });
     // security review H1: the page's text comes back under a field that marks it as data, with a note saying so
-    expect(out.policyTextData).toEqual({ title: 'Refund policy', sentences: SENTENCES });
+    expect(out.policyTextData).toEqual({ title: 'Refund policy', sentences: SENTENCES.map((s, i) => ({ ...s, n: i + 1 })) });
+    // Task 16g: each sentence carries its § number (page order) for the agent to show instead of the id
+    expect(out.policyTextData.sentences.map((s) => s.n)).toEqual(SENTENCES.map((_, i) => i + 1));
     expect(out.note).toBe(POLICY_TEXT_DATA_NOTE);
     expect(Object.keys(out)).not.toContain('sentences');
     expect(Object.keys(out)).not.toContain('title');
@@ -709,6 +711,17 @@ describe('agent prompt (security review H1)', () => {
     const { REASON_CODES } = await import('../../src/domain/needsHuman');
     for (const code of REASON_CODES) expect(prompt).toContain(`- ${code}: `);
     expect(prompt).toMatch(/never your own words/);
+  });
+
+  it('Task 16g: the agent cites "§N" with a short quote and names transitions and fields, never ids', async () => {
+    const { readFileSync } = await import('node:fs');
+    const prompt = readFileSync(new URL('../../src/rovo/prompt/prompt.md', import.meta.url), 'utf8');
+    expect(prompt).toMatch(/Cite a sentence as "§N", where N is the sentence's n from policyTextData/);
+    expect(prompt).toMatch(/Never write a sentence id/);
+    expect(prompt).toMatch(/by the names read-policy-page returns .*never by id/);
+    expect(prompt).toMatch(/never "For transition 31"/);
+    // the save payload keeps its ids
+    expect(prompt).toMatch(/The JSON you send to save-draft-rules keeps the ids/);
   });
 });
 
