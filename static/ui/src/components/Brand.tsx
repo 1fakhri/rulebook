@@ -43,22 +43,45 @@ export function Wordmark({ compact = false }: { compact?: boolean }) {
   );
 }
 
+/** One step back in the product header's breadcrumb: a page the user came from, and how to go back to it. */
+export type Crumb = { label: string; onClick: () => void };
+
 /**
  * The shared product header: wordmark, then the page context in `color.text.subtle` ("Policy rules", "Impact
  * preview", "Settings"), then the page's own actions on the right. It is not a heading: each page keeps its one H1.
+ * With `trail`, the context is a breadcrumb ("Policy rules › Impact preview"): the earlier steps are buttons back, the
+ * context is the current page (brand gate minor 3).
  */
-export function ProductHeader({ context, actions }: { context?: ReactNode; actions?: ReactNode }) {
+export function ProductHeader({ context, actions, trail }: { context?: ReactNode; actions?: ReactNode; trail?: Crumb[] }) {
   return (
     <div className="rb-product-header">
-      <p className="rb-product-id">
+      <div className="rb-product-id">
         <Wordmark />
         {context && (
           <>
             <span className="rb-product-sep" aria-hidden="true" />
-            <span className="rb-product-context">{context}</span>
+            {trail?.length ? (
+              <nav className="rb-product-context" aria-label="Breadcrumb">
+                <ol className="rb-crumbs">
+                  {trail.map((c) => (
+                    <li key={c.label}>
+                      <button type="button" className="rb-crumb-link" onClick={c.onClick}>
+                        {c.label}
+                      </button>
+                      <span className="rb-crumb-sep" aria-hidden="true">
+                        ›
+                      </span>
+                    </li>
+                  ))}
+                  <li aria-current="page">{context}</li>
+                </ol>
+              </nav>
+            ) : (
+              <span className="rb-product-context">{context}</span>
+            )}
           </>
         )}
-      </p>
+      </div>
       {actions && <div className="rb-row rb-product-actions">{actions}</div>}
     </div>
   );

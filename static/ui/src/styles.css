@@ -1465,9 +1465,6 @@ button.rb-pq-chip:hover {
 .rb-preview-headline .rb-figure {
   font-weight: var(--ds-font-weight-bold);
 }
-.rb-back-row {
-  margin-left: calc(-1 * var(--ds-space-075));
-}
 /* The rule and the reason the rows share, said once above the table */
 .rb-tab-lead {
   max-width: 100ch;
@@ -2090,6 +2087,42 @@ html[data-color-mode='dark'] .rb-strip {
 }
 .rb-product-actions {
   margin-left: auto;
+}
+/* The breadcrumb context ("Policy rules › Impact preview", brand gate minor 3): ADS breadcrumb look, subtle text; the
+   earlier step is a button back that underlines on hover, as an ADS breadcrumb link does. */
+.rb-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rb-crumbs > li {
+  display: inline-flex;
+  align-items: center;
+}
+.rb-crumb-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--ds-text-subtle);
+  cursor: pointer;
+  border-radius: var(--ds-radius-small);
+}
+.rb-crumb-link:hover {
+  text-decoration: underline;
+}
+.rb-crumb-link:active {
+  color: var(--ds-text);
+}
+.rb-crumb-link:focus-visible {
+  outline: 2px solid var(--ds-border-focused);
+  outline-offset: 2px;
+}
+.rb-crumb-sep {
+  margin: 0 var(--ds-space-075);
 }
 @media (max-width: 599px) {
   .rb-product-actions {

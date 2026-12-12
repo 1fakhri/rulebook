@@ -406,15 +406,18 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
   // ---- header
   const header = (
     <>
-      <ProductHeader context="Impact preview" />
+      {/* the breadcrumb is the way back to the rules, and "View page" sits in the header's right slot (brand gate minor 3) */}
+      <ProductHeader
+        context="Impact preview"
+        trail={[{ label: 'Policy rules', onClick: onBack }]}
+        actions={
+          <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+            View page
+          </Button>
+        }
+      />
       <header className="rb-editor-header rb-preview-header">
         <div className="rb-stack-100">
-          {/* the one "Back to rules", on the content column (UI gate 2 C-m) */}
-          <div className="rb-back-row">
-            <Button appearance="subtle" spacing="compact" onClick={onBack}>
-              Back to rules
-            </Button>
-          </div>
           <Heading size="large" as="h1">
             {s.title}
           </Heading>

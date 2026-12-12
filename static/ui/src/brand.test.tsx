@@ -44,4 +44,15 @@ describe('brand layer (design direction, Brand layer)', () => {
     expect(html).not.toMatch(/<h[1-6]/);
     expect(renderToStaticMarkup(<ProductHeader />)).not.toContain('rb-product-actions');
   });
+
+  it('with a trail, the context is a breadcrumb: earlier steps are buttons back, the context is the current page', () => {
+    const trail = [{ label: 'Policy rules', onClick: () => undefined }];
+    const html = renderToStaticMarkup(<ProductHeader context="Impact preview" trail={trail} />);
+    expect(html).toContain('<nav class="rb-product-context" aria-label="Breadcrumb">');
+    expect(html).toContain(`<button type="button" class="rb-crumb-link">${trail[0].label}</button>`);
+    expect(html).toContain('<li aria-current="page">Impact preview</li>');
+    expect(html).not.toMatch(/<h[1-6]/);
+    // the header's identity block is not a paragraph, so a breadcrumb list may sit inside it
+    expect(html).not.toMatch(/<p[ >]/);
+  });
 });
