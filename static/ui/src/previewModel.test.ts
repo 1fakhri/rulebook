@@ -185,14 +185,15 @@ describe('impact preview model', () => {
     expect(s.ticks[0].day).toBe(0);
   });
 
-  it('places a past request on the day it went through the transition: the axis is the window, not the request dates', () => {
-    const paid = rows.slice(0, 10).map((r, i) => ({ ...r, open: false, date: '2026-10-20', transitionAt: `${START.slice(0, 10)}T10:00:00.000Z`, key: `RFS-${i + 1}` }));
+  it("places a request on the server's row date (its Request date), never on the transition day (task 16e)", () => {
+    // the sample's shape: every request paid the same day (setup), request dates spread over the window
+    const paid = rows.slice(0, 10).map((r, i) => ({ ...r, open: false, date: day(i * 3), transitionAt: `${END.slice(0, 10)}T02:00:00.000Z`, key: `RFS-${i + 1}` }));
     const s = layoutStrip(paid, START, END, 1300);
     expect(s.days).toBe(Math.round((Date.parse(END.slice(0, 10)) - Date.parse(START.slice(0, 10))) / 86_400_000) + 1);
-    expect(s.ticks.every((t) => t.day === 0)).toBe(true);
-    expect(stripDate(paid[0])).toBe(START.slice(0, 10));
-    expect(stripDate({ ...paid[0], transitionAt: undefined })).toBe('2026-10-20');
-    expect(stripDate({ ...paid[0], open: true })).toBe('2026-10-20');
+    expect(s.ticks.map((t) => t.day).sort((x, y) => x - y)).toEqual(paid.map((_, i) => (i * 3) % 31).sort((x, y) => x - y));
+    expect(new Set(s.ticks.map((t) => t.day)).size).toBe(10);
+    expect(stripDate(paid[0])).toBe(paid[0].date);
+    expect(stripDate({ ...paid[0], transitionAt: undefined })).toBe(paid[0].date);
   });
 
   it('thins the ticks only when 4 lines cannot hold the window', () => {

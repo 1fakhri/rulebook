@@ -10,6 +10,7 @@ import { valueWords } from '../../../../src/domain/ruleWords';
 import { api } from '../api';
 import { FeedbackPrompt } from '../components/FeedbackPrompt';
 import { OutcomeStrip } from '../components/OutcomeStrip';
+import { browserEnv, startCountUp } from '../countUp';
 import { RuleSentence } from '../components/RuleSentence';
 import { SentenceDiff } from '../components/SentenceDiff';
 import { SkeletonLine } from '../components/Skeleton';
@@ -43,23 +44,18 @@ type StartError = { error: string; code?: string };
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-/** Counts a figure up once (≤ 600 ms, ease-out); reduced motion shows the final value at once. */
+/**
+ * Counts a figure up once (≤ 600 ms, ease-out); reduced motion or a hidden page shows the final value at once, and the
+ * count always ends on the value, also when frames stop mid-way (countUp.ts, task 16e).
+ */
 function useCountUp(target: number, run: boolean): number {
-  const [value, setValue] = useState(run && !reducedMotion() ? 0 : target);
+  const [value, setValue] = useState(() => (run && !reducedMotion() && !browserEnv().hidden() ? 0 : target));
   useEffect(() => {
     if (!run || reducedMotion()) {
       setValue(target);
       return;
     }
-    let frame = 0;
-    const t0 = performance.now();
-    const step = (now: number) => {
-      const p = Math.min(1, (now - t0) / 600);
-      setValue(Math.round(target * (1 - Math.pow(1 - p, 3))));
-      if (p < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
+    return startCountUp(target, setValue, browserEnv());
   }, [target, run]);
   return value;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { RESULT_LABEL, plural, shortDate } from '../format';
+import { browserEnv, startEntrance } from '../countUp';
 import {
   DAY_STRIP, OUTCOME_LABEL, TICK_HEIGHT, dayLabel, layoutDays, layoutStrip, nearestTick, outcomeCounts, rowOutcome, stripDate, tickHeights, unreadSpan,
   type DayColumn, type Outcome, type RowRules, type StripTick,
@@ -263,7 +264,14 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState(-1);
   const [keyboard, setKeyboard] = useState(false);
-  const [animate] = useState(() => !reducedMotion());
+  // The marks fade in once, then the class comes off (countUp.ts startEntrance): marks never stay invisible because
+  // frames stopped (a background tab, an offscreen iframe), and none fade in while the page is hidden (task 16e).
+  const [animate, setAnimate] = useState(() => !reducedMotion() && !browserEnv().hidden());
+  useEffect(() => {
+    const e = startEntrance(reducedMotion(), () => setAnimate(false), browserEnv());
+    if (!e.animate) setAnimate(false);
+    return e.cancel;
+  }, []);
   const hintId = useId();
 
   useEffect(() => {
@@ -400,7 +408,7 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
         {tick && <Tooltip tick={tick} left={tipLeft} top={tipTop} rules={rules} />}
       </div>
       <p id={hintId} className="rb-visually-hidden">
-        One mark per request, on the day it went through the transition. Use the left and right arrow keys to read each request. The tabs below list them all.
+        One mark per request, on its request date (or the day it was paid, when it has none). Use the left and right arrow keys to read each request. The tabs below list them all.
       </p>
       {/* read out for keyboard moves only; hovering is visual (the tooltip) and would flood a screen reader */}
       <p className="rb-visually-hidden" aria-live="polite">

@@ -218,16 +218,18 @@ function splitDays(counts: number[], capacity: number, maxLines: number): [numbe
 }
 
 /**
- * The day a past request sits on in the strip: the day it went through the transition (the day it was judged), which is
- * what the window counts, so the strip's axis is the window. A request date can fall before the window. Falls back to
- * the row's own date.
+ * The day a request sits on in the strip and the tabs: the server's row date (the Request date when the issue has one,
+ * else the day it went through the transition). It is the same date that decided whether the request is in the window
+ * (src/domain/replay.ts itemFromIssue, task 16e), so every past row of a result sits inside the window's axis and the
+ * headline, legend, tabs and strip all count the same rows. (Before 16e the strip used the transition day, which put
+ * every sample request on the day the sample was set up.)
  */
 export function stripDate(r: ReplayRowView): string {
-  return !r.open && r.transitionAt && /^\d{4}-\d{2}-\d{2}/.test(r.transitionAt) ? r.transitionAt.slice(0, 10) : r.date;
+  return r.date;
 }
 
 /**
- * One tick per past request on the day it went through the transition (stripDate). Ticks of a day sit side by side around the day's centre, 3px wide
+ * One tick per past request on its row date (stripDate). Ticks of a day sit side by side around the day's centre, 3px wide
  * with a 2px gap; neighbours are nudged apart so none overlap (order by date is kept). When the window holds more
  * ticks than one line can, it wraps into up to 4 lines of consecutive days; past that, ticks get thinner.
  */
