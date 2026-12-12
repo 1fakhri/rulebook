@@ -92,4 +92,14 @@ describe('brand layer (design direction, Brand layer)', () => {
     // the header's identity block is not a paragraph, so a breadcrumb list may sit inside it
     expect(html).not.toMatch(/<p[ >]/);
   });
+
+  it('ADS buttons keep their declared medium weight: the override names the class Atlaskit Button uses for it', () => {
+    const base = readFileSync(
+      fileURLToPath(new URL('../node_modules/@atlaskit/button/dist/es2019/new-button/variants/shared/button-base.compiled.css', import.meta.url)),
+      'utf8',
+    );
+    const medium = base.match(/\.(_[a-z0-9]+)\{font-weight:var\(--ds-font-weight-medium,500\)\}/)?.[1];
+    expect(medium).toBeTruthy();
+    expect(styles).toMatch(new RegExp(`\\.${medium}\\.${medium} \\{\\s*font-weight: var\\(--ds-font-weight-medium\\);\\s*\\}`));
+  });
 });

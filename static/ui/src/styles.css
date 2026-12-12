@@ -2089,6 +2089,14 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-product-actions {
   margin-left: auto;
 }
+/* ADS default button weight (brand gate minor 8). Atlaskit ships each component's atomic CSS as its own file; the
+   bundle repeats the shared `font: var(--ds-font-body)` class (_11c8fhey) after the button's own
+   `font-weight: var(--ds-font-weight-medium)` class (_k48p1wq8), so the shorthand won and every ADS button (header
+   actions included) drew at 400. Doubling the medium class restores the weight ADS declares, whatever the file order;
+   brand.test.tsx fails if an Atlaskit upgrade renames the class. */
+._k48p1wq8._k48p1wq8 {
+  font-weight: var(--ds-font-weight-medium);
+}
 /* The breadcrumb context ("Policy rules › Impact preview", brand gate minor 3): ADS breadcrumb look, subtle text; the
    earlier step is a button back that underlines on hover, as an ADS breadcrumb link does. */
 .rb-crumbs {
