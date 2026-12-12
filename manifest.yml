@@ -7,6 +7,9 @@ modules:
       title: Rulebook
       # The § app icon (design direction, Brand layer): on every module that shows one, and the Rovo agent.
       icon: resource:icons;rulebook.svg
+      # blank (Custom UI): Jira draws no title or page controls of its own, so its "Rulebook" no longer sits above our
+      # "§ Rulebook" product header (Task 16g). The page's own padding is the margin. (basic is deprecated for Custom UI.)
+      layout: blank
   confluence:contentBylineItem:
     - key: rulebook-byline
       resource: main
@@ -40,6 +43,7 @@ modules:
         function: resolver
       title: Rulebook settings
       icon: resource:icons;rulebook.svg
+      layout: blank
   jira:workflowValidator:
     - key: rulebook-validator
       name: Rulebook policy check

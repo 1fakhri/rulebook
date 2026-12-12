@@ -112,4 +112,11 @@ describe('brand layer (design direction, Brand layer)', () => {
     expect(html).toContain(`<span>${cite.policy.replace('&', '&amp;')} v${cite.version}</span>`);
     expect(html).toContain(`<span class="rb-visually-hidden"> ${cite.ns.map((n) => `§${n}`).join(' ')}</span>`);
   });
+
+  it('the Jira pages use the blank layout, so Jira draws no second "Rulebook" title above the product header', () => {
+    for (const key of ['rulebook-home', 'rulebook-settings']) {
+      const block = manifest.slice(manifest.indexOf(`key: ${key}`)).split(/\n\s*- key: |\n {2}[a-z]+:[a-zA-Z]+:/)[0];
+      expect(block, key).toMatch(/^\s+layout: blank\r?$/m);
+    }
+  });
 });
