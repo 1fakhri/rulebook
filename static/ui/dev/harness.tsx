@@ -1,10 +1,12 @@
 /**
  * DEV HARNESS ONLY. Renders any view + state of the Rulebook UI from sample fixtures, for the UI review gate:
  *   /?view=byline|editor&state=<name>[&theme=light|dark]   one state
+ *   /?view=brand&state=sheet[&theme=dark]                   the brand layer (glyph sizes, wordmark, icon, accent)
  *   /                                                      the list of all states
  * `@forge/bridge` is aliased to dev/bridgeMock.ts by dev/vite.config.ts; the production build never includes this.
  */
 import { createRoot } from 'react-dom/client';
+import { BrandSheet } from './BrandSheet';
 import { setScenario } from './bridgeMock';
 import { SCENARIOS as CONFLUENCE } from './fixtures';
 import { JIRA_SCENARIOS } from './fixturesJira';
@@ -45,11 +47,34 @@ function ListPage() {
           </ul>
         </section>
       ))}
+      <section style={{ marginTop: 'var(--ds-space-400)' }}>
+        <h2 style={{ font: 'var(--ds-font-heading-small)' }}>Brand layer</h2>
+        <ul style={{ paddingLeft: 'var(--ds-space-250)' }}>
+          <li style={{ marginTop: 'var(--ds-space-075)' }}>
+            <a href="?view=brand&state=sheet" style={{ color: 'var(--ds-link)' }}>
+              Brand sheet
+            </a>{' '}
+            <a href="?view=brand&state=sheet&theme=dark" style={{ color: 'var(--ds-link)' }}>
+              (dark)
+            </a>
+            <span className="rb-meta"> § glyph at 16/24/48, wordmark, product header, app icon, signature accent</span>
+          </li>
+        </ul>
+      </section>
     </main>
   );
 }
 
 async function main() {
+  if (viewName === 'brand') {
+    await import('../src/generated/ads-tokens.css');
+    await import('../src/styles.css');
+    applyTheme(theme);
+    document.title = 'Sample data · Brand layer';
+    createRoot(root).render(<BrandSheet />);
+    setTimeout(() => document.body.setAttribute('data-harness-ready', '1'), 900);
+    return;
+  }
   const scenario = SCENARIOS.find((s) => s.view === viewName && s.name === stateName);
   if (!scenario) {
     await import('../src/generated/ads-tokens.css');

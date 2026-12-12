@@ -21,6 +21,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(process.env.HARNESS_PORT ?? 5179),
     strictPort: true,
-    fs: { allow: [here('..'), here('../../../src/resolvers')] },
+    fs: { allow: [here('..'), here('../../icons'), here('../../../src/resolvers')] },
   },
 });

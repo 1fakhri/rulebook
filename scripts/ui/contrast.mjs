@@ -5,6 +5,7 @@
 // Exempt, as WCAG allows: disabled controls, visually hidden text, text inside skeletons (no text there anyway).
 //
 // Usage (from app/): npm --prefix static/ui run build:harness && PW=<playwright> node scripts/ui/contrast.mjs [outDir]
+// ONLY=<regex> limits the sweep to the states whose "<view>-<state>" name matches (as capture.mjs does).
 // Output: <outDir>/contrast.json (every measurement under threshold + per-state minimum) and <outDir>/summary.md.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +17,8 @@ const PORT = 5391;
 const srv = await serve(path.join(UI, 'harness-build'), PORT);
 const base = `http://127.0.0.1:${PORT}`;
 const browser = await chromium.launch();
-const states = await listStates(browser, base);
+const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+const states = (await listStates(browser, base)).filter((s) => !only || only.test(`${s.view}-${s.state}`));
 
 function measure() {
   const parse = (c) => {

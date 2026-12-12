@@ -58,7 +58,7 @@ export async function listStates(browser, base) {
 }
 
 /** Real widths per surface: [primary, narrow]. */
-export const WIDTHS = { byline: [416], editor: [1440, 390], panel: [600, 390], home: [1440, 390] };
+export const WIDTHS = { byline: [416], editor: [1440, 390], panel: [600, 390], home: [1440, 390], brand: [720] };
 
 /** Opens a state, records CSP violations and page errors, waits for the harness's ready marker. */
 export async function openState(browser, base, s, { width, dark = false, height = 900, motion = false } = {}) {

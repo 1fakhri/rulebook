@@ -16,7 +16,7 @@ const DARK = [
   ['byline', 'rules'], ['byline', 'draft-pending'], ['byline', 'staged'], ['editor', 'drafts'], ['editor', 'staged-change'],
   ['editor', 'preview-draft-diff'], ['editor', 'preview-stage-ready'], ['editor', 'preview-tooltip'], ['editor', 'preview-progress'],
   ['panel', 'governed-block'], ['panel', 'no-decision'], ['home', 'first-run'], ['home', 'policies'], ['home', 'decisions'],
-  ['home', 'try-rule'], ['home', 'try-your-own'], ['home', 'admin-settings'],
+  ['home', 'try-rule'], ['home', 'try-your-own'], ['home', 'admin-settings'], ['brand', 'sheet'],
 ];
 const PROD = [
   ['byline', 'rules'], ['byline', 'draft-pending'], ['editor', 'drafts'], ['editor', 'preview-draft-diff'], ['editor', 'preview-stage-ready'],
