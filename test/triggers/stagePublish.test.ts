@@ -294,7 +294,7 @@ describe('stage and activate on publish', () => {
     // The copy is built from data (version, the cited sentence's number, the rule's own wording); the policy is never
     // named, since everyone who can see the request reads the comment.
     const n = splitSentences(EDITED).findIndex((s) => s.text.includes('$300')) + 1;
-    expect(t.site.comments[0].text).toBe(`A Rulebook policy changed to v2 (§${n} now over $300): this request needs Finance approval before Pay refund.`);
+    expect(t.site.comments[0].text).toBe(`§ Rulebook: A policy changed to v2 (§${n} now over $300): this request needs Finance approval before Pay refund.`);
     expect(t.site.comments.some((c) => c.text.includes('Refund Policy'))).toBe(false);
     expect(t.site.comments[0].mark).toEqual({ policyId: 'pol1', version: 2 });
   });
