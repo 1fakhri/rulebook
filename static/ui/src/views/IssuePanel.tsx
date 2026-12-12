@@ -14,7 +14,7 @@ import { citedItems } from '../components/PolicyQuote';
 import { QuoteToRule } from '../components/QuoteToRule';
 import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
-import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural } from '../format';
+import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural, policyCiteLabel } from '../format';
 import { openConfluencePage, type Host } from '../host';
 import type { CheckView, DecisionView, GovernedRuleView, IssueGovernance } from '../types';
 
@@ -32,9 +32,8 @@ function Outcome({ result }: { result: CheckView['result'] }) {
   return <Lozenge appearance={RESULT_APPEARANCE[result]}>{RESULT_LABEL[result]}</Lozenge>;
 }
 
-/** "Refund policy v2 §2 §3" as a link to the page when visible; "A Rulebook policy (v2 §2 §3)" otherwise (UI gate 2 J-m12). */
-function PolicyCite({ host, cite }: { host: Host; cite: GovernedRuleView['cite'] }) {
-  const label = cite.visible ? `${cite.policy} ${citation(cite)}` : `A Rulebook policy (${citation(cite)})`;
+function PolicyCite({ host, cite, chips }: { host: Host; cite: GovernedRuleView['cite']; chips: boolean }) {
+  const label = policyCiteLabel(cite, chips);
   if (!cite.visible || !cite.pageId) return <span className="rb-panel-policy">{label}</span>;
   const pageId = cite.pageId;
   return (
@@ -44,6 +43,9 @@ function PolicyCite({ host, cite }: { host: Host; cite: GovernedRuleView['cite']
     </button>
   );
 }
+
+/** The cited sentences shown as § chips over the rule: only when the page is visible. */
+const chipItems = (g: GovernedRuleView) => (g.cite.visible ? citedItems(g.cite.ns, g.cite.sentences, g.ruleId) : []);
 
 function Governed({ host, rules, uncertain, action }: {
   host: Host; rules: GovernedRuleView[]; uncertain: boolean;
@@ -59,10 +61,10 @@ function Governed({ host, rules, uncertain, action }: {
       <ul className="rb-plain-list rb-stack-200">
         {rules.map((g, i) => (
           <li key={g.ruleId} className="rb-stack-150">
-            <PolicyCite host={host} cite={g.cite} />
+            <PolicyCite host={host} cite={g.cite} chips={!!g.rule && chipItems(g).length > 0} />
             {g.rule ? (
               <>
-                <QuoteToRule items={g.cite.visible ? citedItems(g.cite.ns, g.cite.sentences, g.ruleId) : []} rule={g.rule} label="Cited sentences and the rule" />
+                <QuoteToRule items={chipItems(g)} rule={g.rule} label="Cited sentences and the rule" />
                 {g.precheck && g.transitionName && <Precheck transitionName={g.transitionName} precheck={g.precheck} />}
                 {i === actionAt && action}
               </>

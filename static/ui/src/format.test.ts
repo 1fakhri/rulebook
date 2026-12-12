@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ruleSentence } from '../../../src/domain/ruleWords';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, resultCounts } from './format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, policyCiteLabel, resultCounts } from './format';
 import { wordDiff } from './textDiff';
 import type { DecisionResultView, RuleView } from './types';
 
@@ -52,5 +52,17 @@ describe('wordDiff', () => {
   });
   it('identical text is one unchanged part', () => {
     expect(wordDiff('Same text.', 'Same text.')).toEqual([{ kind: 'same', text: 'Same text.' }]);
+  });
+});
+
+describe('the panel policy link (brand gate minor 7)', () => {
+  const cite = { visible: true, policy: 'Sample: Refund & Payments Policy', version: 2, n: 2, ns: [2, 3] };
+  it('drops the section numbers when the § chips carry them', () => {
+    expect(policyCiteLabel(cite, true)).toBe(`${cite.policy} v${cite.version}`);
+    expect(policyCiteLabel(cite, true)).not.toContain('§');
+  });
+  it('keeps them without chips, and for a page the user cannot see', () => {
+    expect(policyCiteLabel(cite, false)).toBe(`${cite.policy} ${citation(cite)}`);
+    expect(policyCiteLabel({ ...cite, visible: false }, true)).toBe(`A Rulebook policy (${citation(cite)})`);
   });
 });

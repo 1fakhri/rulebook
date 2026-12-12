@@ -72,3 +72,17 @@ export function dateTime(iso: string | null | undefined): string {
 /** "v1 §2 §3": every cited sentence. */
 export const citation = (c: { version: number; n: number | null; ns?: (number | null)[] }) =>
   `v${c.version} ${(c.ns?.length ? c.ns : [c.n]).map((n) => `§${n ?? '?'}`).join(' ')}`;
+
+/**
+ * "Refund policy v2" as a link to the page when visible; "A Rulebook policy (v2 §2 §3)" otherwise (UI gate 2 J-m12).
+ * When the § chips of the cited sentences show right below, they carry the section numbers, so the link drops them
+ * (brand gate minor 7); without chips the link keeps "v2 §2 §3".
+ */
+export function policyCiteLabel(
+  cite: { visible: boolean; policy?: string | null; version: number; n: number | null; ns?: (number | null)[] },
+  chips: boolean,
+): string {
+  if (!cite.visible) return `A Rulebook policy (${citation(cite)})`;
+  return chips ? `${cite.policy} v${cite.version}` : `${cite.policy} ${citation(cite)}`;
+}
+
