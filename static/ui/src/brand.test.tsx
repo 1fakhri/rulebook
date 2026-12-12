@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ProductHeader, SECTION_GLYPH_PATH, SECTION_GLYPH_STROKE, SectionGlyph, Wordmark } from './components/Brand';
+import {
+  ProductHeader,
+  SECTION_GLYPH_16_PATH,
+  SECTION_GLYPH_16_SCALE,
+  SECTION_GLYPH_16_STROKE,
+  SECTION_GLYPH_PATH,
+  SECTION_GLYPH_STROKE,
+  SectionGlyph,
+  Wordmark,
+} from './components/Brand';
 
 const icon = readFileSync(fileURLToPath(new URL('../../icons/rulebook.svg', import.meta.url)), 'utf8');
 const manifest = readFileSync(fileURLToPath(new URL('../../../manifest.yml', import.meta.url)), 'utf8');
@@ -12,9 +21,9 @@ const lightTheme = readFileSync(fileURLToPath(new URL('../node_modules/@atlaskit
 const lightToken = (name: string) => lightTheme.match(new RegExp(`--ds-${name}: (#[0-9A-Fa-f]{6})`))?.[1];
 
 describe('brand layer (design direction, Brand layer)', () => {
-  it('the app icon draws the same § as the wordmark glyph, in ADS teal (color.icon.accent.teal, light)', () => {
-    expect(icon).toContain(`d="${SECTION_GLYPH_PATH}"`);
-    expect(icon).toContain(`stroke-width="${SECTION_GLYPH_STROKE}"`);
+  it('the app icon draws the 16 px cut of the wordmark glyph, in ADS teal (color.icon.accent.teal, light)', () => {
+    expect(icon).toContain(`d="${SECTION_GLYPH_16_PATH}"`);
+    expect(icon).toContain(`stroke-width="${SECTION_GLYPH_16_STROKE}"`);
     const teal = lightToken('icon-accent-teal');
     expect(teal).toMatch(/^#[0-9A-F]{6}$/i);
     expect(icon).toContain(`stroke="${teal}"`);
@@ -32,6 +41,23 @@ describe('brand layer (design direction, Brand layer)', () => {
   it('the glyph inks with color.icon.accent.teal (brand gate minor 5), as the app icon does', () => {
     const rule = styles.slice(styles.indexOf('.rb-glyph {'));
     expect(rule.slice(0, rule.indexOf('}'))).toContain('color: var(--ds-icon-accent-teal);');
+  });
+
+  it('the 16 px cut is heavier: the same curves scaled about the centre, a thicker stroke, inside the 24-unit box', () => {
+    const nums = (d: string) => (d.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+    const base = nums(SECTION_GLYPH_PATH);
+    const cut = nums(SECTION_GLYPH_16_PATH);
+    expect(cut).toHaveLength(base.length);
+    cut.forEach((v, i) => expect(v).toBeCloseTo(12 + (base[i] - 12) * SECTION_GLYPH_16_SCALE, 2));
+    expect(SECTION_GLYPH_16_STROKE).toBeGreaterThan(SECTION_GLYPH_STROKE);
+    // the stroke stays inside the box: every coordinate is at least half a stroke from each edge
+    for (const v of cut) {
+      expect(v - SECTION_GLYPH_16_STROKE / 2).toBeGreaterThanOrEqual(0);
+      expect(v + SECTION_GLYPH_16_STROKE / 2).toBeLessThanOrEqual(24);
+    }
+    // 16 px and smaller draw the heavy cut; larger sizes the regular one
+    expect(renderToStaticMarkup(<SectionGlyph size={16} />)).toContain(`stroke-width="${SECTION_GLYPH_16_STROKE}"`);
+    expect(renderToStaticMarkup(<SectionGlyph size={24} />)).toContain(`stroke-width="${SECTION_GLYPH_STROKE}"`);
   });
 
   it('the glyph inks with currentColor and is hidden from assistive tech', () => {

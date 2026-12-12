@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
  *   (`color.icon.accent.teal`, set in CSS; the app icon's ink is its light value) applies; legible at 16, 24 and 48 px.
  * - Wordmark: "§ Rulebook", the glyph plus "Rulebook" in the ADS heading font, semibold. Never a page title.
  * - ProductHeader: every full page opens with it: the wordmark, the page context, and the page's own actions.
- * The app icon (static/icons/rulebook.svg, manifest) draws the same path: brand.test.ts keeps them in step.
+ * The app icon (static/icons/rulebook.svg, manifest) draws the 16 px cut of the same path: brand.test.tsx keeps them in step.
  */
 
 /** The § in a 24 × 24 box: the upper S (top hook into the loop's right side), then the lower S (mirrored). */
@@ -14,10 +14,26 @@ export const SECTION_GLYPH_PATH =
   'M15.6 6.2C15.1 4.5 13.8 3.5 12 3.5C9.9 3.5 8.4 4.7 8.4 6.4C8.4 8.2 9.9 8.9 12.1 9.6C14.3 10.3 15.6 11.1 15.6 12.8C15.6 14 14.6 14.6 13.1 14.85' +
   'M8.4 17.8C8.9 19.5 10.2 20.5 12 20.5C14.1 20.5 15.6 19.3 15.6 17.6C15.6 15.8 14.1 15.1 11.9 14.4C9.7 13.7 8.4 12.9 8.4 11.2C8.4 10 9.4 9.4 10.9 9.15';
 
-/** Stroke width in the 24-unit box: about 1.5 px at 16 px, 2 px at 24 px. */
+/** Stroke width in the 24-unit box: about 1.8 px at 20 px, 2 px at 24 px. */
 export const SECTION_GLYPH_STROKE = 2.2;
 
+/**
+ * The 16 px drawing (brand gate minor 6): at 16 px the regular § is thin (1.5 px strokes, under 5 px wide), so the app
+ * icon and every 16 px glyph use a heavier cut: the same curves 12% larger about the box centre, with a 3-unit stroke
+ * (2 px at 16 px). The loops stay open. No container: the glyph alone.
+ */
+export const SECTION_GLYPH_16_SCALE = 1.12;
+export const SECTION_GLYPH_16_STROKE = 3;
+
+/** Scales every coordinate of a path about the 24-unit box's centre, to two decimals. */
+export function scaleGlyphPath(d: string, k: number): string {
+  return d.replace(/\d+(?:\.\d+)?/g, (v) => String(Math.round((12 + (Number(v) - 12) * k) * 100) / 100));
+}
+
+export const SECTION_GLYPH_16_PATH = scaleGlyphPath(SECTION_GLYPH_PATH, SECTION_GLYPH_16_SCALE);
+
 export function SectionGlyph({ size = 16, className }: { size?: number; className?: string }) {
+  const small = size <= 16;
   return (
     <svg
       className={['rb-glyph', className].filter(Boolean).join(' ')}
@@ -28,7 +44,13 @@ export function SectionGlyph({ size = 16, className }: { size?: number; classNam
       aria-hidden="true"
       focusable="false"
     >
-      <path d={SECTION_GLYPH_PATH} stroke="currentColor" strokeWidth={SECTION_GLYPH_STROKE} strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d={small ? SECTION_GLYPH_16_PATH : SECTION_GLYPH_PATH}
+        stroke="currentColor"
+        strokeWidth={small ? SECTION_GLYPH_16_STROKE : SECTION_GLYPH_STROKE}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
