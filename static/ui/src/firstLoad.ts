@@ -9,6 +9,16 @@ export const FIRST_LOAD_RETRY_MS = 1500;
 const GENERIC = /couldn't do that right now/i;
 export const retriesFirstLoad = (error: string): boolean => GENERIC.test(error);
 
+/**
+ * The error that decides the retry when the first load is several calls (the Jira home: policies and sample status):
+ * the first retryable one, so the load is retried when ANY call failed with the generic error (Task 16g: also when
+ * only the sample status did); else the first error; null when every call succeeded.
+ */
+export function firstLoadError(results: ({ ok: true } | { ok: false; error: string })[]): string | null {
+  const errors = results.flatMap((r) => (r.ok ? [] : [r.error]));
+  return errors.find(retriesFirstLoad) ?? errors[0] ?? null;
+}
+
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** `load`, and once more after FIRST_LOAD_RETRY_MS when `errorOf` gives a retryable error; the last answer is returned. */

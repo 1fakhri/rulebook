@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIRST_LOAD_RETRY_MS, firstLoadWithRetry, retriesFirstLoad } from './firstLoad';
+import { FIRST_LOAD_RETRY_MS, firstLoadError, firstLoadWithRetry, retriesFirstLoad } from './firstLoad';
 import { NEEDS_ACCESS_COPY } from './consent';
 import { LIMIT_MESSAGE } from '../../../src/security/limits';
 
@@ -38,5 +38,22 @@ describe('the Jira home first load (Task 16d: fresh install)', () => {
     expect(retriesFirstLoad(GENERIC)).toBe(true);
     expect(retriesFirstLoad(LIMIT_MESSAGE)).toBe(false);
     expect(retriesFirstLoad(NEEDS_ACCESS_COPY)).toBe(false);
+  });
+
+  it('the home loads policies and the sample status together: a generic failure of either retries both (Task 16g)', async () => {
+    const PERMISSION = "You don't have permission for this.";
+    // only the sample status fails with the generic error: one retry, and the second answer is the one shown
+    const answers: [R, R][] = [[ok('policies'), fail(GENERIC)], [ok('policies'), ok('sample')]];
+    let calls = 0;
+    const slept: number[] = [];
+    const out = await firstLoadWithRetry(async () => { calls++; return answers.shift()!; }, firstLoadError, async (ms) => { slept.push(ms); });
+    expect(out).toEqual([ok('policies'), ok('sample')]);
+    expect(calls).toBe(2);
+    expect(slept).toEqual([FIRST_LOAD_RETRY_MS]);
+
+    expect(firstLoadError([ok('a'), ok('b')])).toBeNull();
+    expect(firstLoadError([fail(PERMISSION), fail(GENERIC)])).toBe(GENERIC);
+    expect(firstLoadError([ok('a'), fail(PERMISSION)])).toBe(PERMISSION);
+    expect(retriesFirstLoad(firstLoadError([fail(PERMISSION), ok('b')])!)).toBe(false);
   });
 });

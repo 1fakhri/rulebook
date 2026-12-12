@@ -4,7 +4,7 @@ import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
 import { ProductHeader } from '../components/Brand';
 import { LoadError } from '../components/LoadError';
-import { firstLoadWithRetry } from '../firstLoad';
+import { firstLoadError, firstLoadWithRetry } from '../firstLoad';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { SkeletonLine } from '../components/Skeleton';
 import type { Host } from '../host';
@@ -81,7 +81,8 @@ export function Home({ host }: { host: Host }) {
     const both = () => Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
     const first = firstLoad.current;
     firstLoad.current = false;
-    const [policies, status] = first ? await firstLoadWithRetry(both, ([p]) => (p.ok ? null : p.error)) : await both();
+    // retried when either call failed with the generic error, the sample status alone included (Task 16g)
+    const [policies, status] = first ? await firstLoadWithRetry(both, firstLoadError) : await both();
     if (status.ok) setSample(status.data);
     if (policies.ok) setList(policies.data);
     else setError(policies.error);
