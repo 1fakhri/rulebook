@@ -51,6 +51,8 @@ for (const j of only ? jobs.filter((x) => only.test(x.name)) : jobs) {
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     font: getComputedStyle(document.body).fontFamily.split(',')[0].replace(/"/g, ''),
     tokens: getComputedStyle(document.documentElement).getPropertyValue('--ds-space-200').trim() !== '',
+    // one H1 per page (brand layer: the product header is not a heading)
+    h1: document.querySelectorAll('h1').length,
   }));
   await page.screenshot({ path: path.join(OUT, `${j.name}.png`), fullPage: true });
   report.push({ name: j.name, csp: csp.length, errors: errors.length, ...metrics, detail: [...csp, ...errors] });
@@ -62,5 +64,5 @@ harness.close();
 prod.close();
 fs.writeFileSync(path.join(OUT, 'capture-report.json'), JSON.stringify(report, null, 1));
 const bad = report.filter((r) => r.csp || r.errors || r.overflow > 0 || !r.tokens);
-console.log(`\n${report.length} shots -> ${OUT}; CSP violations ${report.reduce((n, r) => n + r.csp, 0)}, page errors ${report.reduce((n, r) => n + r.errors, 0)}, overflow ${report.filter((r) => r.overflow > 0).length}, missing tokens ${report.filter((r) => !r.tokens).length}`);
+console.log(`\n${report.length} shots -> ${OUT}; CSP violations ${report.reduce((n, r) => n + r.csp, 0)}, page errors ${report.reduce((n, r) => n + r.errors, 0)}, overflow ${report.filter((r) => r.overflow > 0).length}, not one H1 ${report.filter((r) => r.h1 !== 1).map((r) => r.name).join(' ') || 0}, missing tokens ${report.filter((r) => !r.tokens).length}`);
 if (bad.length) console.log(JSON.stringify(bad, null, 1));
