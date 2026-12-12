@@ -16,9 +16,12 @@ const DATE = 'customfield_20003';
 const PAID = '10400';
 const ids = { amount: AMOUNT, plan: PLAN, toStatusId: PAID, transitionId: '31' };
 
-/** The generator's 145 requests as Jira would return them (history one minute apart from 2026-01-01). */
+/**
+ * The generator's 145 requests as Jira would return them (history one minute apart from 2026-01-01, request dates over
+ * the 29 days before it, so inside the window: the Request date decides it, task 16e).
+ */
 function sampleSite(projectTypeKey = 'business') {
-  const sample = generateSample(SAMPLE_SEED, '2026-12-05');
+  const sample = generateSample(SAMPLE_SEED, '2026-01-01');
   const base = Date.parse('2026-01-01T00:00:00.000Z');
   const toId: Record<string, string> = { paid: PAID, approved: '10022', requested: '10023' };
   const issues: JiraIssue[] = [];

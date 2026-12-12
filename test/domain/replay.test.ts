@@ -83,7 +83,8 @@ describe('replay', () => {
       { [AMOUNT]: 200, [PLAN]: { value: 'Pro' }, [DATE]: '2026-11-18', status: { statusCategory: { key: 'done' } } },
       [status(10, PAID, 'Paid'), edit(20, AMOUNT, '800', '200')],
     );
-    const item = itemFromIssue(d, CTX())!;
+    // the Request date decides the window (task 16e): a window that holds Nov 18
+    const item = itemFromIssue(d, CTX({ window: { start: '2026-11-01T00:00:00.000Z', end: t(600) } }))!;
     expect(item.open).toBe(false);
     expect(item.details.amount).toBe(800);
     expect(item.details.date).toBe('2026-11-18');
@@ -210,6 +211,27 @@ describe('replay', () => {
     expect(itemFromIssue(before, CTX())).toBeNull();
     const closed = data({ [AMOUNT]: 900, status: { statusCategory: { key: 'done' } } }, [], true);
     expect(itemFromIssue(closed, CTX())).toBeNull();
+  });
+
+  it('the Request date decides the window when the issue has one (task 16e); else the first transition does', () => {
+    const paid = [status(10, PAID, 'Paid')];
+    const done = { [AMOUNT]: 900, status: { statusCategory: { key: 'done' } } };
+    // paid inside the exact window, requested before its first day: out
+    expect(itemFromIssue(data({ ...done, [DATE]: '2026-11-19' }, paid), CTX())).toBeNull();
+    // requested on the window's first or last day (calendar days, whatever the hour of start and end): in
+    const first = itemFromIssue(data({ ...done, [DATE]: t(0).slice(0, 10) }, paid), CTX({ window: { start: t(300), end: t(600) } }))!;
+    expect(first.details).toMatchObject({ date: t(0).slice(0, 10), dateSource: 'request', transitionAt: t(10) });
+    expect(itemFromIssue(data({ ...done, [DATE]: '2026-11-20' }, paid), CTX({ window: { start: '2026-10-21T23:00:00.000Z', end: '2026-11-20T00:30:00.000Z' } }))).not.toBeNull();
+    // the day after the window's last day: out
+    expect(itemFromIssue(data({ ...done, [DATE]: '2026-11-21' }, paid), CTX())).toBeNull();
+    // no Request date (or an unreadable one): the first transition, inside the exact window
+    for (const fields of [done, { ...done, [DATE]: 'not a date' }, { ...done, [DATE]: '2026-13-45' }]) {
+      expect(itemFromIssue(data(fields, paid), CTX())!.details).toMatchObject({ date: t(10).slice(0, 10), dateSource: 'transition' });
+      expect(itemFromIssue(data(fields, paid), CTX({ window: { start: t(11), end: t(600) } }))).toBeNull();
+    }
+    // never paid: still decided as an open request, whatever its Request date
+    const open = itemFromIssue(data({ [AMOUNT]: 900, [DATE]: '2026-01-01', created: t(0) }, [], false), CTX())!;
+    expect(open.open).toBe(true);
   });
 
   it('newly allows a request the old rule blocked when the new rule is narrower', () => {

@@ -179,14 +179,17 @@ export type ItemContext = {
   /** The fields the rules use, with their types (number, option, text). */
   fields: FieldSpec[];
   groupsByUser: Record<string, string[]>;
-  /** Past requests count when their governed transition FIRST happened in [start, end]. */
+  /**
+   * Past requests count when their row date is in the window: the Request date (a day from start's day to end's day)
+   * when the issue has one, else when their governed transition FIRST happened in [start, end].
+   */
   window: { start: string; end: string };
   /** Open requests are judged as if the transition happened now. */
   now: string;
   /** Open requests created before this are left out (ruling R1 as amended: the last 90 days). */
   openSince?: string;
   requestTypeFieldId?: string;
-  /** A date field named "Request date": the row's date when the issue has it (R1), else the transition date. */
+  /** A date field named "Request date": the row's date when the issue has it (R1), else the transition date. The row date decides the window. */
   requestDateFieldId?: string;
 };
 
@@ -248,9 +251,18 @@ function createdSince(issue: JiraIssue, since?: string): boolean {
   return Number.isFinite(created) && created >= Date.parse(since);
 }
 
+/** The issue's Request date as YYYY-MM-DD (a valid calendar day), or undefined. */
+export function requestDayOf(issue: JiraIssue, fieldId?: string): string | undefined {
+  const raw = fieldId ? issue.fields[fieldId] : undefined;
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return undefined;
+  const day = raw.slice(0, 10);
+  return Number.isFinite(Date.parse(`${day}T00:00:00Z`)) ? day : undefined;
+}
+
 /**
- * One issue as a replay item, or null when it isn't in the replay: past when it FIRST entered a governed status inside
- * the window; open when it never entered one, isn't Done and (with `openSince`) was created since then; anything else (first entered before the window, closed
+ * One issue as a replay item, or null when it isn't in the replay: past when it went through a governed transition and
+ * its row date is inside the window (the Request date when it has one, a calendar day of the window; else its FIRST
+ * governed transition, inside the exact window); open when it never entered one, isn't Done and (with `openSince`) was created since then; anything else (first entered before the window, closed
  * without the governed transition) is left out.
  */
 export function itemFromIssue(data: IssueData, ctx: ItemContext): BuiltItem | null {
@@ -262,9 +274,14 @@ export function itemFromIssue(data: IssueData, ctx: ItemContext): BuiltItem | nu
     const hit = history.find((h) => h.to === s);
     if (hit) first.set(s, hit.at);
   }
+  // THE row date (task 16e): the Request date when the issue has one, else the day it went through the transition. It
+  // decides both whether a past request is in the window and where it sits on the strip, so every count and every mark
+  // reads the same rows. A Request date is a calendar day: in the window when it falls on one of the window's days.
+  const requestDay = requestDayOf(data.issue, ctx.requestDateFieldId);
   const start = Date.parse(ctx.window.start);
   const end = Date.parse(ctx.window.end);
   const inWindow = (at: string) => {
+    if (requestDay) return requestDay >= ctx.window.start.slice(0, 10) && requestDay <= ctx.window.end.slice(0, 10);
     const t = Date.parse(at);
     return t >= start && t <= end;
   };
@@ -305,10 +322,9 @@ export function itemFromIssue(data: IssueData, ctx: ItemContext): BuiltItem | nu
   const lead = ctx.rules.find((r) => evidenceFor(r)) ?? null;
   const ev = (lead ? evidenceAt(lead.scope.toStatusId) : evidenceAt(open ? statuses[0] : past[0]))!;
   const amountCond = ctx.rules.flatMap((r) => r.conditions).find((c) => NUMERIC.includes(c.op));
-  const requestDate = ctx.requestDateFieldId ? issue.fields[ctx.requestDateFieldId] : undefined;
   const created = typeof issue.fields.created === 'string' ? issue.fields.created : '';
   const [date, dateSource]: [string, RowDetails['dateSource']] =
-    typeof requestDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(requestDate) ? [requestDate.slice(0, 10), 'request']
+    requestDay ? [requestDay, 'request']
     : !open && ev.transitionAt ? [ev.transitionAt.slice(0, 10), 'transition']
     : created && !Number.isNaN(Date.parse(created)) ? [new Date(created).toISOString().slice(0, 10), 'created']
     : [ctx.now.slice(0, 10), 'now'];

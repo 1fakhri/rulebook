@@ -114,8 +114,9 @@ const openClause = (statusIds: string[], openSince: string) =>
 
 /**
  * Past requests (ruling R1): issues of the project that entered a governed status since the window start. The JQL date
- * is a day early (JQL dates are in the reader's time zone); the consumer keeps only requests whose FIRST governed
- * transition is inside the exact window.
+ * is a day early (JQL dates are in the reader's time zone); the consumer keeps only requests whose row date is in the
+ * window (itemFromIssue: the Request date when the issue has one, else the FIRST governed transition, in the exact
+ * window). A request is paid on or after its Request date, so this search holds every request requested in the window.
  */
 export function pastJql(projectKey: string, statusIds: string[], windowStart: string): string {
   checked(projectKey, statusIds);
