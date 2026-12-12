@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Rule } from '../src/domain/rules';
 import { describeConditions, evaluateRule } from '../src/domain/evaluate';
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../src/domain/ruleWords';
+import { HOST_PREFIX, NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../src/domain/ruleWords';
 import { splitSentences } from '../src/domain/sentences';
 import type { JiraIssue } from '../src/platform/jira';
 import type { JsmApprovals } from '../src/platform/jsm';
@@ -9,11 +9,10 @@ import { PlatformError } from '../src/platform/http';
 import { MemoryRepo } from '../src/store/memoryRepo';
 import { createSchemaSetup } from '../src/store/schema';
 import type { Policy, StoredDecision } from '../src/store/repo';
-import { HIDDEN_POLICY, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
+import { FIND_RULE, HIDDEN_POLICY, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
 import { AMOUNT_RULE, POLICY_XHTML } from './fixtures/policies';
 
 const NOW = '2026-07-10T12:00:00.000Z';
-const HOME = '/jira/apps/app-1/env-1';
 const DANA = 'acc-dana';
 const REQUESTER = 'acc-requester';
 
@@ -27,8 +26,9 @@ const VERSION = 3;
 const RULE: Rule = { ...AMOUNT_RULE, version: VERSION, status: 'active', sentenceIds: [SENTENCE.id] };
 const SECTION = SENTENCES.findIndex((s) => s.id === SENTENCE.id) + 1;
 
-const head = `Rulebook: ${POLICY.title} v${VERSION} §${SECTION}`;
-const link = (r: Rule) => ` View rule → ${HOME}#rule=${r.id}`;
+const head = `${HOST_PREFIX} ${POLICY.title} v${VERSION} §${SECTION}`;
+/** The plain directions that end a block refusal (Jira shows validator messages as plain text: no path, no link). */
+const link = (_r: Rule) => ` ${FIND_RULE}`;
 const blockMessage = (r: Rule) =>
   `${head} requires ${requirementWords(r)} when ${describeConditions(r)}. ` +
   `No ${r.requirement.group} approval before ${r.scope.transitionName}.${link(r)}`;
@@ -90,7 +90,6 @@ async function setup(opts: { rules?: Rule[]; issue?: JiraIssue; jsm?: JsmApprova
     getRequestTypeFieldId: async () => 'customfield_10010',
     canUserViewPage: async () => true,
     now: () => new Date(NOW),
-    homeUrl: () => HOME,
     ...opts.deps,
   };
   return { repo, deps, decisions: () => repo.listDecisions() as Promise<StoredDecision[]> };
@@ -234,7 +233,7 @@ describe('validator on the governed transition', () => {
     repo.getVersion = async () => { throw new Error('db down'); };
     const out = await validateTransition(payload(), deps);
     expect(out.result).toBe(false);
-    expect(out.errorMessage).toMatch(new RegExp(`^Rulebook: ${HIDDEN_POLICY} v${VERSION} §\\? requires 1 Finance approval`));
+    expect(out.errorMessage).toMatch(new RegExp(`^${HOST_PREFIX} ${HIDDEN_POLICY} v${VERSION} §\\? requires 1 Finance approval`));
   });
 
   it('decision evidence contains only the used field values', async () => {
@@ -457,10 +456,14 @@ describe('validator on the governed transition', () => {
     expect(ds[0]).toMatchObject({ result: 'indeterminate', reason: NOT_CHECKED_PLATFORM });
   });
 
-  it('omits the View rule link when the home url is unavailable', async () => {
-    const { deps } = await setup({ deps: { homeUrl: () => undefined } });
+  it('a block refusal is plain text for Jira: it starts with "§ Rulebook:" and ends with directions, never a path', async () => {
+    const { deps } = await setup();
     const out = await validateTransition(payload(), deps);
-    expect(out.errorMessage).toBe(blockMessage(RULE).replace(link(RULE), ''));
+    expect(out.errorMessage).toBe(blockMessage(RULE));
+    expect(out.errorMessage!.startsWith('§ Rulebook: ')).toBe(true);
+    expect(out.errorMessage!.endsWith(' See Apps → Rulebook → Policies.')).toBe(true);
+    expect(out.errorMessage).not.toMatch(/\/jira\/|#rule=|View rule/);
+    expect(STORE_RETRY_MESSAGE.startsWith('§ Rulebook: ')).toBe(true);
   });
 
   it('modifiedFields cannot change project, issue type or reporter (scope and identity come from the stored issue)', async () => {
@@ -581,13 +584,13 @@ describe('validator on the governed transition', () => {
   });
 
   describe('policy title only for actors who can view the page (L1)', () => {
-    const hiddenBlock = blockMessage(RULE).replace(`Rulebook: ${POLICY.title} `, `Rulebook: ${HIDDEN_POLICY} `);
+    const hiddenBlock = blockMessage(RULE).replace(`${HOST_PREFIX} ${POLICY.title} `, `${HOST_PREFIX} ${HIDDEN_POLICY} `);
 
     it('shows the title when the actor can view the page, asking once per page with the actor and page id', async () => {
       const r2: Rule = { ...RULE, id: 'rule-second' };
       const asked: string[] = [];
       const { deps } = await setup({ rules: [RULE, r2], deps: { canUserViewPage: async (p, a) => { asked.push(`${p}:${a}`); return true; } } });
-      expect((await validateTransition(payload(), deps)).errorMessage).toContain(`Rulebook: ${POLICY.title} v${VERSION}`);
+      expect((await validateTransition(payload(), deps)).errorMessage).toContain(`${HOST_PREFIX} ${POLICY.title} v${VERSION}`);
       expect(asked).toEqual([`${POLICY.pageId}:acc-payer`]);
     });
 
@@ -617,7 +620,7 @@ describe('validator on the governed transition', () => {
         deps: { canUserViewPage: async () => false, getIssue: async () => { throw new PlatformError(429, 'getIssue'); } },
       });
       expect(await validateTransition(payload(), deps)).toEqual({
-        result: false, errorMessage: `Rulebook: ${HIDDEN_POLICY} v${VERSION} §${SECTION} can't be checked right now. Retry in a minute.`,
+        result: false, errorMessage: `${HOST_PREFIX} ${HIDDEN_POLICY} v${VERSION} §${SECTION} can't be checked right now. Retry in a minute.`,
       });
     });
   });

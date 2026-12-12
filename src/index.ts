@@ -64,18 +64,6 @@ function appVersionOf(): { appVersion?: string; environment?: string } {
 }
 
 
-/** Relative URL of the Jira global page (`/jira/apps/<appId>/<environmentId>`), or undefined outside Forge. */
-export function homeUrl(): string | undefined {
-  try {
-    const ctx = getAppContext();
-    const appId = ctx.appAri?.appId;
-    const envId = ctx.environmentAri?.environmentId;
-    return appId && envId ? `/jira/apps/${appId}/${envId}` : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Rulebook's app id from the Forge context, or undefined outside Forge. */
 function appIdOf(): string | undefined {
   try {
@@ -97,7 +85,6 @@ export const validate = async (payload: ValidatorPayload): Promise<ValidatorResu
     getRequestTypeFieldId: getRequestTypeFieldIdCached,
     canUserViewPage: canUserReadPage,
     now: () => new Date(),
-    homeUrl,
   });
 
 /** Production wiring of the Rovo actions: reads that decide access run as the caller; catalogs per catalogs.ts. */

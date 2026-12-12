@@ -1,5 +1,5 @@
 import { describeConditions, evaluateRule, type EvalResult } from '../domain/evaluate';
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../domain/ruleWords';
+import { HOST_PREFIX, NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, NOT_CHECKED_STORE, requirementWords } from '../domain/ruleWords';
 import { buildEvidence, type BuiltEvidence } from '../domain/evidence';
 import { inTypeScope } from '../domain/scope';
 import type { Evidence, Rule } from '../domain/rules';
@@ -65,8 +65,6 @@ export type ValidatorDeps = {
    */
   canUserViewPage?: (pageId: string, accountId: string) => Promise<boolean>;
   now: () => Date;
-  /** Relative Jira URL of the Rulebook global page, or undefined when it can't be built. */
-  homeUrl?: () => string | undefined;
   /** Called before anything touches the store (ensureSchema in production). */
   prepare?: () => Promise<void>;
   evaluate?: (rule: Rule, ev: Evidence) => EvalResult;
@@ -87,7 +85,12 @@ export const PAGE_CHECK_MS = 3_000;
 export const HIDDEN_POLICY = 'A Rulebook policy';
 export const RETRY_TAIL = "can't be checked right now. Retry in a minute.";
 /** The refusal when Rulebook can't read its own rules (no rule known yet, so no policy to name). */
-export const STORE_RETRY_MESSAGE = "Rulebook can't check this right now. Try again in a moment.";
+export const STORE_RETRY_MESSAGE = `${HOST_PREFIX} This transition can't be checked right now. Try again in a moment.`;
+/**
+ * Where a refused user finds the rule. Jira shows validator messages as plain text, so a link or a relative path is
+ * noise there: plain directions to the Jira global page's Policies view instead (Task 16g).
+ */
+export const FIND_RULE = 'See Apps → Rulebook → Policies.';
 
 export class ValidatorTimeoutError extends Error {
   constructor() {
@@ -193,7 +196,7 @@ async function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 type MessageCtx = { actor?: string; views: Map<string, Promise<boolean>> };
 
 /**
- * "Rulebook: <title> v<n> §<N>", best-effort: a store failure gives HIDDEN_POLICY / §?, never a throw. The title is
+ * "§ Rulebook: <title> v<n> §<N>", best-effort: a store failure gives HIDDEN_POLICY / §?, never a throw. The title is
  * shown only when the acting user can view the policy page (one bounded check per page per invocation).
  */
 async function headFor(rule: Rule, deps: ValidatorDeps, ctx: MessageCtx): Promise<string> {
@@ -211,11 +214,11 @@ async function headFor(rule: Rule, deps: ValidatorDeps, ctx: MessageCtx): Promis
     }
     if ((await ctx.views.get(policy.pageId)!) === true) title = policy.title;
   }
-  return `Rulebook: ${title} v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`;
+  return `${HOST_PREFIX} ${title} v${rule.version} §${idx >= 0 ? idx + 1 : '?'}`;
 }
 
-/** The refusal text for one outcome, given its head ("Rulebook: <title> v<n> §<N>"). */
-function messageFor(o: Outcome, deps: ValidatorDeps, head: string, more: number): string {
+/** The refusal text for one outcome, given its head ("§ Rulebook: <title> v<n> §<N>"). */
+function messageFor(o: Outcome, head: string, more: number): string {
   const rule = o.rule!;
   const tail = more > 0 ? ` (and ${more} more)` : '';
   const field = o.missing ?? 'a required field';
@@ -231,16 +234,7 @@ function messageFor(o: Outcome, deps: ValidatorDeps, head: string, more: number)
     default: {
       const cond = describeConditions(rule);
       const missing = (o.missing ?? o.reason).replace(/\.$/, '');
-      let home: string | undefined;
-      try {
-        home = deps.homeUrl?.();
-      } catch {
-        home = undefined;
-      }
-      return (
-        `${head} requires ${requirementWords(rule)}${cond ? ` when ${cond}` : ''}. ${missing}.` +
-        tail + (home ? ` View rule → ${home}#rule=${rule.id}` : '')
-      );
+      return `${head} requires ${requirementWords(rule)}${cond ? ` when ${cond}` : ''}. ${missing}.${tail} ${FIND_RULE}`;
     }
   }
 }
@@ -581,7 +575,7 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
       const rules = state.pending;
       const pendingIds = new Set(rules.map((r) => r.id));
       const reason = NOT_CHECKED_PLATFORM;
-      const fallback = `Rulebook: ${HIDDEN_POLICY} v${rules[0].version} §? ${RETRY_TAIL}`;
+      const fallback = `${HOST_PREFIX} ${HIDDEN_POLICY} v${rules[0].version} §? ${RETRY_TAIL}`;
       const [errorMessage] = await Promise.all([
         within(headFor(rules[0], deps, msgCtx).then((h) => `${h} ${RETRY_TAIL}`), budget, fallback),
         writeAll([
@@ -614,8 +608,8 @@ export async function validateTransition(payload: ValidatorPayload, deps: Valida
   const budget = () => Math.max(0, Math.min(Math.max(timeoutMs - (Date.now() - started), logMs), runtimeLeft()));
   const { refusing, more } = computed;
   const [head] = await Promise.all([
-    refusing ? within(headFor(refusing.rule!, deps, msgCtx), budget(), `Rulebook: ${HIDDEN_POLICY} v${refusing.rule!.version} §?`) : undefined,
+    refusing ? within(headFor(refusing.rule!, deps, msgCtx), budget(), `${HOST_PREFIX} ${HIDDEN_POLICY} v${refusing.rule!.version} §?`) : undefined,
     writeAll(computed.decisions, budget()),
   ]);
-  return refusing ? { result: false, errorMessage: messageFor(refusing, deps, head!, more) } : { result: true };
+  return refusing ? { result: false, errorMessage: messageFor(refusing, head!, more) } : { result: true };
 }

@@ -65,11 +65,6 @@ describe('index wiring', () => {
     expect(await validate({})).toEqual({ result: true });
   });
 
-  it('homeUrl is built from the app and environment ids', async () => {
-    const { homeUrl } = await import('./index');
-    expect(homeUrl()).toBe('/jira/apps/app-1/env-1');
-  });
-
   it('health requires a caller', async () => {
     await import('./index');
     await expect(Promise.resolve(defined.get('health')!({ context: {} }))).rejects.toThrow();
