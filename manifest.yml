@@ -5,12 +5,15 @@ modules:
       resolver:
         function: resolver
       title: Rulebook
+      # The § app icon (design direction, Brand layer): on every module that shows one, and the Rovo agent.
+      icon: resource:icons;rulebook.svg
   confluence:contentBylineItem:
     - key: rulebook-byline
       resource: main
       resolver:
         function: resolver
       title: Rulebook
+      icon: resource:icons;rulebook.svg
       # The default (auto-height) byline popup is fixed at about 288px wide; the design direction asks for about
       # 400px. A custom {width} viewport is only allowed with viewportContainer: modal (manifest schema), so the popup
       # uses the named 'large' size (wider, fixed height; the content scrolls inside if it is taller).
@@ -22,19 +25,21 @@ modules:
       resolver:
         function: resolver
       title: Rulebook
+      icon: resource:icons;rulebook.svg
   jira:issuePanel:
     - key: rulebook-issue-panel
       resource: main
       resolver:
         function: resolver
       title: Rulebook
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:icons;rulebook.svg
   jira:adminPage:
     - key: rulebook-settings
       resource: main
       resolver:
         function: resolver
       title: Rulebook settings
+      icon: resource:icons;rulebook.svg
   jira:workflowValidator:
     - key: rulebook-validator
       name: Rulebook policy check
@@ -45,6 +50,7 @@ modules:
       name: Rulebook
       description: Turns a Confluence policy page into draft Jira approval rules that cite their sentences, and says whether an issue is allowed under policy and why.
       prompt: resource:rovo-prompt;prompt.md
+      icon: resource:icons;rulebook.svg
       conversationStarters:
         - Turn this policy page into rules
         - Is REF-12 allowed under policy?
@@ -179,6 +185,8 @@ resources:
     path: static/ui/build
   - key: rovo-prompt
     path: src/rovo/prompt
+  - key: icons
+    path: static/icons
 permissions:
   scopes:
     - read:jira-work

@@ -1,0 +1,65 @@
+import type { ReactNode } from 'react';
+
+/**
+ * The brand layer (design direction, "Brand layer", 2026-12-12): one light signature on top of ADS-native chrome.
+ * - SectionGlyph: a typographic § drawn as two stroked S-curves. Ink is `currentColor`, so the signature accent
+ *   (`color.text.accent.teal`, set in CSS) applies; legible at 16, 24 and 48 px.
+ * - Wordmark: "§ Rulebook", the glyph plus "Rulebook" in the ADS heading font, semibold. Never a page title.
+ * - ProductHeader: every full page opens with it: the wordmark, the page context, and the page's own actions.
+ * The app icon (static/icons/rulebook.svg, manifest) draws the same path: brand.test.ts keeps them in step.
+ */
+
+/** The § in a 24 × 24 box: the upper S (top hook into the loop's right side), then the lower S (mirrored). */
+export const SECTION_GLYPH_PATH =
+  'M15.6 6.2C15.1 4.5 13.8 3.5 12 3.5C9.9 3.5 8.4 4.7 8.4 6.4C8.4 8.2 9.9 8.9 12.1 9.6C14.3 10.3 15.6 11.1 15.6 12.8C15.6 14 14.6 14.6 13.1 14.85' +
+  'M8.4 17.8C8.9 19.5 10.2 20.5 12 20.5C14.1 20.5 15.6 19.3 15.6 17.6C15.6 15.8 14.1 15.1 11.9 14.4C9.7 13.7 8.4 12.9 8.4 11.2C8.4 10 9.4 9.4 10.9 9.15';
+
+/** Stroke width in the 24-unit box: about 1.5 px at 16 px, 2 px at 24 px. */
+export const SECTION_GLYPH_STROKE = 2.2;
+
+export function SectionGlyph({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      className={['rb-glyph', className].filter(Boolean).join(' ')}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={SECTION_GLYPH_PATH} stroke="currentColor" strokeWidth={SECTION_GLYPH_STROKE} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** "§ Rulebook". `compact` is the byline popup's smaller size. The glyph is decorative: the name is the text. */
+export function Wordmark({ compact = false }: { compact?: boolean }) {
+  return (
+    <span className={`rb-wordmark${compact ? ' rb-wordmark--compact' : ''}`}>
+      <SectionGlyph size={compact ? 16 : 20} />
+      <span className="rb-wordmark-name">Rulebook</span>
+    </span>
+  );
+}
+
+/**
+ * The shared product header: wordmark, then the page context in `color.text.subtle` ("Policy rules", "Impact
+ * preview", "Settings"), then the page's own actions on the right. It is not a heading: each page keeps its one H1.
+ */
+export function ProductHeader({ context, actions }: { context?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="rb-product-header">
+      <p className="rb-product-id">
+        <Wordmark />
+        {context && (
+          <>
+            <span className="rb-product-sep" aria-hidden="true" />
+            <span className="rb-product-context">{context}</span>
+          </>
+        )}
+      </p>
+      {actions && <div className="rb-row rb-product-actions">{actions}</div>}
+    </div>
+  );
+}
