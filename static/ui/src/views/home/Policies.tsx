@@ -131,7 +131,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
     }
     return (
       <div className="rb-empty rb-empty--start rb-stack-200">
-        <h3 className="rb-section-title">No policies yet</h3>
+        <h2 className="rb-section-title">No policies yet</h2>
         <p className="rb-p">A policy appears here once its Confluence page is turned into rules and you approve them.</p>
         <ol className="rb-steps rb-empty-steps">
           <li>
@@ -158,7 +158,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
   if (list.policies.length === 0) {
     return (
       <div className="rb-empty rb-stack-100">
-        <h3 className="rb-section-title">No policies you can view</h3>
+        <h2 className="rb-section-title">No policies you can view</h2>
         <p className="rb-p">
           Rulebook has policies on this site, but their Confluence pages aren't shared with you. Decisions on requests you can view are
           still listed under Decisions. Ask a policy owner to share the page.

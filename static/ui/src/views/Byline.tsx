@@ -4,6 +4,7 @@ import Heading from '@atlaskit/heading';
 import Lozenge from '@atlaskit/lozenge';
 import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe } from '../api';
+import { Wordmark } from '../components/Brand';
 import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { PolicyQuote } from '../components/PolicyQuote';
@@ -19,6 +20,13 @@ import { markDrafting } from '../prefs';
 import type { PolicyState, RuleView } from '../types';
 
 const MAX_LINES = 5;
+
+/** The popup header's compact wordmark (brand layer), in every state. */
+const brand = (
+  <div className="rb-byline-brand">
+    <Wordmark compact />
+  </div>
+);
 
 type Note =
   | { kind: 'rovo-opened' }
@@ -65,7 +73,8 @@ export function Byline({ host }: { host: Host }) {
 
   if (!pageId) {
     return (
-      <div className="rb-byline">
+      <div className="rb-byline rb-stack-200">
+        {brand}
         <SectionMessage appearance="information" title="Open a page to use Rulebook">
           <p className="rb-p">Rulebook reads the policy page this panel is opened from.</p>
         </SectionMessage>
@@ -75,10 +84,10 @@ export function Byline({ host }: { host: Host }) {
   // the header stays in every state (UI gate 2 C-m); the page title isn't known until the state loads
   const shellHeader = (
     <header className="rb-stack-100">
+      {brand}
       <Heading size="small" as="h1">
-        Rulebook
+        This page's policy rules
       </Heading>
-      <p className="rb-meta">This page's policy rules</p>
     </header>
   );
   if (needsAccess) {
@@ -99,7 +108,8 @@ export function Byline({ host }: { host: Host }) {
   }
   if (!state) {
     return (
-      <div className="rb-byline">
+      <div className="rb-byline rb-stack-200">
+        {brand}
         <LinesSkeleton lines={3} label="Loading the policy's rules" />
       </div>
     );
@@ -171,6 +181,7 @@ export function Byline({ host }: { host: Host }) {
   return (
     <div className="rb-byline rb-stack-200">
       <header className="rb-stack-100">
+        {brand}
         <Heading size="small" as="h1">
           {state.title}
         </Heading>

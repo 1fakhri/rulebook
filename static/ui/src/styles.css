@@ -129,15 +129,6 @@ body {
 }
 
 /* Editor */
-@media (max-width: 599px) {
-  .rb-editor-head {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .rb-editor-head .rb-header-actions {
-    order: 2;
-  }
-}
 .rb-editor {
   padding: var(--ds-space-300) var(--ds-space-400) 0;
   max-width: 1600px;
@@ -1458,9 +1449,6 @@ button.rb-pq-chip:hover {
   max-width: 1280px;
   padding-bottom: var(--ds-space-600);
 }
-.rb-header-actions {
-  flex: none;
-}
 .rb-preview-edit {
   max-width: 880px;
 }
@@ -1924,13 +1912,6 @@ html[data-color-mode='dark'] .rb-strip {
 }
 
 /* Jira admin page (Apps → Rulebook settings) */
-.rb-admin-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--ds-space-200);
-  flex-wrap: wrap;
-}
 .rb-admin-main {
   max-width: 760px;
 }
@@ -2078,7 +2059,6 @@ html[data-color-mode='dark'] .rb-strip {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--ds-space-100) var(--ds-space-200);
-  min-height: 32px;
   padding-bottom: var(--ds-space-150);
   margin-bottom: var(--ds-space-300);
   border-bottom: 1px solid var(--ds-border);
@@ -2087,6 +2067,8 @@ html[data-color-mode='dark'] .rb-strip {
   display: flex;
   align-items: center;
   gap: var(--ds-space-100);
+  /* a button's height, so the header is the same height with or without actions */
+  min-height: 32px;
   margin: 0;
   min-width: 0;
 }

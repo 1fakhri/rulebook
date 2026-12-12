@@ -8,6 +8,7 @@ import TextArea from '@atlaskit/textarea';
 import { router } from '@forge/bridge';
 import { valueWords } from '../../../../src/domain/ruleWords';
 import { api } from '../api';
+import { ProductHeader } from '../components/Brand';
 import { FeedbackPrompt } from '../components/FeedbackPrompt';
 import { OutcomeStrip } from '../components/OutcomeStrip';
 import { browserEnv, startCountUp } from '../countUp';
@@ -404,24 +405,26 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
 
   // ---- header
   const header = (
-    <header className="rb-editor-header rb-preview-header">
-      <div className="rb-stack-100">
-        {/* the one "Back to rules", on the content column (UI gate 2 C-m) */}
-        <div className="rb-back-row">
-          <Button appearance="subtle" spacing="compact" onClick={onBack}>
-            Back to rules
-          </Button>
+    <>
+      <ProductHeader context="Impact preview" />
+      <header className="rb-editor-header rb-preview-header">
+        <div className="rb-stack-100">
+          {/* the one "Back to rules", on the content column (UI gate 2 C-m) */}
+          <div className="rb-back-row">
+            <Button appearance="subtle" spacing="compact" onClick={onBack}>
+              Back to rules
+            </Button>
+          </div>
+          <Heading size="large" as="h1">
+            {s.title}
+          </Heading>
+          <p className="rb-meta">
+            {activeVersion ? `Compared with v${activeVersion} in force since ${shortDate(s.policy?.activeSince)}` : 'No rules in force yet: compared with no rules'}
+            {s.policy?.projectKey ? ` · Project ${s.policy.projectKey}` : ''}
+          </p>
         </div>
-        <p className="rb-eyebrow">Rulebook · Impact preview</p>
-        <Heading size="large" as="h1">
-          {s.title}
-        </Heading>
-        <p className="rb-meta">
-          {activeVersion ? `Compared with v${activeVersion} in force since ${shortDate(s.policy?.activeSince)}` : 'No rules in force yet: compared with no rules'}
-          {s.policy?.projectKey ? ` · Project ${s.policy.projectKey}` : ''}
-        </p>
-      </div>
-    </header>
+      </header>
+    </>
   );
 
   if (!canPreview) {

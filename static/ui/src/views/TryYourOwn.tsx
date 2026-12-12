@@ -455,9 +455,9 @@ function RuleResult(props: {
 
       <section className="rb-try-apply rb-stack-150" aria-labelledby={`${spaceLabelId}-title`}>
         <div className="rb-stack-050">
-          <h3 className="rb-section-title" id={`${spaceLabelId}-title`}>
+          <h2 className="rb-section-title" id={`${spaceLabelId}-title`}>
             Put it on a policy page
-          </h3>
+          </h2>
           {/* nothing to create in: the message below says so instead (UI gate 2 J-m8) */}
           {!(spaces.state === 'ready' && spaces.data.spaces.length === 0 && created.state !== 'done') && <p className="rb-meta">
             Rulebook creates “{policyTitle(project.name)}” with this sentence, links it to {project.key} and saves the rule as a draft. Nothing is

@@ -219,7 +219,7 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
         <TableSkeleton label="Loading decisions" columns={5} tallColumn={2} />
       ) : rows.length === 0 && cursor ? (
         <div className="rb-empty rb-stack-100">
-          <Heading size="small" as="h3">
+          <Heading size="small" as="h2">
             No recent decisions on requests you can view
           </Heading>
           <p className="rb-p">Older decisions may include requests you can view. Load older decisions to keep looking.</p>
@@ -235,7 +235,7 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
         </div>
       ) : rows.length === 0 ? (
         <div className="rb-empty rb-stack-100">
-          <Heading size="small" as="h3">
+          <Heading size="small" as="h2">
             {filtered ? 'No decisions match these filters' : 'No decisions yet'}
           </Heading>
           <p className="rb-p">

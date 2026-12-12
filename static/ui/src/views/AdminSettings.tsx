@@ -3,6 +3,7 @@ import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import { router } from '@forge/bridge';
 import { api, consentSafe } from '../api';
+import { ProductHeader } from '../components/Brand';
 import { NeedsAccess } from '../components/NeedsAccess';
 import type { Host } from '../host';
 import type { SampleStatusResult } from '../types';
@@ -46,14 +47,12 @@ export function AdminSettings({ host }: { host: Host }) {
 
   return (
     <div className="rb-home">
-      <header className="rb-home-header rb-admin-header">
-        <div className="rb-stack-050">
-          <Heading size="large" as="h1">
-            Rulebook settings
-          </Heading>
-          <p className="rb-meta">How Rulebook is set up on this site. Policies, decisions and Try your own are in Apps → Rulebook.</p>
-        </div>
-        <Button onClick={openHome}>Open Rulebook</Button>
+      <ProductHeader context="Settings" actions={<Button onClick={openHome}>Open Rulebook</Button>} />
+      <header className="rb-home-header rb-stack-050">
+        <Heading size="large" as="h1">
+          Site setup
+        </Heading>
+        <p className="rb-meta">How Rulebook is set up on this site. Policies, decisions and Try your own are in Apps → Rulebook.</p>
       </header>
       <div className="rb-admin-main">
         {needsAccess ? (

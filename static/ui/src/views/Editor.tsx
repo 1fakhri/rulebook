@@ -7,6 +7,7 @@ import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { token } from '@atlaskit/tokens';
 import { api, consentSafe } from '../api';
+import { ProductHeader } from '../components/Brand';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { CoachMark } from '../components/CoachMark';
 import { NeedsHuman } from '../components/NeedsHuman';
@@ -598,9 +599,19 @@ export function Editor({ host }: { host: Host }) {
 
   return (
     <main className="rb-editor">
-      <header className="rb-editor-header rb-spread rb-spread--top rb-editor-head">
+      <ProductHeader
+        context="Policy rules"
+        actions={
+          <>
+            {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
+            <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+              View page
+            </Button>
+          </>
+        }
+      />
+      <header className="rb-editor-header">
         <div className="rb-stack-100">
-          <p className="rb-eyebrow">Rulebook · Policy rules</p>
           <Heading size="large" as="h1">
             {s.title}
           </Heading>
@@ -614,12 +625,6 @@ export function Editor({ host }: { host: Host }) {
           </p>
           {/* a waiting change is said once, by its SectionMessage below (UI gate 2 C-M7); live or won't-go-live shows here */}
           {s.staging && s.staging.state === 'active' && <StagingStatus staging={s.staging} inRulebook />}
-        </div>
-        <div className="rb-row rb-header-actions">
-          {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
-          <Button appearance="subtle" onClick={() => void openPage(pageId)}>
-            View page
-          </Button>
         </div>
       </header>
 
@@ -722,8 +727,8 @@ export function Editor({ host }: { host: Host }) {
 function EditorShell({ children }: { children: ReactNode }) {
   return (
     <main className="rb-editor">
+      <ProductHeader context="Policy rules" />
       <header className="rb-editor-header rb-stack-050">
-        <p className="rb-eyebrow">Rulebook · Policy rules</p>
         <Heading size="large" as="h1">
           Policy rules
         </Heading>
@@ -736,8 +741,9 @@ function EditorShell({ children }: { children: ReactNode }) {
 function EditorSkeleton({ narrow }: { narrow: boolean }) {
   return (
     <main className="rb-editor" aria-busy="true">
+      {/* the product header is static, so it renders for real while the policy loads */}
+      <ProductHeader context="Policy rules" />
       <div className="rb-editor-header rb-stack-100" role="status" aria-label="Loading the policy">
-        <SkeletonLine width={120} height={12} subtle />
         <SkeletonLine width={320} height={28} />
         <SkeletonLine width={260} height={12} subtle />
       </div>

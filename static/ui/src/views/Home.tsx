@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Heading from '@atlaskit/heading';
 import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
+import { ProductHeader } from '../components/Brand';
 import { LoadError } from '../components/LoadError';
 import { firstLoadWithRetry } from '../firstLoad';
 import { NeedsAccess } from '../components/NeedsAccess';
@@ -19,6 +20,8 @@ import { TryYourOwn } from './TryYourOwn';
  * Rulebook home (Jira global page): left nav Policies · Decisions · Try your own · Settings. First run (no policy the
  * caller can see) is a full-width onboarding with two paths. A `#rule=<id>` deep link (the validator refusal's
  * "View rule") opens Policies with that rule's policy expanded and the rule highlighted, when the caller may see it.
+ * Every state opens with the product header ("§ Rulebook", brand layer); the page's one H1 is the view's title (or,
+ * on first run, "Put a policy in force").
  */
 
 export type HomeView = 'policies' | 'decisions' | 'try' | 'settings';
@@ -93,10 +96,10 @@ export function Home({ host }: { host: Host }) {
   // caller who can't view any policy still reaches Decisions.
   const firstRun = !leftOnboarding && list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
-  /** The view's title and line: in every state, errors and needs-access included (UI gate 2 J-m2). */
+  /** The view's title and line, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
   const viewHeader = (
     <header className="rb-stack-050">
-      <Heading size="medium" as="h2">
+      <Heading size="large" as="h1">
         {current.title}
       </Heading>
       <p className="rb-meta">{current.line}</p>
@@ -130,6 +133,12 @@ export function Home({ host }: { host: Host }) {
   else if (firstRun) {
     body = (
       <div className="rb-stack-300">
+        <header className="rb-stack-050">
+          <Heading size="large" as="h1">
+            Put a policy in force
+          </Heading>
+          <p className="rb-meta">Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.</p>
+        </header>
         {list.focus && 'hidden' in list.focus && <RuleHidden />}
         <Onboarding
           host={host}
@@ -196,20 +205,8 @@ export function Home({ host }: { host: Host }) {
 
   return (
     <div className="rb-home">
-      <header className="rb-home-header">
-        {firstRun && <p className="rb-eyebrow">Rulebook</p>}
-        <Heading size="large" as="h1">
-          {firstRun ? 'Put a policy in force' : 'Rulebook'}
-        </Heading>
-        {/* neutral until the first-run check resolves (UI gate 2 J-m4) */}
-        {list !== null && (
-          <p className="rb-meta">
-            {firstRun
-              ? 'Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.'
-              : 'Policies in force across your Jira projects, and every decision they made.'}
-          </p>
-        )}
-      </header>
+      {/* the context stays neutral until the first-run check resolves (UI gate 2 J-m4) */}
+      <ProductHeader context={list === null && !error && !needsAccess ? undefined : firstRun ? 'Get started' : 'Policies in force in Jira'} />
       {body}
     </div>
   );
