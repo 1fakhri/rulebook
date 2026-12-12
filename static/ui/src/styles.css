@@ -195,6 +195,10 @@ body {
   flex-wrap: wrap;
   margin-bottom: var(--ds-space-150);
 }
+.rb-card-status {
+  /* the status lozenge (and the actions) hold the right edge, also when the head wraps (brand gate minor 1) */
+  margin-left: auto;
+}
 .rb-card-foot {
   margin-top: var(--ds-space-150);
 }

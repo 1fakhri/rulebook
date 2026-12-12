@@ -280,7 +280,6 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
               onClick={() => onCiteClick(c.sentenceId)}
             />
           ))}
-          <Lozenge appearance={STATUS_APPEARANCE[rule.status]}>{STATUS_LABEL[rule.status]}</Lozenge>
           {rule.cites.some((c) => c.changed) && <span className="rb-meta">Sentence changed since the draft</span>}
           {saving && (
             <span className="rb-saving" role="status">
@@ -288,20 +287,20 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
             </span>
           )}
         </span>
-        {editable && (onApprove || onRemove) && (
-          <span className="rb-row rb-row--tight">
-            {onRemove && (
-              <Button appearance="subtle" spacing="compact" isLoading={busy === 'remove'} isDisabled={busy !== null} onClick={() => act('remove', onRemove)}>
-                Remove
-              </Button>
-            )}
-            {onApprove && (
-              <Button spacing="compact" isLoading={busy === 'approve'} isDisabled={busy !== null || saving || blocked} onClick={() => act('approve', onApprove)}>
-                Approve
-              </Button>
-            )}
-          </span>
-        )}
+        {/* the status sits at the card's right edge, so the § chips stand alone on the left (brand gate minor 1) */}
+        <span className="rb-row rb-row--tight rb-card-status">
+          <Lozenge appearance={STATUS_APPEARANCE[rule.status]}>{STATUS_LABEL[rule.status]}</Lozenge>
+          {editable && onRemove && (
+            <Button appearance="subtle" spacing="compact" isLoading={busy === 'remove'} isDisabled={busy !== null} onClick={() => act('remove', onRemove)}>
+              Remove
+            </Button>
+          )}
+          {editable && onApprove && (
+            <Button spacing="compact" isLoading={busy === 'approve'} isDisabled={busy !== null || saving || blocked} onClick={() => act('approve', onApprove)}>
+              Approve
+            </Button>
+          )}
+        </span>
       </div>
       {/* a refused edit keeps the refused value in its word (error style), so the error and the word agree (UI gate 2 C-M11) */}
       <RuleSentence rule={editFailed && error?.patch ? withPatch(rule, error.patch, catalogs) : rule} anyType={editable} renderToken={editable ? renderToken : undefined} as="div" />
