@@ -205,8 +205,9 @@ export function Home({ host }: { host: Host }) {
 
   return (
     <div className="rb-home">
-      {/* the context stays neutral until the first-run check resolves (UI gate 2 J-m4) */}
-      <ProductHeader context={list === null && !error && !needsAccess ? undefined : firstRun ? 'Get started' : 'Policies in force in Jira'} />
+      {/* the context stays neutral until the first-run check resolves (UI gate 2 J-m4); "Overview", not a view's name, so
+          it never repeats the H1 (brand gate minor 2) */}
+      <ProductHeader context={list === null && !error && !needsAccess ? undefined : firstRun ? 'Get started' : 'Overview'} />
       {body}
     </div>
   );
