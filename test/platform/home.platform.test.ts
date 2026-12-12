@@ -82,12 +82,12 @@ describe('visibleIssueKeys: a key from a deleted project', () => {
 describe('approval request comments', () => {
   it('posts the comment AS THE USER: plain ADF text, no mentions, with the Rulebook property', async () => {
     asUser.requestJira.mockResolvedValueOnce(ok({ id: '1' }, 201));
-    await postApprovalRequest('PAY-1', 'Rulebook: Finance approval is needed before Pay refund.', 'rule-1');
+    await postApprovalRequest('PAY-1', '§ Rulebook: Finance approval is needed before Pay refund.', 'rule-1');
     expect(asApp.requestJira).not.toHaveBeenCalled();
     const [path, init] = asUser.requestJira.mock.calls[0];
     expect(path).toBe('/rest/api/3/issue/PAY-1/comment');
     expect(JSON.parse(init.body)).toEqual({
-      body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Rulebook: Finance approval is needed before Pay refund.' }] }] },
+      body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: '§ Rulebook: Finance approval is needed before Pay refund.' }] }] },
       properties: [{ key: APPROVAL_REQUEST_PROPERTY, value: { ruleId: 'rule-1' } }],
     });
     asUser.requestJira.mockResolvedValueOnce(ok({}, 403));
@@ -123,7 +123,7 @@ describe('names', () => {
 describe('needs-action comment and label (Task 14)', () => {
   it('posts AS THE APP an internal comment (JSM: never shown to the customer), marked with the policy and version', async () => {
     asApp.requestJira.mockResolvedValueOnce(ok({ id: '1' }, 201));
-    const text = 'A Rulebook policy changed to v2 (§2 now over $300): this request needs Finance approval before Pay refund.';
+    const text = '§ Rulebook: A policy changed to v2 (§2 now over $300): this request needs Finance approval before Pay refund.';
     await postNeedsActionComment('RFS-1', text, { policyId: 'p1', version: 2 });
     expect(asUser.requestJira).not.toHaveBeenCalled();
     const [path, init] = asApp.requestJira.mock.calls[0];

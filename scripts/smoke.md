@@ -13,6 +13,6 @@ Needs app v8+ (scope `read:confluence-content.summary` for page events; upgrade 
    Staged -> Active and reads "v<n> active · <k> requests flagged".
 5. Jira RFS: each open request the preview listed under "Open requests affected" that is still open and still blocked has
    the label `rulebook-needs-action` and ONE internal comment from Rulebook:
-   "A Rulebook policy changed to v<n> (§<N> now over $300): this request needs <group> approval before Pay refund."
+   "§ Rulebook: A policy changed to v<n> (§<N> now over $300): this request needs <group> approval before Pay refund."
 6. Negative: publish a different text instead (for example $350): v<n> stays staged, v<n-1> stays in force, and the
    byline says "Published text differs from what you previewed. Preview again."

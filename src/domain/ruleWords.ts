@@ -142,12 +142,18 @@ export function nowPhrase(conditions: CondWords[]): string {
 }
 
 /**
+ * How every plain-text message Rulebook leaves in a host starts (Jira comments, the validator's refusal): Jira shows
+ * them as plain text, so the brand is the § and the name, in words (brand gate suggestion 2).
+ */
+export const HOST_PREFIX = '§ Rulebook:';
+
+/**
  * The comment Rulebook leaves on an open request a newly active version now stops (Task 14). The policy is never named
  * (the comment is read by everyone who can see the request, who may not be able to read the page); the condition
  * phrase is kept, since it is what the owner must act on and the validator's refusal shows it anyway:
- * "A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund."
+ * "§ Rulebook: A policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund."
  */
-export const NEUTRAL_POLICY = 'A Rulebook policy';
+export const NEUTRAL_POLICY = 'A policy';
 /** How much of a string condition value an issue comment shows (security gate 2 L3: free text, read by every issue viewer). */
 export const COMMENT_VALUE_CHARS = 100;
 const capValue = (v: string) => ([...v].length > COMMENT_VALUE_CHARS ? `${[...v].slice(0, COMMENT_VALUE_CHARS).join('')}...` : v);
@@ -160,5 +166,5 @@ export function needsActionNotice(version: number, sentenceNumber: number | null
     value: typeof c.value === 'string' ? capValue(c.value) : Array.isArray(c.value) ? c.value.map((x) => (typeof x === 'string' ? capValue(x) : x)) : c.value,
   })) as typeof rule.conditions;
   const where = sentenceNumber ? `§${sentenceNumber} now ${nowPhrase(conditions)}` : `now ${nowPhrase(conditions)}`;
-  return `${NEUTRAL_POLICY} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}.`;
+  return `${HOST_PREFIX} ${NEUTRAL_POLICY} changed to v${version} (${where}): this request needs ${what} before ${rule.scope.transitionName}.`;
 }

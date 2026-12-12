@@ -113,6 +113,7 @@ export function ruleWordsOf(r: Pick<Rule, 'conditions' | 'exceptions' | 'require
 
 export { outcomeClause } from '../domain/outcome';
 import { outcomeClause } from '../domain/outcome';
+import { HOST_PREFIX } from '../domain/ruleWords';
 
 /**
  * The issue panel's pre-check, from the dry run (the validator's own matching and evaluation, nothing written):
@@ -344,7 +345,7 @@ export async function requestApproval(input: Input, context: unknown, deps: Home
       const { group } = rule.requirement;
       // Ruling: the comment never names the policy. Comment readers are issue viewers, not necessarily page viewers.
       const text =
-        `Rulebook: ${group} approval is needed before ${rule.scope.transitionName} ` +
+        `${HOST_PREFIX} ${group} approval is needed before ${rule.scope.transitionName} ` +
         `(${HIDDEN_POLICY_LOWER} ${c.citation}). Requested by ${name}.`;
       await deps.postApprovalRequest(issueKey, text, rule.id);
       return { posted: true, message: `Asked for ${group} approval in a comment on ${issueKey}.` };

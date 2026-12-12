@@ -12,7 +12,7 @@ import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LIMIT_MESSAGE, LimitError } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
+import { HOST_PREFIX, NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
 import type { Decision, Policy, Repo } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
 
@@ -300,7 +300,7 @@ describe('getIssueGovernance', () => {
 
 describe('requestApproval', () => {
   // Ruling: the comment never names the policy, even when the caller can view its page.
-  const TEXT = `Rulebook: Finance approval is needed before Pay refund (${HIDDEN_POLICY_LOWER} v1 §${N_REFUND}). Requested by Lee Lead.`;
+  const TEXT = `${HOST_PREFIX} Finance approval is needed before Pay refund (${HIDDEN_POLICY_LOWER} v1 §${N_REFUND}). Requested by Lee Lead.`;
 
   it("refuses an issue the caller can't view before any store read", async () => {
     const { deps, calls, posts } = await setup({ canViewIssue: false, decisions: BLOCKED });

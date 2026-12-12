@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conditionsWords, needsActionNotice, nowPhrase, requirementWords, ruleParts, ruleSentence, type RuleShape } from '../../src/domain/ruleWords';
+import { HOST_PREFIX, NEUTRAL_POLICY, conditionsWords, needsActionNotice, nowPhrase, requirementWords, ruleParts, ruleSentence, type RuleShape } from '../../src/domain/ruleWords';
 
 const RULE: RuleShape = {
   conditions: [{ fieldId: 'customfield_1', fieldName: 'Amount', op: '>', value: 500 }],
@@ -71,14 +71,14 @@ describe('activation notice wording (Task 14)', () => {
     expect(list).not.toContain(long);
     expect(list).toContain('Gold');
     const short = needsActionNotice(2, 3, rule([amount, plan]));
-    expect(short).toBe(`A Rulebook policy changed to v2 (§3 now ${nowPhrase([amount, plan])}): this request needs Finance approval before Pay refund.`);
+    expect(short).toBe(`${HOST_PREFIX} ${NEUTRAL_POLICY} changed to v2 (§3 now ${nowPhrase([amount, plan])}): this request needs Finance approval before Pay refund.`);
   });
   it('builds the brief\'s sentence from data', () => {
     expect(needsActionNotice(2, 3, rule([amount]))).toBe(
-      'A Rulebook policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund.',
+      '§ Rulebook: A policy changed to v2 (§3 now over $300): this request needs Finance approval before Pay refund.',
     );
     expect(needsActionNotice(4, null, rule([amount], 2))).toBe(
-      'A Rulebook policy changed to v4 (now over $300): this request needs 2 Finance approvals before Pay refund.',
+      '§ Rulebook: A policy changed to v4 (now over $300): this request needs 2 Finance approvals before Pay refund.',
     );
   });
 });
