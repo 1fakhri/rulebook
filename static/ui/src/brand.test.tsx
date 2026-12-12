@@ -6,12 +6,18 @@ import { ProductHeader, SECTION_GLYPH_PATH, SECTION_GLYPH_STROKE, SectionGlyph, 
 
 const icon = readFileSync(fileURLToPath(new URL('../../icons/rulebook.svg', import.meta.url)), 'utf8');
 const manifest = readFileSync(fileURLToPath(new URL('../../../manifest.yml', import.meta.url)), 'utf8');
+const styles = readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8');
+/** ADS's own light theme, as @atlaskit/tokens ships it: the source of the icon's ink. */
+const lightTheme = readFileSync(fileURLToPath(new URL('../node_modules/@atlaskit/tokens/dist/esm/artifacts/themes/atlassian-light.js', import.meta.url)), 'utf8');
+const lightToken = (name: string) => lightTheme.match(new RegExp(`--ds-${name}: (#[0-9A-Fa-f]{6})`))?.[1];
 
 describe('brand layer (design direction, Brand layer)', () => {
   it('the app icon draws the same § as the wordmark glyph, in ADS teal (color.icon.accent.teal, light)', () => {
     expect(icon).toContain(`d="${SECTION_GLYPH_PATH}"`);
     expect(icon).toContain(`stroke-width="${SECTION_GLYPH_STROKE}"`);
-    expect(icon).toContain('stroke="#2898BD"');
+    const teal = lightToken('icon-accent-teal');
+    expect(teal).toMatch(/^#[0-9A-F]{6}$/i);
+    expect(icon).toContain(`stroke="${teal}"`);
     expect(icon).toContain('viewBox="0 0 24 24"');
   });
 
@@ -21,6 +27,11 @@ describe('brand layer (design direction, Brand layer)', () => {
       expect(block, key).toContain('icon: resource:icons;rulebook.svg');
     }
     expect(manifest).toMatch(/- key: icons\r?\n\s+path: static\/icons/);
+  });
+
+  it('the glyph inks with color.icon.accent.teal (brand gate minor 5), as the app icon does', () => {
+    const rule = styles.slice(styles.indexOf('.rb-glyph {'));
+    expect(rule.slice(0, rule.indexOf('}'))).toContain('color: var(--ds-icon-accent-teal);');
   });
 
   it('the glyph inks with currentColor and is hidden from assistive tech', () => {

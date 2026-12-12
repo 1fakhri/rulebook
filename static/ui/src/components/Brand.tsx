@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 /**
  * The brand layer (design direction, "Brand layer", 2026-12-12): one light signature on top of ADS-native chrome.
  * - SectionGlyph: a typographic § drawn as two stroked S-curves. Ink is `currentColor`, so the signature accent
- *   (`color.text.accent.teal`, set in CSS) applies; legible at 16, 24 and 48 px.
+ *   (`color.icon.accent.teal`, set in CSS; the app icon's ink is its light value) applies; legible at 16, 24 and 48 px.
  * - Wordmark: "§ Rulebook", the glyph plus "Rulebook" in the ADS heading font, semibold. Never a page title.
  * - ProductHeader: every full page opens with it: the wordmark, the page context, and the page's own actions.
  * The app icon (static/icons/rulebook.svg, manifest) draws the same path: brand.test.ts keeps them in step.

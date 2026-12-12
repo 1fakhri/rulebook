@@ -2033,12 +2033,13 @@ html[data-color-mode='dark'] .rb-strip {
 
 /* ---------------------------------------------------------------------------------------------------------------
  * Brand layer (design direction, 2026-12-12): the § wordmark and the product header. ADS-native chrome; the only
- * colour is the signature accent on the glyph (color.text.accent.teal). Not a heading: each page keeps its own H1.
+ * colour is the signature accent on the glyph (color.icon.accent.teal, the token the app icon's ink matches; brand gate
+ * minor 5). Not a heading: each page keeps its own H1.
  */
 .rb-glyph {
   display: block;
   flex: none;
-  color: var(--ds-text-accent-teal);
+  color: var(--ds-icon-accent-teal);
 }
 .rb-wordmark {
   display: inline-flex;

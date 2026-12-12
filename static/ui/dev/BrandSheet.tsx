@@ -16,7 +16,7 @@ export function BrandSheet() {
     <main className="rb-editor rb-stack-300" style={{ paddingBottom: 'var(--ds-space-400)' }}>
       <ProductHeader context="Impact preview" actions={<Button>View page</Button>} />
       <section className="rb-stack-100" aria-label="Glyph sizes">
-        <p className={label}>§ glyph, color.text.accent.teal, at 16, 24 and 48 px</p>
+        <p className={label}>§ glyph, color.icon.accent.teal, at 16, 24 and 48 px</p>
         <div style={row}>
           <SectionGlyph size={16} />
           <SectionGlyph size={24} />
