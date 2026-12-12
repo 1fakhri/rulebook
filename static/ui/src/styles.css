@@ -722,6 +722,12 @@ span.rb-stack-075 {
   .rb-home-layout {
     display: block;
   }
+  /* the nav tabs' own rule is the one divider under the header here (brand gate minor 9) */
+  .rb-home .rb-product-header {
+    border-bottom: 0;
+    padding-bottom: 0;
+    margin-bottom: var(--ds-space-150);
+  }
   .rb-nav {
     position: static;
     margin-bottom: var(--ds-space-200);
