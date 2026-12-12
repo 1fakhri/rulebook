@@ -2124,6 +2124,10 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-crumb-sep {
   margin: 0 var(--ds-space-075);
 }
+/* The preview's header spans its content column, not the whole frame (brand gate minor 4) */
+.rb-impact .rb-product-header {
+  max-width: 1280px;
+}
 @media (max-width: 599px) {
   .rb-product-actions {
     margin-left: 0;
