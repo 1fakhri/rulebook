@@ -1047,9 +1047,11 @@ button.rb-pq-chip:hover {
 .rb-rs-token {
   font-weight: var(--ds-font-weight-semibold);
 }
+/* Amounts and numbers in prose: the body font, medium weight, tabular figures; never monospace (taste-1 ruling 6).
+   font.code stays only on the editor's token dropdowns (.rb-tok-pill--num). */
 .rb-rs-token--num {
-  font-family: var(--ds-font-family-code);
-  font-size: 0.9375em;
+  font-weight: var(--ds-font-weight-medium);
+  font-variant-numeric: tabular-nums;
 }
 /* The approval count: body font, tabular figures (design direction, amended for UI gate 2 J-m16) */
 .rb-rs-token--count,

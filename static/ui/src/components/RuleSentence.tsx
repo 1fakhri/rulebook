@@ -39,7 +39,7 @@ export function RuleSentence({ rule, outcome, anyType, renderToken, size = 'body
     const token = renderToken ? (
       renderToken(p, key)
     ) : (
-      // Amounts and field values in font.code; the approval count in the body font with tabular figures (UI gate 2 J-m16)
+      // Amounts in the body font, medium weight, tabular figures (taste-1 ruling 6); the count tabular too (UI gate 2 J-m16)
       <strong className={`rb-rs-token${p.slot.area === 'count' ? ' rb-rs-token--count' : p.numeric ? ' rb-rs-token--num' : ''}`}>{p.text}</strong>
     );
     const next = parts[i + 1];
