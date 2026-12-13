@@ -17,9 +17,11 @@ export type QuoteItem = {
   /** No number to show (a proposed edit's new sentence): an empty chip slot keeps the text aligned. */
   noChip?: boolean;
   text: ReactNode;
-  /** A small line under the text ("1 rule", "Needs a human"). */
+  /** A small line under the text, only when it asks for action ("Needs a human"; taste-3 ruling 5). */
   note?: ReactNode;
   noteTone?: 'warning' | 'subtle';
+  /** A sentence that requires nothing: quiet, dimmed text with no label (taste-3 ruling 5). */
+  dim?: boolean;
   /** Interactive sentence (the editor): a toggle button. */
   onSelect?: () => void;
   selected?: boolean;
@@ -68,7 +70,7 @@ function Line({ item }: { item: QuoteItem }) {
   const body = (
     <>
       {item.noChip ? <span className="rb-pq-chip rb-pq-chip--none" aria-hidden="true" /> : <QuoteChip n={item.n} struck={item.struck} />}
-      <span className="rb-pq-text">
+      <span className={`rb-pq-text${item.dim ? ' rb-pq-text--dim' : ''}`}>
         {item.text}
         {item.note && <span className={`rb-pq-note${item.noteTone ? ` rb-pq-note--${item.noteTone}` : ''}`}>{item.note}</span>}
       </span>
