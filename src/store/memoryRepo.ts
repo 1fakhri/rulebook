@@ -233,6 +233,7 @@ export class MemoryRepo implements Repo {
   async listDecisions(f: DecisionFilter = {}) {
     const out = this.decisions
       .filter((d) => (!f.policyId || d.policyId === f.policyId) && (!f.issueKey || d.issueKey === f.issueKey)
+        && (!f.policyIds || (d.policyId ? f.policyIds.slice(0, MAX_POLICIES_QUERY).includes(d.policyId) : !!f.orNoPolicy))
         && (!f.ruleId || d.ruleId === f.ruleId) && (!f.result || d.result === f.result)
         && (!f.from || d.at >= f.from) && (!f.to || d.at < f.to)
         && (!f.before || d.at < f.before.at || (d.at === f.before.at && d.id < f.before.id)))

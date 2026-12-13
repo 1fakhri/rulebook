@@ -2470,3 +2470,21 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-own-steps {
   margin-top: var(--ds-space-100);
 }
+
+/* ---- Policies home (taste-3 ruling 4): the strip key in its column header, Recent decisions under the table */
+.rb-th-activity {
+  white-space: nowrap;
+}
+.rb-th-activity-label {
+  display: block;
+}
+.rb-legend.rb-legend--header {
+  margin: var(--ds-space-050) 0 0;
+  gap: var(--ds-space-025) var(--ds-space-150);
+  font: var(--ds-font-body-small);
+  font-weight: var(--ds-font-weight-regular);
+  color: var(--ds-text-subtle);
+}
+.rb-recent {
+  margin-top: var(--ds-space-300);
+}

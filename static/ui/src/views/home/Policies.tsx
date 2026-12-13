@@ -12,10 +12,11 @@ import { Enforcement } from '../../components/Enforcement';
 import { ActivityLegend, ActivityStrip, activityTotal } from '../../components/ActivityStrip';
 import { QuoteToRule } from '../../components/QuoteToRule';
 import { enforcementSummary } from '../../enforcementCopy';
-import { plural, shortDate } from '../../format';
+import { decisionRules, plural, shortDate } from '../../format';
+import { DecisionTable } from '../../components/DecisionTable';
 import { AddPolicy } from './AddPolicy';
 import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
-import type { PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
+import type { DecisionView, PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
 import { router } from '@forge/bridge';
 import { SAMPLE_GROUP, SAMPLE_PROJECT } from '../../sampleCopy';
 import { PageGlyph } from '../../components/NativeObjects';
@@ -70,11 +71,13 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
   );
 }
 
-export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
+export function Policies({ host, list, sample, onSeeNotChecked, onSeeDecisions, onTry }: {
   host: Host;
   list: PolicyList;
   sample: SampleStatusResult | null;
   onSeeNotChecked: () => void;
+  /** "See all decisions" under Recent decisions. */
+  onSeeDecisions?: () => void;
   onTry?: () => void;
 }) {
   const focus = list.focus && 'policyId' in list.focus ? list.focus : undefined;
@@ -167,6 +170,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
     );
   }
 
+  const showKey = list.policies.some((p) => p.activity30d && activityTotal(p.activity30d) > 0);
   const rulesInForce = list.policies.reduce((n, p) => n + p.activeRules, 0);
   const inForce = list.policies.filter((p) => p.inForce).length;
   const decided = list.policies.reduce((n, p) => n + p.decisions30d, 0);
@@ -207,7 +211,11 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
               <th scope="col" className="rb-num-col">Rules in force</th>
               <th scope="col">Coverage</th>
               <th scope="col">Last change</th>
-              <th scope="col">Last 30 days</th>
+              <th scope="col" className="rb-th-activity">
+                {/* the strip's key sits in its column header (taste-3 ruling 4); each cell says its counts in words */}
+                <span className="rb-th-activity-label">Last 30 days</span>
+                {showKey && <ActivityLegend inHeader />}
+              </th>
               <th scope="col">Policy page</th>
             </tr>
           </thead>
@@ -316,11 +324,31 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
           </tbody>
         </table>
       </div>
-      {list.policies.some((p) => p.activity30d && activityTotal(p.activity30d) > 0) && <ActivityLegend />}
       {list.activityPartial && (
         <p className="rb-meta">Last 30 days counts the newest decisions only: more were logged than Rulebook reads at once.</p>
       )}
       {list.truncated && <p className="rb-meta">Showing the first 50 policies, by title.</p>}
+      {list.recent && list.recent.length > 0 && <RecentDecisions rows={list.recent} onSeeAll={onSeeDecisions} />}
     </div>
+  );
+}
+
+/** The newest decisions as one-line rows, as in Decisions (taste-3 ruling 4): live signal under the table. */
+function RecentDecisions({ rows, onSeeAll }: { rows: DecisionView[]; onSeeAll?: () => void }) {
+  const rules = useMemo(() => decisionRules(rows), [rows]);
+  return (
+    <section className="rb-recent rb-stack-100" aria-labelledby="rb-recent-title">
+      <div className="rb-spread">
+        <h2 className="rb-section-title" id="rb-recent-title">
+          Recent decisions
+        </h2>
+        {onSeeAll && (
+          <button type="button" className="rb-linkish" onClick={onSeeAll}>
+            See all decisions
+          </button>
+        )}
+      </div>
+      <DecisionTable rows={rows} rules={rules} caption="The newest decisions on requests you can view" />
+    </section>
   );
 }

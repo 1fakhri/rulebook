@@ -154,6 +154,11 @@ export type PolicyList = {
   activitySince?: string;
   /** The activity counts cover only the newest decisions (more were logged than one list reads). */
   activityPartial?: boolean;
+  /**
+   * The newest decisions on requests the caller can view (RECENT_SHOWN at most; taste-3 ruling 4), shaped as the
+   * Decisions view's rows. Absent when they couldn't be read.
+   */
+  recent?: DecisionView[];
   focus?: RuleFocus;
 };
 

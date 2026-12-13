@@ -107,6 +107,12 @@ export type ActivityRow = { issueKey: string; policyId: string; result: Decision
 
 export type DecisionFilter = {
   policyId?: string;
+  /**
+   * Only these policies (and, with `orNoPolicy`, decisions logged before any policy matched): the Policies home's
+   * Recent decisions (taste-3 ruling 4), so hidden policies never use up its rows. An empty list matches no policy.
+   */
+  policyIds?: string[];
+  orNoPolicy?: boolean;
   issueKey?: string;
   ruleId?: string;
   result?: DecisionResult;

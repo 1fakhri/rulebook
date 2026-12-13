@@ -515,3 +515,22 @@ describe('SqlRepo.listActivity (task 16i fix round 1: the lean activity read)', 
     expect(executed.length).toBe(0);
   });
 });
+
+describe('SqlRepo.listDecisions by policies (taste-3 ruling 4: the Policies home\'s recent decisions)', () => {
+  it('IN placeholders for the distinct policies, OR no policy when asked, newest first', async () => {
+    selectRows = [];
+    await new SqlRepo().listDecisions({ policyIds: ['p1', 'p2', 'p1'], orNoPolicy: true, limit: 25 });
+    expect(executed).toHaveLength(1);
+    const { query, params } = executed[0];
+    expect(query).toBe('SELECT * FROM decisions WHERE (policy_id IN (?, ?) OR policy_id IS NULL) ORDER BY at DESC, id DESC LIMIT 25');
+    expect(params).toEqual(['p1', 'p2']);
+  });
+
+  it('no policies: only the no-policy rows when asked, otherwise no statement at all', async () => {
+    selectRows = [];
+    await new SqlRepo().listDecisions({ policyIds: [], orNoPolicy: true, limit: 5 });
+    expect(executed[0].query).toBe('SELECT * FROM decisions WHERE (policy_id IS NULL) ORDER BY at DESC, id DESC LIMIT 5');
+    expect(await new SqlRepo().listDecisions({ policyIds: [] })).toEqual([]);
+    expect(executed).toHaveLength(1);
+  });
+});

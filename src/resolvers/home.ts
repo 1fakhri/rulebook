@@ -444,6 +444,10 @@ export function activityOf(rows: Pick<StoredDecision, 'policyId' | 'result' | 'a
   return out;
 }
 
+/** Recent decisions on the Policies home (taste-3 ruling 4): the newest this many rows are read, this many shown. */
+export const RECENT_READ = 25;
+export const RECENT_SHOWN = 5;
+
 /** The outcomes the activity draws (activityKind): the lean read asks for these only. */
 const ACTIVITY_RESULTS: DecisionResult[] = ['block', 'pass', 'not_checked', 'indeterminate'];
 
@@ -459,23 +463,30 @@ const ACTIVITY_RESULTS: DecisionResult[] = ['block', 'pass', 'not_checked', 'ind
  * issues the caller can't view are never counted. A failed visibility search fails both (the caller fails closed).
  */
 async function recentDecisions(deps: HomeDeps, since: string, visiblePolicyIds: Set<string>) {
-  const [nc, act] = await Promise.allSettled([
+  const [nc, act, newest] = await Promise.allSettled([
     deps.repo.listDecisions({ result: 'not_checked', from: since, limit: 500 }),
     visiblePolicyIds.size
       ? deps.repo.listActivity({ policyIds: [...visiblePolicyIds], results: ACTIVITY_RESULTS, from: since, limit: MAX_DECISIONS_LIMIT })
       : Promise.resolve([]),
+    // the Recent decisions list (taste-3 ruling 4): the newest rows of any policy, any date, as the Decisions view reads them
+    // only the policies the caller can see (and decisions that matched none), so hidden ones never use up its rows
+    deps.repo.listDecisions({ policyIds: [...visiblePolicyIds], orNoPolicy: true, limit: RECENT_READ }),
   ]);
-  for (const r of [nc, act]) {
+  for (const r of [nc, act, newest]) {
     if (r.status === 'rejected') console.warn(`home: a recent-decisions read failed (${r.reason instanceof Error ? r.reason.name : 'UnknownError'})`);
   }
   const notChecked = nc.status === 'fulfilled' ? nc.value.filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId)) : null;
   const recent = act.status === 'fulfilled' ? act.value : null;
   const mine = recent?.filter((d) => visiblePolicyIds.has(d.policyId)) ?? [];
   const activityKeys = keysOf(mine);
-  const keys = [...new Set([...keysOf(notChecked ?? []).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
+  const latest = newest.status === 'fulfilled' ? newest.value : null;
+  // the same ONE visibility pass covers the recent rows: their keys go first, so the cap never drops them
+  const keys = [...new Set([...keysOf(latest ?? []), ...keysOf(notChecked ?? []).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
   const seen = keys.length ? await visibleIn(deps, keys) : new Map<string, IssueTypeInfo | null>();
   const asked = new Set(keys);
   return {
+    seen,
+    latest: latest ? latest.filter((d) => seen.has(d.issueKey)).slice(0, RECENT_SHOWN) : null,
     notChecked30d: notChecked ? new Set(notChecked.filter((d) => seen.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size : null,
     activity: recent ? activityOf(mine.filter((d) => seen.has(d.issueKey)), visiblePolicyIds, since) : null,
     partial: !!recent && (recent.length >= MAX_DECISIONS_LIMIT || activityKeys.some((k) => !asked.has(k))),
@@ -562,6 +573,17 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
     console.warn(`home: recent decisions unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 
+  // Recent decisions (taste-3 ruling 4): the Decisions view's own row shape, page-gated the same way. Never fails the list.
+  let recentRows: DecisionView[] | null = null;
+  if (recent?.latest) {
+    try {
+      recentRows = await decisionViews(deps, recent.latest, policyCiter(deps), recent.seen);
+    } catch (e) {
+      if (isConsentError(e)) throw e;
+      console.warn(`home: recent decisions unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
+    }
+  }
+
   // Rules and shown versions of every listed policy: one set query each, never one per policy (security gate 2 M1(b)).
   const rulesBy = new Map<string, StoredRule[]>();
   const versionsBy = new Map<string, PolicyVersion>();
@@ -608,6 +630,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
     truncated,
     anyPolicies: all.length > 0,
     ...(recent?.activity ? { activitySince: since, ...(recent.partial ? { activityPartial: true } : {}) } : {}),
+    ...(recentRows ? { recent: recentRows } : {}),
     ...(focusRuleId ? { focus: await focusOf(deps, focusRuleId, ids) } : {}),
   };
 }

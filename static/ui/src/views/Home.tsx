@@ -170,6 +170,7 @@ export function Home({ host }: { host: Host }) {
                 list={list}
                 sample={sample}
                 onTry={() => setView('try')}
+                onSeeDecisions={() => setView('decisions')}
                 onSeeNotChecked={() => {
                   setPreset({ result: 'not_checked', from: new Date(Date.now() - 30 * 86_400_000).toISOString() });
                   setView('decisions');

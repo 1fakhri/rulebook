@@ -380,6 +380,14 @@ export class SqlRepo implements Repo {
     const where: string[] = [];
     const params: unknown[] = [];
     if (f.policyId) { where.push('policy_id = ?'); params.push(f.policyId); }
+    if (f.policyIds) {
+      const ids = [...new Set(f.policyIds)].slice(0, MAX_POLICIES_QUERY);
+      const inIds = ids.length ? `policy_id IN (${ids.map(() => '?').join(', ')})` : '';
+      const none = f.orNoPolicy ? 'policy_id IS NULL' : '';
+      if (!inIds && !none) return [];
+      where.push(`(${[inIds, none].filter(Boolean).join(' OR ')})`);
+      params.push(...ids);
+    }
     if (f.issueKey) { where.push('issue_key = ?'); params.push(f.issueKey); }
     if (f.ruleId) { where.push('rule_id = ?'); params.push(f.ruleId); }
     if (f.result) { where.push('result = ?'); params.push(f.result); }

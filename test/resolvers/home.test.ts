@@ -4,7 +4,7 @@ import { splitSentences } from '../../src/domain/sentences';
 import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import {
-  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, outcomeClause, DECISION_PAGE, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
+  ALREADY_REQUESTED_MESSAGE, CANT_COMMENT_MESSAGE, outcomeClause, DECISION_PAGE, RECENT_SHOWN, HIDDEN_POLICY_LOWER, HIDDEN_RULE_MESSAGE, HOME_GENERIC, HomeInputError, NOT_BLOCKED_MESSAGE, RULE_GONE_MESSAGE,
   getIssueGovernance, getPolicyRules, homeResolver, precheckClause, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from '../../src/resolvers/home';
 import { HIDDEN_POLICY } from '../../src/rovo/actions';
@@ -497,6 +497,37 @@ describe('listPolicies', () => {
     expect(out.notChecked30d).toBe(2);
     expect(searches).toHaveLength(1);
     expect(searches[0].sort()).toEqual(['PAY-1', 'PAY-9']);
+  });
+
+  it('taste-3 ruling 4: the newest decisions on visible requests of visible policies, in the same one search, shaped as Decisions rows', async () => {
+    const at = (m: number) => new Date(Date.parse(NOW) - m * 60_000).toISOString();
+    const rows = [
+      decision({ issueKey: 'PAY-7', policyId: HIDDEN.id, ruleId: R2.id, result: 'block', at: at(1), reason: SECRET_REASON }), // hidden policy
+      decision({ issueKey: 'PAY-9', at: at(2) }), // a request the caller can't view
+      ...Array.from({ length: 7 }, (_, i) => decision({ issueKey: `PAY-${10 + i}`, at: at(3 + i), result: i % 2 ? 'pass' : 'block' })),
+      decision({ issueKey: 'PAY-30', policyId: undefined, ruleId: undefined, result: 'not_checked', at: at(4.5), reason: "Couldn't check: PlatformError." }),
+    ];
+    const { deps, searches } = await setup({ decisions: rows, visibleKeys: (k) => k !== 'PAY-9' });
+    const out = await listPolicies({}, CONTEXT, deps);
+    // expected from the inputs: visible policy or none, visible issue, newest first, RECENT_SHOWN of them
+    const want = rows
+      .filter((d) => (!d.policyId || d.policyId === VISIBLE_POLICY.id) && d.issueKey !== 'PAY-9')
+      .sort((a, b) => (a.at < b.at ? 1 : -1))
+      .slice(0, RECENT_SHOWN);
+    expect(out.recent?.map((d) => [d.issueKey, d.result])).toEqual(want.map((d) => [d.issueKey, d.result]));
+    expect(searches).toHaveLength(1); // the one visibility pass of the Policies home
+    expect(searches.flat()).not.toContain('PAY-7');
+    expect(JSON.stringify(out)).not.toContain(SECRET_REASON);
+    expect(out.recent?.[0]).toMatchObject({ cite: { visible: true }, actor: 'Lee Lead' });
+  });
+
+  it('taste-3 ruling 4: a failed recent read leaves the list whole, without recent rows', async () => {
+    const { deps } = await setup({ decisions: [decision({ at: daysAgo(1) })] });
+    const real = deps.repo.listDecisions.bind(deps.repo);
+    deps.repo.listDecisions = async (f) => (f?.policyIds ? Promise.reject(new Error('read failed')) : real(f));
+    const out = await listPolicies({}, CONTEXT, deps);
+    expect(out.recent).toBeUndefined();
+    expect(out.policies).toHaveLength(1);
   });
 
   describe('30-day activity per policy (taste-2 ruling 5)', () => {

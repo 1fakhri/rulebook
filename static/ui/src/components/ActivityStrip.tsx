@@ -77,10 +77,16 @@ export function ActivityStrip({ activity, since }: { activity: PolicyActivity | 
   );
 }
 
-/** The strip's legend, said once under the table. */
-export function ActivityLegend() {
+/**
+ * The strip's legend. In the column header (taste-3 ruling 4) it is decorative: the header stays "Last 30 days" for
+ * screen readers, and every cell says its counts in words.
+ */
+export function ActivityLegend({ inHeader = false }: { inHeader?: boolean }) {
   return (
-    <ul className="rb-legend rb-activity-legend" aria-label="Last 30 days legend">
+    <ul
+      className={`rb-legend rb-activity-legend${inHeader ? ' rb-legend--header' : ''}`}
+      {...(inHeader ? { 'aria-hidden': true } : { 'aria-label': 'Last 30 days legend' })}
+    >
       {ORDER.map((k) => (
         <li key={k} className="rb-legend-item">
           <svg className="rb-legend-glyph" width={MARK_W} height={10} viewBox={`0 0 ${MARK_W} 10`} aria-hidden="true" focusable="false">

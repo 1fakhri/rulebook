@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
-import { Lozenge } from '../../components/Lozenge';
 import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';
 import { RuleSentence } from '../../components/RuleSentence';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, dateTime, decisionRules, resultCounts, shortDate, shortReason, type DecisionRule } from '../../format';
+import { RESULT_CATEGORIES, decisionRules, resultCounts, shortDate, type DecisionRule } from '../../format';
 import { SkeletonLine } from '../../components/Skeleton';
-import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
 import { TableSkeleton } from './TableSkeleton';
-import { IssueKey, Person } from '../../components/NativeObjects';
+import { DecisionTable } from '../../components/DecisionTable';
 
 type Option<T extends string> = { label: string; value: T };
 type Range = 'any' | '1d' | '7d' | '30d' | '90d';
@@ -68,16 +66,6 @@ function RuleLines({ rules, focused }: { rules: DecisionRule[]; focused: string 
         </li>
       ))}
     </ul>
-  );
-}
-
-/** A row's one chip: its rule's § numbers, a button to the rule line above (the only chip in the row, ruling 4). */
-function RowChip({ rule, onShow }: { rule: DecisionRule | undefined; onShow: (r: DecisionRule) => void }) {
-  if (!rule) return null;
-  return (
-    <button type="button" className="rb-pq-chip" aria-label={`${rule.policy} v${rule.version} ${rule.chip}: show its rule`} onClick={() => onShow(rule)}>
-      {rule.chip}
-    </button>
   );
 }
 
@@ -285,53 +273,7 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
         <>
           <RuleLines rules={rules} focused={focusedRule} />
           {/* one line per row: request, outcome, the short reason, the rule's § chip, who and when (taste-1 ruling 1) */}
-          <div className="rb-table-wrap">
-            <table className="rb-table rb-dec-table">
-              <caption className="rb-visually-hidden">Decisions Rulebook logged, newest first</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Request</th>
-                  <th scope="col">Result</th>
-                  <th scope="col">Outcome</th>
-                  <th scope="col">Rule</th>
-                  <th scope="col">Who</th>
-                  <th scope="col">Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((d) => {
-                  const rule = rules.find((r) => r.ids.includes(d.id));
-                  return (
-                    <tr key={d.id}>
-                      <td data-label="Request" className="rb-dec-key">
-                        {/* the issue-type icon beside the key (taste-3 ruling 2) */}
-                        <button type="button" className="rb-linkish" onClick={() => void openIssue(d.issueKey)}>
-                          <IssueKey issueKey={d.issueKey} type={d.issueType} />
-                        </button>
-                      </td>
-                      <td data-label="Result" className="rb-dec-result">
-                        <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
-                      </td>
-                      <td data-label="Outcome" className="rb-dec-reason">
-                        {shortReason(d.reason)}
-                      </td>
-                      <td data-label="Rule" className="rb-dec-chip">
-                        {/* no visible rule (a hidden or unresolved policy): nothing, never "No rule" (16h review minor 2) */}
-                        {rule ? <RowChip rule={rule} onShow={showRule} /> : null}
-                      </td>
-                      {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
-                      <td data-label="Who" className="rb-dec-who">
-                        {d.actor ? <Person name={d.actor} src={d.actorAvatar} /> : <span className="rb-subtlest">Unknown</span>}
-                      </td>
-                      <td data-label="Time" className="rb-dec-time rb-nowrap">
-                        {dateTime(d.at)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DecisionTable rows={rows} rules={rules} onShowRule={showRule} />
           {cursor && moreError && <LoadError error={moreError} what="older decisions" where="Jira" onRetry={() => void loadMore()} />}
           {cursor && !moreError && (
             <div>

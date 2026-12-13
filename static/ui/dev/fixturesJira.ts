@@ -164,7 +164,7 @@ function activity(blocked: number, passed: number, notChecked: number, seed: num
 
 const POLICIES: PolicyList = {
   policies: [
-    { id: POLICY_ID, title: PAGE_TITLE, pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 6 }, lastChange: daysAgo(3), decisions30d: 142, activity30d: activity(12, 128, 2, 7), enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }] },
+    { id: POLICY_ID, title: PAGE_TITLE, pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 2, coverage: { mapped: 2, total: POLICY_SENTENCES.length }, lastChange: daysAgo(3), decisions30d: 142, activity30d: activity(12, 128, 2, 7), enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }] },
     { id: 'vendor-policy', title: 'Vendor payments policy', pageId: '515151', projectKey: 'FIN', version: 1, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 5 }, lastChange: daysAgo(21), decisions30d: 37, activity30d: activity(4, 33, 0, 11) },
     { id: 'travel-policy', title: 'Travel and expenses policy', pageId: '626262', projectKey: 'EXP', version: 1, inForce: false, activeRules: 0, coverage: { mapped: 3, total: 9 }, lastChange: daysAgo(1), decisions30d: 0, activity30d: activity(0, 0, 0, 1) },
   ],
@@ -211,6 +211,8 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
     ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined, rule: undefined } : {}),
   });
 });
+// the Policies home's Recent decisions (taste-3 ruling 4): the newest rows, as listPolicies sends them
+POLICIES.recent = ROWS.slice(0, 5);
 const page = (rows: DecisionView[], nextCursor: string | null = null): Result<DecisionPage> =>
   ok({ decisions: rows, nextCursor, morePages: nextCursor !== null });
 const decisionsBy: Responder = (p) => {
