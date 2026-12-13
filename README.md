@@ -10,7 +10,14 @@ Rulebook is an Atlassian Forge app (Codegeist 2026). It turns a Confluence polic
 - **Audit:** every decision is logged with its rule, version, evidence and actor. It shows in the Jira issue panel and in Rulebook → Decisions.
 - **Try your own:** paste any sentence from your own policy and see the rule it becomes in your project. Rulebook can then put it on a new policy page as a draft.
 
-Judges: see [JUDGES.md](JUDGES.md) for the 2-minute path.
+![The impact preview: what changing $500 to $300 in the policy would have blocked over the last 30 days (sample data)](docs/editor-preview-draft-diff-1440.png)
+
+![Apps → Rulebook → Policies: each policy page, its version, the rules in force and the decisions they made (sample data)](docs/home-policies-1440.png)
+
+## Run it
+1. Install Rulebook on a Jira + Confluence site from the installation link in the Codegeist submission (both products; Rovo is used only for Turn into rules).
+2. In Jira, open **Apps → Rulebook** and choose **Set up the sample** (about 4 minutes). It creates a labelled sample project, group and policy page.
+3. Follow [JUDGES.md](JUDGES.md): turn the page into rules, see Jira refuse a payment, preview a policy edit, stage and publish it, and try your own sentence.
 
 ## Architecture
 
@@ -88,10 +95,4 @@ flowchart LR
 - Privacy: https://github.com/1fakhri/rulebook-support/blob/main/PRIVACY.md
 - Support: https://github.com/1fakhri/rulebook-support
 
-## Develop
-- `npm install` and `cd static/ui && npm install`.
-- `npx vitest run`, `npx tsc -p . --noEmit`, and `cd static/ui && npx tsc -p .`.
-- Build the UI with `cd static/ui && npm run build`. Then run `forge lint` and `forge deploy -e production`.
-- UI states harness: `cd static/ui && npm run dev:harness`. It shows every state from sample fixtures.
-- Screenshots under the strict CSP: `scripts/ui/capture.mjs`. Contrast sweep: `scripts/ui/contrast.mjs`.
-- Manual smoke steps: `scripts/smoke.md`.
+Building or changing Rulebook: see [DEVELOPING.md](DEVELOPING.md).
