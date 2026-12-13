@@ -615,7 +615,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         );
       }
       return (
-        <div className="rb-stage-bar rb-stage-bar--done">
+        <div className="rb-stage-bar">
           <div className="rb-stack-050">
             <StagingStatus staging={stagedView} />
             <p className="rb-meta">

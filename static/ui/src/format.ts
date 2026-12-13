@@ -129,7 +129,7 @@ export function decisionRules(rows: DecisionView[]): DecisionRule[] {
 
 /**
  * A row's short outcome: the lozenge already says "not checked", so a "Not checked: " lead is dropped ("Amount is
- * empty, so Rulebook refused the transition."). The full reason stays in the cell's title.
+ * empty, so Rulebook refused the transition."). The row shows it in full (it wraps).
  */
 export function shortReason(reason: string): string {
   const rest = reason.replace(/^not checked:\s*/i, '');

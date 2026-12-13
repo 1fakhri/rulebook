@@ -310,11 +310,12 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
                       <td data-label="Result" className="rb-dec-result">
                         <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
                       </td>
-                      <td data-label="Outcome" className="rb-dec-reason" title={d.reason}>
+                      <td data-label="Outcome" className="rb-dec-reason">
                         {shortReason(d.reason)}
                       </td>
                       <td data-label="Rule" className="rb-dec-chip">
-                        {rule ? <RowChip rule={rule} onShow={showRule} /> : <span className="rb-subtlest">{d.cite ? '' : 'No rule'}</span>}
+                        {/* no visible rule (a hidden or unresolved policy): nothing, never "No rule" (16h review minor 2) */}
+                        {rule ? <RowChip rule={rule} onShow={showRule} /> : null}
                       </td>
                       {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
                       <td data-label="Who" className="rb-dec-who">

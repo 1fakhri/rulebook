@@ -48,11 +48,11 @@ export function AdminSettings({ host }: { host: Host }) {
   return (
     <div className="rb-home">
       <ProductHeader context="Settings" actions={<Button onClick={openHome}>Open Rulebook</Button>} />
-      <header className="rb-home-header rb-stack-050">
+      {/* no subtitle under the H1 (taste-1 ruling 2; 16h review minor 1): "Open Rulebook" says where the rest is */}
+      <header className="rb-home-header">
         <Heading size="medium" as="h1">
           Site setup
         </Heading>
-        <p className="rb-meta">How Rulebook is set up on this site. Policies, decisions and Try your own are in Apps → Rulebook.</p>
       </header>
       <div className="rb-admin-main">
         {needsAccess ? (
