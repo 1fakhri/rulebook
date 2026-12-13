@@ -13,9 +13,10 @@ import { AuthzError } from '../../src/security/authz';
 import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { OPEN_COUNT, PAST_COUNT, SAMPLE_GROUP, SAMPLE_LABEL, generateSample } from '../../src/sample/data';
-import { POLICY_TITLE } from '../../src/sample/policy';
+import { POLICY_TITLE, policySentences } from '../../src/sample/policy';
+import { splitSentences } from '../../src/domain/sentences';
 import {
-  OTHER_ADMIN, PROJECT_NAME, STEPS, sampleResolver, sampleStart, sampleStatus, sampleStep, setupSample, type SampleDeps, type SampleDetails,
+  OTHER_ADMIN, PROJECT_NAME, SPACE_NAME, STEPS, sampleResolver, sampleStart, sampleStatus, sampleStep, setupSample, type SampleDeps, type SampleDetails,
 } from '../../src/sample/setup';
 import { FakeSite, type Call } from './fakeSite';
 
@@ -68,6 +69,16 @@ describe('sample setup', () => {
     expect(site.screens[0].fields).toContain('labels');
     expect(site.groups).toEqual([{ groupId: expect.any(String), name: SAMPLE_GROUP, members: [JUDGE] }]);
     expect(site.pages).toEqual([expect.objectContaining({ title: POLICY_TITLE, id: out.pageId })]);
+    // realistic names, labelled once per surface owner (taste-3 ruling 1): the space, the project description, the
+    // page's first line (naming what to delete) and the issues' label
+    expect(site.spaces).toEqual([expect.objectContaining({ key: 'RBSAMPLE', name: SPACE_NAME })]);
+    expect(project.description).toMatch(/^Sample refund requests created by Rulebook/);
+    const lines = splitSentences(site.pages[0].body).map((s) => s.text);
+    expect(lines.slice(0, 2)).toEqual([
+      'Sample policy created by Rulebook.',
+      `Delete the ${PROJECT_NAME} project, the ${SPACE_NAME} space and the ${SAMPLE_GROUP} group to remove it.`,
+    ]);
+    expect(lines).toEqual(policySentences({ group: SAMPLE_GROUP, project: PROJECT_NAME, space: SPACE_NAME }).map((s) => s.text));
 
     // 145 issues, all labelled, created as the app; transitions as the judge; self-approval scenarios reported by the judge
     expect(site.issues).toHaveLength(N);

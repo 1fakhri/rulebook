@@ -117,7 +117,7 @@ const STATUS_LOZENGE: Record<TabKind, (r: ReplayRowView) => ReactNode> = {
 };
 
 /**
- * One tab's table (UI gate 2 C-B2, C-M1): THE rule once, the reason the rows share once ("All 12: No Finance (sample)
+ * One tab's table (UI gate 2 C-B2, C-M1): THE rule once, the reason the rows share once ("All 12: No Finance
  * approval found."), then rows of key, date, amount and plan, with a reason only where it differs. 5 rows, then "Show
  * all N". Fixed column widths, the same in every tab.
  */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseSentence, type FieldCatalog, type TransitionCatalog } from '../../src/domain/parseFallback';
 import { splitSentences } from '../../src/domain/sentences';
-import { SAMPLE_GROUP, sampleRule } from '../../src/sample/data';
-import { POLICY_SENTENCES, policyStorage } from '../../src/sample/policy';
+import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SPACE_NAME, sampleRule } from '../../src/sample/data';
+import { MAIN_SENTENCE, POLICY_SENTENCES, policyStorage } from '../../src/sample/policy';
 import { fallbackCandidates } from '../../src/resolvers/editor';
 
 // The sample's own catalog, as the catalogs read it after setup (Request date is a date field: not in the catalog).
@@ -18,14 +18,28 @@ const TRANSITIONS: TransitionCatalog = [
   { id: '31', name: 'Pay refund', toStatusId: '10400' },
   { id: '41', name: 'Reopen', toStatusId: '10023' },
 ];
-const GROUPS = ['jira-admins-site', SAMPLE_GROUP, 'Finance'];
+// a site may hold groups whose names start like the sample's ("Finance 2", "Finance (EU)"): only the exact name matches
+const GROUPS = ['jira-admins-site', SAMPLE_GROUP, `${SAMPLE_GROUP} 2`, `${SAMPLE_GROUP} (EU)`];
 const opts = { groups: GROUPS, projectKey: 'RFS' };
 
 describe('sample policy page', () => {
   const sentences = splitSentences(policyStorage());
 
-  it('splits into exactly the six sentences, in order', () => {
+  it('splits into exactly the page sentences, in order, the sample notice first', () => {
     expect(sentences.map((s) => s.text)).toEqual(POLICY_SENTENCES.map((s) => s.text));
+    expect(sentences[0].text).toBe('Sample policy created by Rulebook.');
+    expect(sentences[1].text).toBe(`Delete the ${SAMPLE_PROJECT_NAME} project, the ${SAMPLE_SPACE_NAME} space and the ${SAMPLE_GROUP} group to remove it.`);
+    expect(sentences[MAIN_SENTENCE].text).toContain('$500');
+  });
+
+  it('the notice names what the setup really created: another group or project name, or no space of its own', () => {
+    const names = { group: `${SAMPLE_GROUP} 2`, project: `${SAMPLE_PROJECT_NAME} 2`, space: null };
+    const texts = splitSentences(policyStorage(names)).map((s) => s.text);
+    expect(texts[1]).toBe(`Delete the ${names.project} project, this page and the ${names.group} group to remove it.`);
+    expect(texts[2]).toContain(`the ${names.project} project.`);
+    expect(texts.filter((t) => t.includes(`${names.group} approval`))).toHaveLength(2);
+    // the department in the judgment sentence is never renamed
+    expect(texts.find((t) => t.includes('billing dispute'))).toContain(', and Finance should use judgment');
   });
 
   it('each sentence maps to a rule or goes to needs-a-human as tagged', () => {
@@ -61,10 +75,12 @@ describe('sample policy page', () => {
     expect(notRules.some((s) => out.needsHuman.some((n) => n.includes(s.text.replace(/\.$/, ''))))).toBe(false);
   });
 
-  it('a group name with parentheses matches word by word, and an ambiguous one goes to a human', () => {
+  it('the group name matches word by word, never a longer name, and an ambiguous one goes to a human', () => {
     const s = sentences.find((x) => x.text.includes('$5,000'))!;
     expect(parseSentence(s, FIELDS, TRANSITIONS, opts).rule?.requirement.group).toBe(SAMPLE_GROUP);
-    const twin = parseSentence(s, FIELDS, TRANSITIONS, { ...opts, groups: [SAMPLE_GROUP, 'finance sample'] });
+    const paren = { ...s, text: s.text.replace(SAMPLE_GROUP, `${SAMPLE_GROUP} (EU)`) };
+    expect(parseSentence(paren, FIELDS, TRANSITIONS, opts).rule?.requirement.group).toBe(`${SAMPLE_GROUP} (EU)`);
+    const twin = parseSentence(s, FIELDS, TRANSITIONS, { ...opts, groups: [SAMPLE_GROUP, SAMPLE_GROUP.toLowerCase()] });
     expect(twin.rule).toBeUndefined();
     expect(twin.needsHuman).toMatch(/more than one group/);
   });

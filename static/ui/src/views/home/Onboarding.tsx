@@ -7,12 +7,13 @@ import { LinesSkeleton } from '../../components/Skeleton';
 import { checkStep } from '../../enforcementCopy';
 import type { Host } from '../../host';
 import type { SampleStatusResult } from '../../types';
+import { SAMPLE_GROUP, SAMPLE_MAIN_N, sampleMainSentence } from '../../sampleCopy';
 
 const SampleSetup = lazy(() => import('../../components/SampleSetup').then((m) => ({ default: m.SampleSetup })));
 
-/** The sample's own §2 and the rule it becomes (the names the sample really creates: UI gate 2 J-m6). */
-const GROUP = 'Finance (sample)';
-const EXAMPLE_SENTENCE = `Refunds over $500 require ${GROUP} approval before payment unless the customer is on an Enterprise plan.`;
+/** The sample's own main sentence and the rule it becomes (the names the sample really creates: UI gate 2 J-m6). */
+const GROUP = SAMPLE_GROUP;
+const EXAMPLE_SENTENCE = sampleMainSentence(GROUP);
 const EXAMPLE_RULE = {
   conditions: [{ fieldId: 'amount', fieldName: 'Amount', op: '>' as const, value: 500 }],
   exceptions: [{ fieldId: 'plan', fieldName: 'Customer plan', op: '=' as const, value: 'Enterprise' }],
@@ -27,7 +28,7 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
     <div className="rb-stack-300">
       <QuoteToRule
         label="Example: a policy sentence and the rule Rulebook makes from it"
-        items={[{ key: 's2', n: 2, text: EXAMPLE_SENTENCE }]}
+        items={[{ key: 'main', n: SAMPLE_MAIN_N, text: EXAMPLE_SENTENCE }]}
         rule={EXAMPLE_RULE}
       />
       <div className="rb-onboarding">

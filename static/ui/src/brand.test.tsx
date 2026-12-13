@@ -105,7 +105,7 @@ describe('brand layer (design direction, Brand layer)', () => {
   });
 
   it('a citation in running text: the policy and version, then one § chip per sentence, read in full by assistive tech', () => {
-    const cite = { policy: 'Sample: Refund & Payments Policy', version: 2, ns: [2, 3] };
+    const cite = { policy: 'Refund & Payments Policy', version: 2, ns: [2, 3] };
     const html = renderToStaticMarkup(<CiteLine {...cite} />);
     const chips = html.match(/<span class="rb-pq-chip" aria-hidden="true">§\d+<\/span>/g) ?? [];
     expect(chips).toHaveLength(cite.ns.length);

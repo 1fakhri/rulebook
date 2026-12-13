@@ -7,7 +7,8 @@ import type {
   SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions,
 } from '../src/types';
 import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fixtures';
-import { SAMPLE_GROUP, SAMPLE_SEED, generateSample } from '../../../src/sample/data';
+import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample } from '../../../src/sample/data';
+import { POLICY_SENTENCES } from '../../../src/sample/policy';
 import { policyTitle } from '../../../src/domain/trySentence';
 
 /** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
@@ -17,11 +18,14 @@ const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 
-// The sample's own names and sentences (UI gate 2 J-m6): Refunds (sample), Finance (sample), the page's §2 and §3.
+// The sample's own names and sentences (UI gate 2 J-m6; taste-3 ruling 1): Refunds, Finance, and the page's $500 and
+// $5,000 sentences at their real numbers (after the sample notice and the page description).
 const G = SAMPLE_GROUP;
-const PROJECT_NAME = 'Refunds (sample)';
-const SENTENCE_2 = `Refunds over $500 require ${G} approval before payment unless the customer is on an Enterprise plan.`;
-const SENTENCE_3 = `Refunds over $5,000 require two ${G} approvals before payment.`;
+const PROJECT_NAME = SAMPLE_PROJECT_NAME;
+const N_MAIN = POLICY_SENTENCES.findIndex((s) => s.text.includes('$500')) + 1;
+const N_BIG = POLICY_SENTENCES.findIndex((s) => s.text.includes('$5,000')) + 1;
+const SENTENCE_MAIN = POLICY_SENTENCES[N_MAIN - 1].text;
+const SENTENCE_BIG = POLICY_SENTENCES[N_BIG - 1].text;
 const AMOUNT = { fieldId: 'customfield_10050', fieldName: 'Amount', op: '>' as const };
 const words = (value: number, group = G, transitionName = 'Pay refund', o: Partial<RuleWordsView> = {}): RuleWordsView => ({
   conditions: [{ ...AMOUNT, value }],
@@ -35,7 +39,7 @@ const POLICY_ID = 'sample-policy';
 
 const cite = (n: number, visible = true): CitationView => {
   const ns = [n];
-  const text = (k: number) => (k === 2 ? SENTENCE_2 : SENTENCE_3);
+  const text = (k: number) => (k === N_MAIN ? SENTENCE_MAIN : SENTENCE_BIG);
   return {
     policyId: POLICY_ID,
     policy: visible ? PAGE_TITLE : 'A Rulebook policy',
@@ -53,8 +57,8 @@ const WOULD_PASS = { verdict: 'pass' as const, text: `would pass: ${G} approval 
 const WOULD_BLOCK = { verdict: 'block' as const, text: `would be blocked: no ${G} approval yet` };
 const governed = (visible = true, precheck: GovernedRuleView['precheck'] = WOULD_PASS): GovernedRuleView[] => [
   visible
-    ? { ruleId: 'r-refund-500-v2', cite: cite(2, visible), transitionName: 'Pay refund', group: G, minCount: 1, rule: RULE_500, precheck }
-    : { ruleId: 'r-refund-500-v2', cite: cite(2, visible), minCount: 1 },
+    ? { ruleId: 'r-refund-500-v2', cite: cite(N_MAIN, visible), transitionName: 'Pay refund', group: G, minCount: 1, rule: RULE_500, precheck }
+    : { ruleId: 'r-refund-500-v2', cite: cite(N_MAIN, visible), minCount: 1 },
 ];
 
 const FIELDS = [
@@ -67,7 +71,7 @@ function decision(over: Partial<DecisionView> & Pick<DecisionView, 'id' | 'at' |
     issueKey: 'RFS-142',
     reason: '',
     ruleId: 'r-refund-500-v2',
-    cite: cite(2),
+    cite: cite(N_MAIN),
     transitionName: 'Pay refund',
     group: G,
     rule: RULE_500,
@@ -123,7 +127,7 @@ const HIDDEN_PANEL = panel({
   lastCheck: {
     ...blockedCheck,
     decisions: blockedCheck.decisions.map((d) => ({
-      ...d, cite: cite(2, false), reason: 'Blocked by a Rulebook policy (v2 §2).', transitionName: undefined, group: undefined, rule: undefined,
+      ...d, cite: cite(N_MAIN, false), reason: `Blocked by a Rulebook policy (v2 §${N_MAIN}).`, transitionName: undefined, group: undefined, rule: undefined,
       fieldValues: FIELDS.map((f) => ({ ...f, name: f.id })),
     })),
   },
@@ -171,10 +175,10 @@ const NO_POLICIES: PolicyList = { policies: [], notChecked30d: 0, truncated: fal
 const RULES: PolicyRules = {
   policyId: POLICY_ID,
   rules: [
-    { id: 'r-refund-500-v2', version: 2, n: 2, sentence: SENTENCE_2, ns: [2], sentences: [SENTENCE_2], rule: RULE_500 },
+    { id: 'r-refund-500-v2', version: 2, n: N_MAIN, sentence: SENTENCE_MAIN, ns: [N_MAIN], sentences: [SENTENCE_MAIN], rule: RULE_500 },
     {
-      id: 'r-refund-5000-v2', version: 2, n: 3, sentence: SENTENCE_3, ns: [3],
-      sentences: [SENTENCE_3], rule: words(5000, G, 'Pay refund', { requirement: { group: G, minCount: 2 } }),
+      id: 'r-refund-5000-v2', version: 2, n: N_BIG, sentence: SENTENCE_BIG, ns: [N_BIG],
+      sentences: [SENTENCE_BIG], rule: words(5000, G, 'Pay refund', { requirement: { group: G, minCount: 2 } }),
     },
   ],
 };
@@ -218,14 +222,14 @@ export const SAMPLE_RUNNING_PROGRESS = {
   done: 85, total: 301, label: 'Creating sample requests (75 of 145)', step: 11, steps: 13, part: { done: 75, total: 145 },
 };
 const SAMPLE_RUNNING = {
-  setupId: 's1', status: 'running', projectKey: 'RFS', group: 'Finance (sample)',
+  setupId: 's1', status: 'running', projectKey: 'RFS', group: G,
   // The live case of Task 16d, as the server's progressOf reports it (test: src/sampleProgress.test.ts).
   progress: SAMPLE_RUNNING_PROGRESS,
 } as const;
 const SAMPLE_READY: SampleStatusResult = {
   state: 'ready',
   view: {
-    setupId: 's1', status: 'done', projectKey: 'RFS', group: 'Finance (sample)', progress: { done: 10, total: 10, label: 'Done' },
+    setupId: 's1', status: 'done', projectKey: 'RFS', group: G, progress: { done: 10, total: 10, label: 'Done' },
     links: { project: '/jira/software/projects/RFS', page: '/wiki/spaces/RBSAMPLE/pages/424242' },
     // from the real generator, as the setup computes them
     counts: generateSample(SAMPLE_SEED, new Date().toISOString().slice(0, 10)).counts,
@@ -264,7 +268,7 @@ const TRY_TRANSITIONS: TryTransitions = {
   transitions: [{ id: '31', name: 'Pay refund' }, { id: '21', name: 'Approve refund' }, { id: '41', name: 'Close request' }],
 };
 const TRY_SPACES: TrySpaces = {
-  spaces: [{ id: '200', key: 'RBSAMPLE', name: 'Rulebook sample' }, { id: '300', key: 'OPS', name: 'Operations' }],
+  spaces: [{ id: '200', key: 'RBSAMPLE', name: SAMPLE_SPACE_NAME }, { id: '300', key: 'OPS', name: 'Operations' }],
   defaultSpaceId: '200',
 };
 const TRANSITION_NAMES: Record<string, string> = { '31': 'Pay refund', '21': 'Approve refund', '41': 'Close request' };
@@ -334,22 +338,22 @@ export const JIRA_SCENARIOS: Scenario[] = [
   // ---------------- issue panel
   { ...base, view: 'panel', name: 'loading', title: 'Loading', note: 'Skeleton while the governance loads.', extension: issuePanel, responses: { getIssueGovernance: 'pending' } },
   {
-    ...base, view: 'panel', name: 'governed-pass', title: 'Governed, passed', note: 'Governed by Refund policy v2 · §2; last decision Passed with the Finance approval and field values.',
+    ...base, view: 'panel', name: 'governed-pass', title: 'Governed, passed', note: `Governed by Refund policy v2 · §${N_MAIN}; last decision Passed with the Finance approval and field values.`,
     extension: issuePanel, responses: { getIssueGovernance: ok(panel()) },
   },
   {
     ...base, view: 'panel', name: 'governed-block', title: 'Governed, blocked', note: 'Blocked: the approver is not in Finance. Primary "Request Finance approval".',
-    extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: ok({ posted: true, message: 'Asked for Finance (sample) approval in a comment on RFS-142.' }) },
+    extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: ok({ posted: true, message: `Asked for ${G} approval in a comment on RFS-142.` }) },
   },
   {
     ...base, view: 'panel', name: 'requested', title: 'Approval requested', note: 'After "Request Finance approval": host Flag (bottom-left in Jira) and the inline confirmation.',
-    extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: ok({ posted: true, message: 'Asked for Finance (sample) approval in a comment on RFS-142.' }) },
-    after: (root) => click(root, 'Request Finance (sample) approval'),
+    extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: ok({ posted: true, message: `Asked for ${G} approval in a comment on RFS-142.` }) },
+    after: (root) => click(root, `Request ${G} approval`),
   },
   {
     ...base, view: 'panel', name: 'request-refused', title: 'Request refused (repeat)', note: 'A second request within 10 minutes is refused plainly.',
     extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: { ok: false, error: 'Approval was already requested on this request in the last 10 minutes.' } },
-    after: (root) => click(root, 'Request Finance (sample) approval'),
+    after: (root) => click(root, `Request ${G} approval`),
   },
   {
     ...base, view: 'panel', name: 'hidden-policy', title: 'Policy page not visible', note: "The caller can't view the policy page: no title, no sentence, neutral reason.",

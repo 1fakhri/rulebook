@@ -22,7 +22,14 @@ export const SAMPLE_SEED = 20261288;
 export const PAST_COUNT = 140;
 export const OPEN_COUNT = 5;
 export const WINDOW_DAYS = 30;
-export const SAMPLE_GROUP = 'Finance (sample)';
+/**
+ * Realistic names (taste-3 ruling 1, reversing taste-2 ruling 7): the sample is labelled once per surface owner instead
+ * (the page's first line, the project description, the `rulebook-sample` issue label and Rulebook's own setup copy).
+ * A name someone else holds is never adopted: setup makes "Finance 2"... instead (src/sample/setup.ts).
+ */
+export const SAMPLE_GROUP = 'Finance';
+export const SAMPLE_PROJECT_NAME = 'Refunds';
+export const SAMPLE_SPACE_NAME = 'Finance policies';
 export const SAMPLE_LABEL = 'rulebook-sample';
 export const PLANS = ['Free', 'Pro', 'Enterprise'] as const;
 export type Plan = (typeof PLANS)[number];
@@ -193,7 +200,7 @@ const TO: Record<Step, string> = { approve: STATUS.approved, withdraw: STATUS.re
 export const JUDGE = 'judge';
 const APP_USER = 'rulebook-app';
 
-/** The sample policy's main rule at a threshold: Amount over N needs one Finance (sample) approval before Pay refund, unless Enterprise. */
+/** The sample policy's main rule at a threshold: Amount over N needs one Finance approval before Pay refund, unless Enterprise. */
 export function sampleRule(
   threshold: number,
   ids: { amount: string; plan: string; toStatusId: string; transitionId: string } = {

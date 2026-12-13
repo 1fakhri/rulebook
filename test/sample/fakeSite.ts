@@ -28,7 +28,7 @@ export class FakeSite {
   contexts: { fieldId: string; id: string; description: string; isGlobalContext: boolean; options: string[] }[] = [];
   screens: { id: string; name: string; fields: string[] }[] = [];
   groups: { groupId: string; name: string; members: string[] }[] = [];
-  spaces: { id: string; key: string; homepageId: string; description: string }[] = [];
+  spaces: { id: string; key: string; homepageId: string; description: string; name?: string }[] = [];
   pages: { id: string; spaceId: string; title: string; body: string; props: Record<string, unknown>; authorId?: string; createdAt?: string }[] = [];
   /** JQL search lags behind writes (eventual consistency): it returns nothing. */
   searchLags = false;
@@ -187,7 +187,7 @@ export class FakeSite {
     if ((m = /^GET \/rest\/api\/3\/project\/([^/]+)$/.exec(M))) {
       const pr = this.projects.find((x) => x.key === m![1] || x.id === m![1]);
       if (!pr || (c.as === 'user' && this.hiddenFromUser.has(pr.id))) return res(404);
-      return res(200, { id: pr.id, key: pr.key, description: pr.description, issueTypes: [{ id: '10002', name: 'Task' }, { id: '10003', name: 'Sub-task', subtask: true }] });
+      return res(200, { id: pr.id, key: pr.key, name: pr.name, description: pr.description, issueTypes: [{ id: '10002', name: 'Task' }, { id: '10003', name: 'Sub-task', subtask: true }] });
     }
     if (M === 'GET /rest/api/3/issuetypescreenscheme/project') return res(200, { values: [{ issueTypeScreenScheme: { id: `its-${q('projectId')}` } }] });
     if (M === 'GET /rest/api/3/issuetypescreenscheme/mapping') return res(200, { values: [{ screenSchemeId: q('issueTypeScreenSchemeId').replace('its-', 'ss-') }] });
@@ -283,7 +283,7 @@ export class FakeSite {
     }
     if (M === 'POST /wiki/api/v2/spaces') {
       if (!this.canCreateSpace) return res(403);
-      const s = { id: this.id(), key: b.key, homepageId: this.id(), description: b.description.value };
+      const s = { id: this.id(), key: b.key, name: b.name, homepageId: this.id(), description: b.description.value };
       this.spaces.push(s);
       return res(200, s);
     }

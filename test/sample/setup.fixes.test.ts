@@ -15,14 +15,14 @@ import { AuthzError } from '../../src/security/authz';
 import { LimitError } from '../../src/security/limits';
 import { OPEN_COUNT, PAST_COUNT, SAMPLE_GROUP, generateSample } from '../../src/sample/data';
 import { POLICY_TITLE } from '../../src/sample/policy';
-import { PAGE_PROPERTY, sampleStart, sampleStatus, sampleStep, setupSample, type SampleDetails } from '../../src/sample/setup';
+import { PAGE_PROPERTY, PROJECT_NAME, sampleStart, sampleStatus, sampleStep, setupSample, type SampleDetails } from '../../src/sample/setup';
 import { JUDGE, ctx, harness } from './harness';
 
 const N = PAST_COUNT + OPEN_COUNT;
 const details = async (h: ReturnType<typeof harness>, key: string) => (await h.repo.getSample(key))!.details as SampleDetails;
 
 describe('sample setup, fix round 1', () => {
-  it('a foreign "Finance (sample)" is never adopted: a new group, named on the page and in the counts', async () => {
+  it('a foreign "Finance" is never adopted: a new group, named on the page and in the counts', async () => {
     const h = harness();
     h.site.groups.push({ groupId: 'foreign-1', name: SAMPLE_GROUP, members: ['someone'] });
     const out = await setupSample(ctx(), h.deps);
@@ -127,6 +127,8 @@ describe('sample setup, fix round 1', () => {
     const out = await setupSample(ctx(), h.deps);
     expect(out.pageId).not.toBe('555');
     expect(h.site.pages.find((p) => p.id === out.pageId)?.title).toBe(`${POLICY_TITLE} (RFS)`);
+    // a space the setup didn't create is never named for deletion: the notice says "this page"
+    expect(h.site.pages.find((p) => p.id === out.pageId)?.body).toContain(`Delete the ${PROJECT_NAME} project, this page and the ${SAMPLE_GROUP} group to remove it.`);
     expect(h.site.pages.find((p) => p.id === '555')).toMatchObject({ body: 'their own policy', props: {} });
     expect(await h.repo.getPolicyByPage('555')).toBeNull();
   });

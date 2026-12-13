@@ -243,9 +243,11 @@ describe('getPolicyState', () => {
     const body = policyStorage('Finance');
     const page = splitSentences(body);
     const t = setup({ body });
-    // what Rovo sent for the sample page: §1 and §5 as not_requirement, §4 as judgment; §6 nothing
-    const items = [[0, 'not_requirement'], [3, 'judgment'], [4, 'not_requirement']].map(([i, reason]) => ({
-      sentenceId: page[i as number].id, quote: page[i as number].text, reason,
+    // what Rovo sent for the sample page: the page description and the self-approval sentence as not_requirement, the
+    // billing-dispute sentence as judgment; the notice and the last sentence nothing
+    const at = (part: string) => page.findIndex((x) => x.text.includes(part));
+    const items = ([[at('This page is'), 'not_requirement'], [at('billing dispute'), 'judgment'], [at('does not count'), 'not_requirement']] as const).map(([i, reason]) => ({
+      sentenceId: page[i].id, quote: page[i].text, reason,
     }));
     const saved = await t.seed([], PAGE_ID, items);
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
@@ -259,12 +261,17 @@ describe('getPolicyState', () => {
     const want = page.map((x) =>
       statesSelfApproval(x.text) ? 'built_in' : flagged.has(x.id) ? undefined : coded.has(x.id) || !NORMATIVE.test(x.text) ? 'not_requirement' : undefined);
     expect(s.sentences.map((x) => x.role)).toEqual(want);
-    // the sample's shape: §1 and §6 aren't requirements, §5 is built in, §4 needs a human, §2 and §3 are rules to write
-    expect(want).toEqual(['not_requirement', undefined, undefined, undefined, 'built_in', 'not_requirement']);
+    // the sample's shape: the notice, the description and the last sentence aren't requirements, the self-approval
+    // sentence is built in, the dispute sentence needs a human, the $500 and $5,000 sentences are rules to write
+    const shape = page.map((x) =>
+      x.text.includes('does not count') ? 'built_in' : x.text.includes('billing dispute') || /\$5?,?\d00/.test(x.text) ? undefined : 'not_requirement');
+    expect(want).toEqual(shape);
+    expect(want.filter((r) => r === undefined)).toHaveLength(3);
 
-    // the save summary says the same: 1 item needs a human, §5 is built in
+    // the save summary says the same: 1 item needs a human, the self-approval sentence is built in
+    const builtIn = `§${at('does not count') + 1}`;
     expect(saved.needsHuman).toEqual(s.needsHuman);
-    expect(saved.message).toContain(`; ${human.length} item needs a human; §5 is built in (${ALWAYS_ENFORCED_SELF_APPROVAL.replace('Always enforced: ', '')})`);
+    expect(saved.message).toContain(`; ${human.length} item needs a human; ${builtIn} is built in (${ALWAYS_ENFORCED_SELF_APPROVAL.replace('Always enforced: ', '')})`);
   });
 
   it('review fix round 1: a self-approval sentence that also requires something stays with a human, in the editor and the summary', async () => {

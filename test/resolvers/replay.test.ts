@@ -360,7 +360,8 @@ describe('planReplayRules (R2)', () => {
   });
 
   it('a removed sentence drops its rules; an added requirement that does not parse is listed, other added text is not', () => {
-    const without = PUBLISHED.replace(SENTENCES[2].text.replace(/&/g, '&amp;'), '');
+    // the $5,000 sentence (the page's second rule) is removed
+    const without = PUBLISHED.replace(SENTENCES.find((x) => x.text.includes('$5,000'))!.text.replace(/&/g, '&amp;'), '');
     const out = plan(`${without}<p>Refunds must be logged in the ledger.</p><p>Our office is in Lisbon.</p>`);
     expect(out.newRules.map((r) => r.id)).toEqual(['active-1']);
     expect(out.sentences).toEqual(expect.arrayContaining([

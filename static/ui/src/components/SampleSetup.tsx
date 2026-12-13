@@ -6,6 +6,7 @@ import { router } from '@forge/bridge';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
 import { setupProgress } from '../sampleProgress';
+import { SAMPLE_GROUP, SAMPLE_PAGE_TITLE, SAMPLE_PROJECT, SAMPLE_REQUESTS, SAMPLE_SPACE } from '../sampleCopy';
 import type { SampleStatusResult, SampleView } from '../types';
 
 /**
@@ -113,7 +114,7 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
         )}
         <p className="rb-p">
           {status.state === 'ready'
-            ? 'A sample is set up on this site: look for the Refunds (sample) project and the "Sample: Refund & Payments Policy" page.'
+            ? `A sample is set up on this site: look for the ${SAMPLE_PROJECT} project and the “${SAMPLE_PAGE_TITLE}” page in ${SAMPLE_SPACE}.`
             : 'Only a Jira admin can create the sample. Ask your admin, or try one sentence of your own.'}
         </p>
         {onTry && (
@@ -129,7 +130,7 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
   const shown = p ? setupProgress(p, running) : null;
   const done = view?.status === 'done';
   const resumable = view?.status === 'running';
-  const group = view?.group ?? 'Finance (sample)';
+  const group = view?.group ?? SAMPLE_GROUP;
 
   return (
     <section className={`${embedded ? '' : 'rb-sample '}rb-stack-200`} aria-label="Sample data">
@@ -140,8 +141,8 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
       )}
       {!done && !(p && (running || resumable)) && (
         <p className="rb-p">
-          Creates a Refunds (sample) project with 145 labelled refund requests and their approval history, a policy page in
-          Confluence, and the {group} group with you in it. Takes about four minutes.
+          Creates sample data: the {SAMPLE_PROJECT} project with {SAMPLE_REQUESTS} labelled refund requests and their approval history, a
+          policy page in the {SAMPLE_SPACE} space, and the {group} group with you in it. Takes about four minutes.
         </p>
       )}
       {done && view?.counts && (

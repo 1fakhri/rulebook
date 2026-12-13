@@ -4,7 +4,9 @@ import { PlatformError, type As, type Method, type Product, type RawRes, type Ro
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LIMITS, LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type Repo, type SampleSetup } from '../store/repo';
-import { PLANS, SAMPLE_GROUP, SAMPLE_LABEL, SAMPLE_SEED, generateSample, type SampleCounts, type SampleRequest, type Step } from './data';
+import {
+  PLANS, SAMPLE_GROUP, SAMPLE_LABEL, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample, type SampleCounts, type SampleRequest, type Step,
+} from './data';
 import { POLICY_TITLE, policyStorage } from './policy';
 import type { SampleProgress, SampleStatus, SampleStatusResult, SampleView } from './types';
 
@@ -24,11 +26,12 @@ import type { SampleProgress, SampleStatus, SampleStatusResult, SampleView } fro
  *
  * Ownership (security-recipes section 5): objects are found again only through the recorded ids or a marker with
  * this setup's id in their description; a project key in use by anything else is never adopted (RFS2, RFS3... are
- * tried at the start). The group "Finance (sample)" is reused when it exists (the rules name it).
+ * tried at the start). The group "Finance" is reused only when an earlier setup of this installation created it;
+ * otherwise "Finance 2"... (the rules name it).
  */
 
-export const PROJECT_NAME = 'Refunds (sample)';
-export const SPACE_NAME = 'Rulebook sample';
+export const PROJECT_NAME = SAMPLE_PROJECT_NAME;
+export const SPACE_NAME = SAMPLE_SPACE_NAME;
 export const KEY_BASE = 'RFS';
 export const SPACE_KEY_BASE = 'RBSAMPLE';
 export const ISSUE_BATCH = 25;
@@ -78,7 +81,9 @@ export type Created = {
   screens?: string[];
   adminRole?: 'added' | 'already' | 'none';
   groupId?: string;
-  /** The approvers' group's name ("Finance (sample)", or "Finance (sample) 2"... when that name is someone else's). */
+  /** The project's name as Jira holds it (the page's sample notice names it). */
+  projectName?: string;
+  /** The approvers' group's name ("Finance", or "Finance 2"... when that name is someone else's). */
   groupName?: string;
   /** True when a sample setup of this installation created the group (the only way an existing group is reused). */
   groupCreated?: boolean;
@@ -353,7 +358,7 @@ async function stepScheme(c: Ctx): Promise<boolean> {
 export const KEY_TAKEN = (key: string) => `The project key ${key} was taken meanwhile, so the setup stopped.`;
 
 async function adoptProject(c: Ctx, idOrKey: string): Promise<void> {
-  const p = await jira<{ id?: string | number; issueTypes?: { id?: string; name?: string; subtask?: boolean }[] }>(
+  const p = await jira<{ id?: string | number; name?: string; issueTypes?: { id?: string; name?: string; subtask?: boolean }[] }>(
     c, 'GET', route`/rest/api/3/project/${idOrKey}`, 'getProject',
   );
   const types = (p.issueTypes ?? []).filter((t) => !t.subtask && t.id);
@@ -361,6 +366,7 @@ async function adoptProject(c: Ctx, idOrKey: string): Promise<void> {
   if (p.id === undefined || !task?.id) throw new PlatformError(0, 'getProject');
   c.d.created.projectId = String(p.id);
   c.d.created.issueTypeId = task.id;
+  if (typeof p.name === 'string' && p.name.trim()) c.d.created.projectName = p.name.trim().slice(0, 80);
 }
 
 async function stepProject(c: Ctx): Promise<boolean> {
@@ -391,7 +397,8 @@ async function stepProject(c: Ctx): Promise<boolean> {
     projectTemplateKey: TEMPLATE,
     leadAccountId: c.caller.accountId,
     assigneeType: 'UNASSIGNED',
-    description: `Sample refund requests for trying Rulebook. You can delete this project when you are done. ${c.marker}`,
+    // The project's sample note (taste-3 ruling 1: labelled once per surface owner).
+    description: `Sample refund requests created by Rulebook for trying it. You can delete this project when you are done. ${c.marker}`,
   });
   if (created.id === undefined) throw new PlatformError(0, 'createProject');
   await adoptProject(c, String(created.id));
@@ -515,7 +522,7 @@ function warn(c: Ctx, message: string): void {
 
 /**
  * The approvers' group. An existing group is reused only when a sample setup of this installation recorded that it
- * created it (carried into this plan). A name someone else holds is never adopted: "Finance (sample) 2", ... instead.
+ * created it (carried into this plan). A name someone else holds is never adopted: "Finance 2", ... instead.
  */
 async function stepGroup(c: Ctx): Promise<boolean> {
   const cr = c.d.created;
@@ -571,7 +578,7 @@ async function chooseSpace(c: Ctx): Promise<void> {
       return;
     }
     const res = await c.deps.call('user', 'confluence', 'POST', route`/wiki/api/v2/spaces`, {
-      name: SPACE_NAME, key, description: { value: `Sample policy for trying Rulebook. ${c.marker}`, representation: 'plain' },
+      name: SPACE_NAME, key, description: { value: `Sample policy created by Rulebook for trying it. ${c.marker}`, representation: 'plain' },
     });
     if (res.ok) {
       const sp = await readJson<Space>(res);
@@ -644,7 +651,8 @@ async function stepPage(c: Ctx): Promise<boolean> {
         status: 'current',
         title,
         ...(cr.spaceHomepageId ? { parentId: cr.spaceHomepageId } : {}),
-        body: { representation: 'storage', value: policyStorage(group) },
+        // The first line is the sample notice, naming what this setup created (the space only when it made it).
+        body: { representation: 'storage', value: policyStorage({ group, project: cr.projectName ?? PROJECT_NAME, space: cr.spaceCreated ? SPACE_NAME : null }) },
       });
       if (!p.id) throw new PlatformError(0, 'createPage');
       cr.pageId = p.id;

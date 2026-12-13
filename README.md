@@ -16,7 +16,7 @@ Rulebook is an Atlassian Forge app (Codegeist 2026). It turns a Confluence polic
 
 ## Run it
 1. Install Rulebook on a Jira + Confluence site from the installation link in the Codegeist submission (both products; Rovo is used only for Turn into rules).
-2. In Jira, open **Apps → Rulebook** and choose **Set up the sample** (about 4 minutes). It creates a labelled sample project, group and policy page.
+2. In Jira, open **Apps → Rulebook** and choose **Set up the sample** (about 4 minutes). It creates the sample project Refunds, the group Finance and the page Refund & Payments Policy, each labelled as sample data.
 3. Follow [JUDGES.md](JUDGES.md): turn the page into rules, see Jira refuse a payment, preview a policy edit, stage and publish it, and try your own sentence.
 
 ## Architecture

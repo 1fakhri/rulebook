@@ -204,7 +204,7 @@ export function parseSentence(
     minCount = c2;
   }
   if (['the', 'a', 'an'].includes(phrase[0])) phrase = phrase.slice(1);
-  // Group names compare word by word, so "Finance (sample)" matches the sentence's "Finance (sample)".
+  // Group names compare word by word, so "Finance (EU)" matches the sentence's "Finance (EU)".
   const groupText = phrase.join(' ');
   const groupHits = (opts.groups ?? []).filter((g) => words(g).join(' ') === groupText);
   if (groupHits.length > 1) return human(`"${am[1].trim()}" matches more than one group (${groupHits.join(', ')})`);

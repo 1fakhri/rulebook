@@ -56,7 +56,7 @@ describe('wordDiff', () => {
 });
 
 describe('the panel policy link (brand gate minor 7)', () => {
-  const cite = { visible: true, policy: 'Sample: Refund & Payments Policy', version: 2, n: 2, ns: [2, 3] };
+  const cite = { visible: true, policy: 'Refund & Payments Policy', version: 2, n: 2, ns: [2, 3] };
   it('drops the section numbers when the § chips carry them', () => {
     expect(policyCiteLabel(cite, true)).toBe(`${cite.policy} v${cite.version}`);
     expect(policyCiteLabel(cite, true)).not.toContain('§');

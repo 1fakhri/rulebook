@@ -1,12 +1,14 @@
 /**
- * DEV HARNESS ONLY. SAMPLE DATA: the sample Rulebook itself sets up (project "Refunds (sample)" RFS, group "Finance
- * (sample)", transition "Pay refund", page "Sample: Refund & Payments Policy"), so every state tells the live demo's
+ * DEV HARNESS ONLY. SAMPLE DATA: the sample Rulebook itself sets up (project "Refunds" RFS, group "Finance",
+ * transition "Pay refund", page "Refund & Payments Policy"), so every state tells the live demo's
  * one story (UI gate 2 C-B1b, J-m6): v1 ($500) in force, the page edited to $300, previewed and staged as v2. The
  * figures come from the real generator and evaluator (fixturesPreview.ts). None of it is a real customer or record.
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView, StagingView } from '../src/types';
 import * as P from './fixturesPreview';
 import { codeForParserReason, needsHumanItem, splitNeedsHuman } from '../../../src/domain/needsHuman';
+import { POLICY_TITLE, policySentences } from '../../../src/sample/policy';
+import { SAMPLE_PROJECT_NAME } from '../../../src/sample/data';
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
@@ -31,17 +33,17 @@ const NOW = Date.now();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 
 const GROUP = P.GROUP;
-export const PAGE_TITLE = 'Sample: Refund & Payments Policy';
-/** The sample page's sentences (src/sample/policy.ts), word for word. */
-const TEXT = [
-  'This page is the refund policy for customers of the Refunds (sample) project.',
-  `Refunds over $500 require ${GROUP} approval before payment unless the customer is on an Enterprise plan.`,
-  `Refunds over $5,000 require two ${GROUP} approvals before payment.`,
-  `Refunds for customers in a billing dispute need extra care, and Finance should use judgment before paying them.`,
-  'An approval by the person who requested the refund does not count.',
-  'Each refund request records the amount, the customer plan and the request date.',
-];
-const ids = ['a1f0c3d2e1', 'b2e1d4c3f2', 'c3d2e5f4a3', 'd4c3f6a5b4', 'e5b4a7b6c5', 'f6a5b8c7d6'];
+export const PAGE_TITLE = POLICY_TITLE;
+/** The sample page's sentences (src/sample/policy.ts), word for word: the sample notice first, then the policy. */
+const TEXT = policySentences(GROUP).map((s) => s.text);
+const at = (part: string) => TEXT.findIndex((t) => t.includes(part));
+/** Where each sentence of the story sits on the page (0-based): computed, so the notice can move the numbers. */
+const I = {
+  about: at('This page is'), main: at('$500'), big: at('$5,000'), dispute: at('billing dispute'), self: at('does not count'), records: at('Each refund request'),
+};
+/** §N of the main sentence, as every surface shows it. */
+export const MAIN_N = I.main + 1;
+const ids = TEXT.map((_, i) => `${'abcdef0123456789'[i]}${(i + 1).toString(16)}f0c3d2e1`.slice(0, 10));
 /** Open requests the $500 -> $300 edit affects: computed by the real evaluator, the same figure on every surface. */
 const OPEN_AFFECTED = P.sampleRows().filter((r) => r.open && (r.after === 'block' || r.after === 'indeterminate') && r.before !== 'block' && r.before !== 'indeterminate').length;
 const sentences = (over: Partial<Record<number, Partial<SentenceView>>> = {}): SentenceView[] =>
@@ -72,13 +74,13 @@ function rules(status: RuleView['status'], version: number): RuleView[] {
   const approvedAt = status === 'active' ? daysAgo(18) : undefined;
   return [
     {
-      id: `r-refund-500-v${version}`, version, status, sentenceIds: [ids[1]], cites: [cite(1)], scope: scope('31'),
+      id: `r-refund-500-v${version}`, version, status, sentenceIds: [ids[I.main]], cites: [cite(I.main)], scope: scope('31'),
       conditions: [{ fieldId: 'customfield_10050', fieldName: 'Amount', op: '>', value: 500 }],
       exceptions: [{ fieldId: 'customfield_10051', fieldName: 'Customer plan', op: '=', value: 'Enterprise' }],
       requirement: { group: GROUP, minCount: 1 }, ...(approvedAt ? { approvedAt } : {}),
     },
     {
-      id: `r-refund-5000-v${version}`, version, status, sentenceIds: [ids[2]], cites: [cite(2)], scope: scope('31'),
+      id: `r-refund-5000-v${version}`, version, status, sentenceIds: [ids[I.big]], cites: [cite(I.big)], scope: scope('31'),
       conditions: [{ fieldId: 'customfield_10050', fieldName: 'Amount', op: '>', value: 5000 }], exceptions: [],
       requirement: { group: GROUP, minCount: 2 }, ...(approvedAt ? { approvedAt } : {}),
     },
@@ -89,23 +91,26 @@ function rules(status: RuleView['status'], version: number): RuleView[] {
  * Stored "needs a human" items in the server's own form (src/domain/needsHuman.ts: a page sentence and the copy for one
  * of the nine reason codes), in page order, one per sentence (Task 16d). The agent's codes for the sample page:
  */
-const NEEDS_HUMAN = [needsHumanItem({ text: TEXT[3] }, 'judgment'), needsHumanItem({ text: TEXT[4] }, 'not_requirement')];
+const NEEDS_HUMAN = [needsHumanItem({ text: TEXT[I.dispute] }, 'judgment'), needsHumanItem({ text: TEXT[I.self] }, 'not_requirement')];
 /** What Rulebook's own parser stores for the same two sentences ("Drafted without Rovo"): judgment, and a negation. */
-const NEEDS_HUMAN_FALLBACK = [needsHumanItem({ text: TEXT[3] }, codeForParserReason('relies on judgment')), needsHumanItem({ text: TEXT[4] }, 'other')];
+const NEEDS_HUMAN_FALLBACK = [needsHumanItem({ text: TEXT[I.dispute] }, codeForParserReason('relies on judgment')), needsHumanItem({ text: TEXT[I.self] }, 'other')];
 
 /**
  * What the server says of the sample's sentences once a version is drafted (judge fix 3, src/resolvers/editor.ts):
- * §5 states the self-approval rule Rulebook always applies; §1 and §6 require nothing (no normative word).
+ * the self-approval sentence states the rule Rulebook always applies; the notice, the page description and the last
+ * sentence require nothing (no normative word).
  * fixtureStory.test.ts checks these against the server's own sentenceRole.
  */
-const ROLES: Partial<Record<number, SentenceView['role']>> = { 0: 'not_requirement', 4: 'built_in', 5: 'not_requirement' };
+const ROLES: Partial<Record<number, SentenceView['role']>> = Object.fromEntries(
+  TEXT.map((_, i) => [i, i === I.self ? 'built_in' : [I.main, I.big, I.dispute].includes(i) ? undefined : 'not_requirement'] as const).filter(([, r]) => r),
+);
 
 type StateOver = Partial<PolicyState> & { policy?: PolicyState['policy'] };
 function state(over: StateOver = {}): PolicyState {
   const base: PolicyState = {
     pageId: SAMPLE_PAGE_ID, title: PAGE_TITLE, pageVersion: 4, policy: null,
     rules: { draft: [], staged: [], active: [] }, needsHuman: [], sentences: sentences(), removedSentences: [],
-    coverage: { version: null, mapped: 0, total: 6, needsHuman: 0, text: '0 of 6 sentences mapped' },
+    coverage: { version: null, mapped: 0, total: TEXT.length, needsHuman: 0, text: `0 of ${TEXT.length} sentences mapped` },
     pageChanged: false, draftPending: false, canEdit: true, catalogs: CATALOGS,
   };
   const out = { ...base, ...over };
@@ -131,7 +136,7 @@ const linked = (o: Partial<NonNullable<PolicyState['policy']>> = {}): PolicyStat
   // the server's one target version (nextVersionOf): latest + 1, or in force + 1
   return { ...p, nextVersion: o.nextVersion ?? Math.max(p.latestVersion, p.activeVersion ?? 0) + 1 };
 };
-const MAPPED = { version: 1, mapped: 2, total: 6, needsHuman: 1, text: '2 of 6 sentences mapped · 1 needs a human' };
+const MAPPED = { version: 1, mapped: 2, total: TEXT.length, needsHuman: 1, text: `2 of ${TEXT.length} sentences mapped · 1 needs a human` };
 
 const S = {
   empty: state(),
@@ -162,7 +167,7 @@ const S = {
 };
 
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
-const projects = ok([{ key: PROJECT, name: 'Refunds (sample)' }]);
+const projects = ok([{ key: PROJECT, name: SAMPLE_PROJECT_NAME }]);
 const byline = (location = '') => ({ type: 'confluence:contentBylineItem', content: { id: SAMPLE_PAGE_ID, type: 'page' }, location });
 const editor = (query = `?pageId=${SAMPLE_PAGE_ID}`) => ({
   type: 'confluence:globalPage',
@@ -204,10 +209,10 @@ async function editToken(root: HTMLElement, label: string, value: string) {
   await wait(200);
 }
 
-const TEXT_300 = TEXT[1].replace('$500', '$300');
+const TEXT_300 = TEXT[I.main].replace('$500', '$300');
 const changedSentences = [
-  ...sentences({ 1: { text: TEXT_300, diff: 'changed', before: TEXT[1] } }),
-  { id: 'b8c7d0e9f8', n: 7, text: `Refunds to a new card need a ${GROUP} check before payment.`, diff: 'added' as const },
+  ...sentences({ [I.main]: { text: TEXT_300, diff: 'changed', before: TEXT[I.main] } }),
+  { id: 'b8c7d0e9f8', n: TEXT.length + 1, text: `Refunds to a new card need a ${GROUP} check before payment.`, diff: 'added' as const },
 ];
 /** The real demo path: v1 in force, the page's unpublished draft says $300 (previewed at once). */
 const pageDraft = (): PolicyState => ({ ...S.active, pageDraftDiffers: true, draftSentences: TEXT.map((t) => t.replace('$500', '$300')) });
@@ -312,10 +317,10 @@ export const SCENARIOS: Scenario[] = [
     extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
   },
   {
-    view: 'editor', name: 'selected', title: 'Sentence selected', note: 'Sentence §3 selected: its rule card is highlighted.',
+    view: 'editor', name: 'selected', title: 'Sentence selected', note: `Sentence §${I.big + 1} selected: its rule card is highlighted.`,
     extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.drafts) },
     after: async (root) => {
-      const el = await waitFor(() => root.querySelector<HTMLButtonElement>(`button[data-sentence-id="${ids[2]}"]`));
+      const el = await waitFor(() => root.querySelector<HTMLButtonElement>(`button[data-sentence-id="${ids[I.big]}"]`));
       el.click();
     },
   },
@@ -397,16 +402,16 @@ export const SCENARIOS: Scenario[] = [
       getPolicyState: ok(state({
         ...S.drafts,
         sentences: changedSentences,
-        removedSentences: [{ id: ids[5], text: TEXT[5], n: 6 }],
+        removedSentences: [{ id: ids[I.records], text: TEXT[I.records], n: I.records + 1 }],
         pageChanged: true,
-        rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(1, true)] } : r)) },
+        rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(I.main, true)] } : r)) },
       })),
     },
   },
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok(state({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } })) },
+    responses: { getPolicyState: ok(state({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: TEXT.length, needsHuman: 2, text: `1 of ${TEXT.length} sentences mapped · 2 need a human` } })) },
   },
   ...previewScenarios(),
   ...stagingScenarios(),
@@ -420,14 +425,14 @@ function stagingScenarios(): Scenario[] {
   const stagedState = (o: Partial<StagingView> = {}) => ({ ...S.staged, pageDraftDiffers: true, draftSentences: TEXT.map((t) => t.replace('$500', '$300')), staging: sv(o) });
   const text300 = TEXT_300;
   const activeV2 = rules('active', 2).map((r, i) => (i === 0
-    ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(1), text: text300 }] }
+    ? { ...r, approvedAt: daysAgo(0), conditions: [{ ...r.conditions[0], value: 300 }], cites: [{ ...cite(I.main), text: text300 }] }
     : { ...r, approvedAt: daysAgo(0) }));
   const liveState = state({
     policy: linked({ latestVersion: 2, activeVersion: 2, activeSince: daysAgo(0), draftedAt: daysAgo(0) }),
     rules: { draft: [], staged: [], active: activeV2 }, needsHuman: NEEDS_HUMAN, coverage: { ...MAPPED, version: 2 },
     staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: OPEN_AFFECTED }), pageVersion: 5,
     // the published page now says $300 (what was previewed and staged)
-    sentences: sentences({ 1: { text: text300 } }),
+    sentences: sentences({ [I.main]: { text: text300 } }),
   });
   const ext = editor(`?pageId=${SAMPLE_PAGE_ID}&view=preview`);
   const pre = { view: 'editor' as const, extension: ext, storage: COACH_DISMISSED };

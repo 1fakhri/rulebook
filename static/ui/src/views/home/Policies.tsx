@@ -17,6 +17,7 @@ import { AddPolicy } from './AddPolicy';
 import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
 import type { PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
 import { router } from '@forge/bridge';
+import { SAMPLE_GROUP, SAMPLE_PROJECT } from '../../sampleCopy';
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
 
@@ -114,8 +115,8 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
         <div className="rb-empty rb-empty--start rb-stack-200">
           <SectionMessage appearance="success" title="The sample is ready">
             <p className="rb-p">
-              Refunds (sample) project, {c ? `${c.past + c.open} requests` : 'its refund requests'}, {sample.view?.group ?? 'Finance (sample)'} group and a
-              policy page. Next, open the page, choose Rulebook in its byline, then Turn into rules.
+              Sample data: the {SAMPLE_PROJECT} project, {c ? `${c.past + c.open} requests` : 'its refund requests'}, the {sample.view?.group ?? SAMPLE_GROUP} group
+              and a policy page. Next, open the page, choose Rulebook in its byline, then Turn into rules.
             </p>
           </SectionMessage>
           <div className="rb-row">
