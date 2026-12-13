@@ -157,17 +157,16 @@ function whoLine(check: CheckView): string {
   return [what, dateTime(check.at)].filter(Boolean).join(' · ');
 }
 
+/** The last check: the decision line (outcome, who, when), then each decision with its evidence; no card (taste-1 ruling 3). */
 function CheckCard({ check, governed }: { check: CheckView; governed: Set<string> }) {
   return (
-    <article className="rb-card rb-decision" aria-labelledby="rb-last-decision">
-      <div className="rb-card-head">
-        <span className="rb-row rb-row--tight">
-          <Outcome result={check.result} />
-          <span className="rb-meta" id="rb-last-decision">
-            {whoLine(check)}
-          </span>
+    <article className="rb-decision rb-stack-100" aria-labelledby="rb-last-decision">
+      <p className="rb-row rb-row--tight rb-decision-line">
+        <Outcome result={check.result} />
+        <span className="rb-meta-inline" id="rb-last-decision">
+          {whoLine(check)}
         </span>
-      </div>
+      </p>
       <div className="rb-stack-200 rb-decision-list">
         {check.decisions.map((d) => (
           <DecisionBody
@@ -220,7 +219,7 @@ export function PanelSkeleton() {
       <SkeletonLine width={96} height={12} subtle />
       <SkeletonLine width="70%" height={16} />
       <SkeletonLine width="92%" height={12} subtle />
-      <div className="rb-card rb-stack-100">
+      <div className="rb-stack-100">
         <SkeletonLine width={72} height={16} />
         <SkeletonLine width="88%" height={12} />
         <SkeletonLine width="60%" height={12} subtle />

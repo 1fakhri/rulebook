@@ -620,8 +620,22 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     const replaces = s.staging?.state === 'staged' ? ` · replaces v${s.staging.version}, staged ${shortDate(s.staging.stagedAt)}` : '';
     // After a refusal, staging this preview can't work: "Preview again" first (UI gate 2 C-m)
     const blocked = !!stageError;
+    // a fragment: the bar must be a direct child of the results column for its sticky footer to follow the scroll
     return (
-      <div className="rb-stack-150">
+      <>
+        {stageError && (
+          <SectionMessage
+            appearance="error"
+            title="The change wasn't staged"
+            actions={
+              stageError.code === 'PREVIEW_AGAIN' || stageError.code === 'PREVIEW_EXPIRED'
+                ? [<SectionMessageAction key="again" onClick={() => rerun()}>Preview again</SectionMessageAction>]
+                : [<SectionMessageAction key="retry" onClick={() => setStageError(null)}>Try again</SectionMessageAction>]
+            }
+          >
+            <p className="rb-p">{stageError.error}</p>
+          </SectionMessage>
+        )}
         <div className="rb-stage-bar">
           <div className="rb-stack-025">
             <p className="rb-p rb-strong">{stageCard(nextVersion, openCount).title}</p>
@@ -636,20 +650,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
             </Button>
           </div>
         </div>
-        {stageError && (
-          <SectionMessage
-            appearance="error"
-            title="The change wasn't staged"
-            actions={
-              stageError.code === 'PREVIEW_AGAIN' || stageError.code === 'PREVIEW_EXPIRED'
-                ? [<SectionMessageAction key="again" onClick={() => rerun()}>Preview again</SectionMessageAction>]
-                : [<SectionMessageAction key="retry" onClick={() => setStageError(null)}>Try again</SectionMessageAction>]
-            }
-          >
-            <p className="rb-p">{stageError.error}</p>
-          </SectionMessage>
-        )}
-      </div>
+      </>
     );
   };
 
@@ -724,7 +725,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     resultsShown = true;
     results = (
       <div className="rb-stack-200">
-        {stageBar(openAffectedOf(result))}
         <section className="rb-stack-100" aria-labelledby="rb-live-title">
           <Heading size="xsmall" as="h2" id="rb-live-title">
             {`v${stagedView.version} is in force`}
@@ -738,6 +738,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
                 : ''}
           </p>
         </section>
+        {stageBar(openAffectedOf(result))}
       </div>
     );
   } else if (result && groups && figures && windowStart && windowEnd) {
@@ -804,7 +805,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
             <OutcomeStrip rows={result.rows} windowStart={windowStart} windowEnd={windowEnd} label={headline} notRead={figures.notRead ?? 0} rules={result.rules ?? []} />
           )}
         </div>
-        {!stale && stageBar(openCount)}
         {!empty && (
           <Tabs id="rb-preview-tabs">
             {/* short labels on a row that scrolls rather than wraps (UI gate 2 C-M9) */}
@@ -828,6 +828,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           </Tabs>
         )}
         {feedback && <FeedbackPrompt onSave={(input) => safe(api.saveFeedback(input))} />}
+        {/* the stage action last: a sticky footer bar that stays in reach while the results scroll (taste-1 ruling 3) */}
+        {!stale && stageBar(openCount)}
       </div>
     );
     results = stale ? (
