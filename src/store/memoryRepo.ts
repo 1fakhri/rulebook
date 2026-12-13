@@ -3,7 +3,7 @@ import { RuleSchema, type Rule } from '../domain/rules';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
-  type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  type ActiveRules, type Clock, type PolicyStats, type Decision, type DecisionResult, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -238,6 +238,15 @@ export class MemoryRepo implements Repo {
         && (!f.before || d.at < f.before.at || (d.at === f.before.at && d.id < f.before.id)))
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     return clone(out.slice(0, normalizeLimit(f.limit)));
+  }
+  async listActivity(f: { policyIds: string[]; results: DecisionResult[]; from: string; limit?: number }) {
+    const ids = new Set(f.policyIds.slice(0, MAX_POLICIES_QUERY));
+    const results = new Set(f.results);
+    return this.decisions
+      .filter((d) => !!d.policyId && ids.has(d.policyId) && results.has(d.result) && d.at >= f.from)
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+      .slice(0, normalizeLimit(f.limit))
+      .map((d) => ({ issueKey: d.issueKey, policyId: d.policyId!, result: d.result, at: d.at }));
   }
   async listPolicies(limit = MAX_POLICIES_LISTED) {
     const n = Math.max(1, Math.min(Math.trunc(Number.isFinite(limit) ? limit : MAX_POLICIES_LISTED), MAX_POLICIES_QUERY));

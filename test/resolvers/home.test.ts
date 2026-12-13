@@ -574,6 +574,37 @@ describe('listPolicies', () => {
       expect(searches.flat()).not.toContain(`PAY-${issues}`);
     });
 
+    it('decisions of hidden policies never use up the 500 the activity reads (the lean read asks for visible policies only)', async () => {
+      const hidden = Array.from({ length: 600 }, (_, i) => decision({
+        issueKey: 'PAY-7', policyId: HIDDEN.id, ruleId: R2.id, result: 'block', at: new Date(Date.parse(NOW) - (i + 1) * 1_000).toISOString(),
+      }));
+      const mine = [decision({ issueKey: 'PAY-1', at: dayIndexAgo(2), result: 'block' }), decision({ issueKey: 'PAY-2', at: dayIndexAgo(5), result: 'pass' })];
+      const { deps, calls, searches } = await setup({ decisions: [...hidden, ...mine] });
+      const out = await listPolicies({}, CONTEXT, deps);
+      expect(out.policies[0].activity30d).toMatchObject({ blocked: 1, passed: 1, notChecked: 0 });
+      expect(out.activityPartial).toBeUndefined();
+      expect(calls).toContain('listActivity');
+      // the only unfiltered-by-policy read left is the not-checked one; the hidden policy's issue is never searched
+      expect(searches.flat()).not.toContain('PAY-7');
+    });
+
+    it("a failed activity read leaves the not-checked warning (and the other way round)", async () => {
+      const nc = decision({ issueKey: 'PAY-3', at: dayIndexAgo(1), result: 'not_checked', reason: "Couldn't check: PlatformError." });
+      const a = await setup({ decisions: [nc, decision({ at: dayIndexAgo(2), result: 'block' })] });
+      a.deps.repo.listActivity = async () => { throw new Error('read failed'); };
+      const outA = await listPolicies({}, CONTEXT, a.deps);
+      expect(outA.notChecked30d).toBe(1);
+      expect(outA.policies[0].activity30d).toBeUndefined();
+      expect(outA.activitySince).toBeUndefined();
+
+      const b = await setup({ decisions: [nc, decision({ at: dayIndexAgo(2), result: 'block' })] });
+      const realList = b.deps.repo.listDecisions.bind(b.deps.repo);
+      b.deps.repo.listDecisions = async (f) => (f?.result === 'not_checked' ? Promise.reject(new Error('read failed')) : realList(f));
+      const outB = await listPolicies({}, CONTEXT, b.deps);
+      expect(outB.notChecked30d).toBe(0);
+      expect(outB.policies[0].activity30d).toMatchObject({ blocked: 1, passed: 0, notChecked: 1 });
+    });
+
     it('when the visibility search fails, the list still answers, with no activity and no not-checked count', async () => {
       const { deps } = await setup({ decisions: [decision({ at: dayIndexAgo(1) })] });
       deps.visibleIssueKeys = vi.fn(async () => { throw new PlatformError(500, 'visibleIssueKeys'); });

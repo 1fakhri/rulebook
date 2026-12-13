@@ -493,3 +493,25 @@ describe('SqlRepo workflow cache (security gate 2 re-check 1, N2)', () => {
     expect(executed[3]).toEqual({ query: 'DELETE FROM workflow_cache WHERE project_key = ?', params: ['PAY'] });
   });
 });
+
+describe('SqlRepo.listActivity (task 16i fix round 1: the lean activity read)', () => {
+  it('one statement: only the needed columns, only the given policies and outcomes, newest first, capped', async () => {
+    selectRows = [{ issue_key: 'PAY-1', policy_id: 'p1', result: 'block', at: '2026-12-01T00:00:00.000Z' }];
+    const ids = ['p1', 'p2', 'p1'];
+    const results = ['block', 'pass'] as const;
+    const out = await new SqlRepo().listActivity({ policyIds: ids, results: [...results], from: '2026-11-01T00:00:00.000Z', limit: 9999 });
+    expect(out).toEqual([{ issueKey: 'PAY-1', policyId: 'p1', result: 'block', at: '2026-12-01T00:00:00.000Z' }]);
+    expect(executed).toHaveLength(1);
+    const { query, params } = executed[0];
+    expect(query).toMatch(/^SELECT issue_key, policy_id, result, at FROM decisions WHERE policy_id IN \(\?, \?\) AND result IN \(\?, \?\)/);
+    expect(query).not.toMatch(/reason|evidence|SELECT \*/);
+    expect(query).toMatch(/ORDER BY at DESC, id DESC LIMIT 500$/);
+    expect(params).toEqual([...new Set(ids), ...results, '2026-11-01T00:00:00.000Z']);
+  });
+
+  it('no policies or no outcomes: no statement at all', async () => {
+    expect(await new SqlRepo().listActivity({ policyIds: [], results: ['block'], from: 'x' })).toEqual([]);
+    expect(await new SqlRepo().listActivity({ policyIds: ['p1'], results: [], from: 'x' })).toEqual([]);
+    expect(executed.length).toBe(0);
+  });
+});

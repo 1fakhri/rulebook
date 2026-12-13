@@ -102,6 +102,8 @@ export type Decision = {
   at: string;
 };
 export type StoredDecision = Decision & { id: string };
+/** A decision as the Policies home's activity reads it: no reason, no evidence, no actor. */
+export type ActivityRow = { issueKey: string; policyId: string; result: DecisionResult; at: string };
 
 export type DecisionFilter = {
   policyId?: string;
@@ -292,6 +294,12 @@ export interface Repo {
   writeDraft(rule: Rule): Promise<boolean>;
   logDecision(d: Decision): Promise<string>;
   listDecisions(filter?: DecisionFilter): Promise<StoredDecision[]>;
+  /**
+   * The Policies home's 30-day activity (task 16i): only the columns it needs, only decisions of these policies (ONE
+   * statement, `policy_id IN (...)`, at most MAX_POLICIES_QUERY ids) with one of `results`, at `at >= from`, newest
+   * first, at most `limit` (MAX_DECISIONS_LIMIT). No reason or evidence is read. [] for no ids or no results.
+   */
+  listActivity(f: { policyIds: string[]; results: DecisionResult[]; from: string; limit?: number }): Promise<ActivityRow[]>;
   /** Policies of this installation ordered by title then id, at most `limit` (default 50, max 200). */
   listPolicies(limit?: number): Promise<Policy[]>;
   /** Figures per policy id (policies with no rules, versions or decisions are absent); decisions counted from `since`. */

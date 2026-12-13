@@ -5,7 +5,7 @@ import { createSchemaSetup } from './schema';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
-  type ActiveRules, type Clock, type PolicyStats, type Decision, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
+  type ActiveRules, type Clock, type PolicyStats, type Decision, type DecisionResult, type InvalidRuleRow, type DecisionFilter, type NewReplay, type NewSample, type Policy, type PolicyVersion,
   type Feedback, type Replay, type ReplayPatch, type Repo, type RuleMeta, type RuleStatus, type SampleSetup, type Staging, type StoredDecision, type StoredRule,
 } from './repo';
 
@@ -392,6 +392,19 @@ export class SqlRepo implements Repo {
       ...params,
     );
     return rows.map(toDecision);
+  }
+
+  async listActivity(f: { policyIds: string[]; results: DecisionResult[]; from: string; limit?: number }) {
+    const ids = [...new Set(f.policyIds)].slice(0, MAX_POLICIES_QUERY);
+    const results = [...new Set(f.results)];
+    if (ids.length === 0 || results.length === 0) return [];
+    const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+    const rows = await q(
+      `SELECT issue_key, policy_id, result, at FROM decisions WHERE policy_id IN (${marks(ids.length)}) AND result IN (${marks(results.length)})
+       AND at >= ? ORDER BY at DESC, id DESC LIMIT ${normalizeLimit(f.limit)}`,
+      ...ids, ...results, f.from,
+    );
+    return rows.map((r) => ({ issueKey: String(r.issue_key), policyId: String(r.policy_id), result: String(r.result) as DecisionResult, at: String(r.at) }));
   }
 
   async listPolicies(limit = MAX_POLICIES_LISTED) {

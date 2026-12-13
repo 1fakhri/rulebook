@@ -387,7 +387,7 @@ async function visibleIn(deps: HomeDeps, keys: string[]): Promise<Set<string>> {
 }
 
 /** Distinct issue keys of these rows, newest first (rows come newest first); keys that aren't issue keys never count. */
-const keysOf = (rows: StoredDecision[]) => [...new Set(rows.map((d) => d.issueKey).filter((k) => ISSUE_KEY.test(k)))];
+const keysOf = (rows: { issueKey: string }[]) => [...new Set(rows.map((d) => d.issueKey).filter((k) => ISSUE_KEY.test(k)))];
 
 const noActivity = (): ActivityCounts => ({ blocked: 0, passed: 0, notChecked: 0 });
 const activityKind = (r: DecisionResult): keyof ActivityCounts | null =>
@@ -398,7 +398,7 @@ const activityKind = (r: DecisionResult): keyof ActivityCounts | null =>
  * counts by outcome, and per day. Day i covers [since + i days, since + i + 1 days). Other outcomes (didn't apply,
  * override) aren't drawn. Every policy id given gets an entry, all zeros when it has no decisions.
  */
-export function activityOf(rows: StoredDecision[], policyIds: Iterable<string>, since: string, days = ACTIVITY_DAYS): Map<string, PolicyActivity> {
+export function activityOf(rows: Pick<StoredDecision, 'policyId' | 'result' | 'at'>[], policyIds: Iterable<string>, since: string, days = ACTIVITY_DAYS): Map<string, PolicyActivity> {
   const out = new Map<string, PolicyActivity>();
   for (const id of policyIds) out.set(id, { ...noActivity(), days: Array.from({ length: days }, noActivity) });
   const start = Date.parse(since);
@@ -413,30 +413,41 @@ export function activityOf(rows: StoredDecision[], policyIds: Iterable<string>, 
   return out;
 }
 
+/** The outcomes the activity draws (activityKind): the lean read asks for these only. */
+const ACTIVITY_RESULTS: DecisionResult[] = ['block', 'pass', 'not_checked', 'indeterminate'];
+
 /**
  * The last 30 days of decisions as the caller may see them, with ONE visibility pass (the Decisions view's filter):
  * - notChecked30d: transitions that couldn't be checked (Rulebook let them through), counted once per transition (issue
  *   and time), only on issues the caller can view and only for policies they can see (or no policy at all, when
  *   Rulebook failed before matching one); its newest 100 issues are looked at;
- * - activity: each visible policy's decisions on issues the caller can view (activityOf). The newest 500 decisions are
- *   read, and at most MAX_ACTIVITY_ISSUES issues are checked in all: `partial` when either cap cut something.
- * Decisions on issues the caller can't view are never counted.
+ * - activity: each visible policy's decisions on issues the caller can view (activityOf), from the lean read
+ *   (repo.listActivity: only visible policies and the drawn outcomes, so hidden policies never use up its 500). At most
+ *   MAX_ACTIVITY_ISSUES issues are checked in all: `partial` when a cap cut something.
+ * The two reads are settled separately: one failing leaves the other's figure (null for the failed one). Decisions on
+ * issues the caller can't view are never counted. A failed visibility search fails both (the caller fails closed).
  */
 async function recentDecisions(deps: HomeDeps, since: string, visiblePolicyIds: Set<string>) {
-  const [notCheckedRows, recent] = await Promise.all([
+  const [nc, act] = await Promise.allSettled([
     deps.repo.listDecisions({ result: 'not_checked', from: since, limit: 500 }),
-    visiblePolicyIds.size ? deps.repo.listDecisions({ from: since, limit: MAX_DECISIONS_LIMIT }) : Promise.resolve([] as StoredDecision[]),
+    visiblePolicyIds.size
+      ? deps.repo.listActivity({ policyIds: [...visiblePolicyIds], results: ACTIVITY_RESULTS, from: since, limit: MAX_DECISIONS_LIMIT })
+      : Promise.resolve([]),
   ]);
-  const notChecked = notCheckedRows.filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId));
-  const mine = recent.filter((d) => !!d.policyId && visiblePolicyIds.has(d.policyId));
+  for (const r of [nc, act]) {
+    if (r.status === 'rejected') console.warn(`home: a recent-decisions read failed (${r.reason instanceof Error ? r.reason.name : 'UnknownError'})`);
+  }
+  const notChecked = nc.status === 'fulfilled' ? nc.value.filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId)) : null;
+  const recent = act.status === 'fulfilled' ? act.value : null;
+  const mine = recent?.filter((d) => visiblePolicyIds.has(d.policyId)) ?? [];
   const activityKeys = keysOf(mine);
-  const keys = [...new Set([...keysOf(notChecked).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
+  const keys = [...new Set([...keysOf(notChecked ?? []).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
   const seen = keys.length ? await visibleIn(deps, keys) : new Set<string>();
   const asked = new Set(keys);
   return {
-    notChecked30d: new Set(notChecked.filter((d) => seen.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size,
-    activity: activityOf(mine.filter((d) => seen.has(d.issueKey)), visiblePolicyIds, since),
-    partial: recent.length >= MAX_DECISIONS_LIMIT || activityKeys.some((k) => !asked.has(k)),
+    notChecked30d: notChecked ? new Set(notChecked.filter((d) => seen.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size : null,
+    activity: recent ? activityOf(mine.filter((d) => seen.has(d.issueKey)), visiblePolicyIds, since) : null,
+    partial: !!recent && (recent.length >= MAX_DECISIONS_LIMIT || activityKeys.some((k) => !asked.has(k))),
   };
 }
 
@@ -514,7 +525,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
   let recent: Awaited<ReturnType<typeof recentDecisions>> | null = null;
   try {
     recent = await recentDecisions(deps, since, ids);
-    notChecked30d = recent.notChecked30d;
+    notChecked30d = recent.notChecked30d ?? 0;
   } catch (e) {
     if (isConsentError(e)) throw e;
     console.warn(`home: recent decisions unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
@@ -556,7 +567,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
       activeRules: s?.activeRules ?? 0,
       lastChange: s?.lastChange ?? null,
       decisions30d: s?.decisions ?? 0,
-      ...(recent ? { activity30d: recent.activity.get(p.id) } : {}),
+      ...(recent?.activity ? { activity30d: recent.activity.get(p.id) } : {}),
       ...(enforcement.get(p.id)?.length ? { enforcement: enforcement.get(p.id) } : {}),
     };
   });
@@ -565,7 +576,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
     notChecked30d,
     truncated,
     anyPolicies: all.length > 0,
-    ...(recent ? { activitySince: since, ...(recent.partial ? { activityPartial: true } : {}) } : {}),
+    ...(recent?.activity ? { activitySince: since, ...(recent.partial ? { activityPartial: true } : {}) } : {}),
     ...(focusRuleId ? { focus: await focusOf(deps, focusRuleId, ids) } : {}),
   };
 }
