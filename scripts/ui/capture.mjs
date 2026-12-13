@@ -54,6 +54,15 @@ for (const j of only ? jobs.filter((x) => only.test(x.name)) : jobs) {
     // one H1 per page (brand layer: the product header is not a heading)
     h1: document.querySelectorAll('h1').length,
   }));
+  // A sticky footer bar (the preview's stage action) would be drawn over the rows in a full-page shot taken through a
+  // shorter viewport: grow the viewport to the page so the bar sits where it rests at the end of the scroll.
+  if (await page.$('.rb-stage-bar')) {
+    const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    if (h > (HEIGHT[j.view] ?? 900)) {
+      await page.setViewportSize({ width: j.width, height: h });
+      await page.waitForTimeout(200);
+    }
+  }
   await page.screenshot({ path: path.join(OUT, `${j.name}.png`), fullPage: true });
   report.push({ name: j.name, csp: csp.length, errors: errors.length, ...metrics, detail: [...csp, ...errors] });
   await ctx.close();

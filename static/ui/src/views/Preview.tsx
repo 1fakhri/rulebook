@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
+import PageIcon from '@atlaskit/icon/core/page';
 import { Lozenge } from '../components/Lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import Tabs, { Tab, TabList, TabPanel } from '@atlaskit/tabs';
@@ -19,6 +20,7 @@ import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components
 import { plural, shortDate } from '../format';
 import { stageCard } from '../stageCopy';
 import { openPage, type Host } from '../host';
+import { useMediaQuery } from '../useMediaQuery';
 import {
   editGroup, groupRows, headlineFigures, headlineParts, headlineText, openAffectedOf, outcomeOf, progressText, runKey, stripDate, windowChange,
   rowOutcome, type HeadlinePart, type PreviewSource,
@@ -84,6 +86,8 @@ function issueUrl(host: Host, key: string) {
 }
 
 type TabKind = 'blocked' | 'open' | 'unchanged' | 'allowed';
+/** The tabs' short labels at 390, so they fit one row: "Blocked 12 · Open 3 · Unchanged 128" (taste-1 ruling 8). */
+const TAB_SHORT: Record<TabKind, string> = { blocked: 'Blocked', open: 'Open', unchanged: 'Unchanged', allowed: 'Allowed' };
 type RuleWords = NonNullable<ReplayView['result']>['rules'][number];
 
 /** A late approval doesn't count: said on its row, because it is why that row differs. */
@@ -265,6 +269,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
   const [pollError, setPollError] = useState<string | null>(null);
   const [expired, setExpired] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<boolean>(false);
+  const narrow = useMediaQuery('(max-width: 599px)');
   /** The change staged from a replay of this visit (the bar shows it while that replay is on screen). */
   const [staged, setStaged] = useState<{ replayId: string; result: StageResult; at: string } | null>(null);
   const [stageBusy, setStageBusy] = useState(false);
@@ -410,9 +415,16 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         context="Impact preview"
         trail={[{ label: 'Policy rules', onClick: onBack }]}
         actions={
-          <Button appearance="subtle" onClick={() => void openPage(pageId)}>
-            View page
-          </Button>
+          // at 390 an icon button, so it stays on the breadcrumb row (taste-1 ruling 8)
+          narrow ? (
+            <button type="button" className="rb-icon-btn" aria-label="View page" title="View page" onClick={() => void openPage(pageId)}>
+              <PageIcon label="" color="currentColor" />
+            </button>
+          ) : (
+            <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+              View page
+            </Button>
+          )
         }
       />
       <header className="rb-editor-header rb-preview-header">
@@ -451,15 +463,27 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
 
   // ---- window control (one row above the strip); off while a replay is starting, queued or running
   const replaying = busy || (!!start && !view?.result && view?.status !== 'failed' && !expired && !pollError);
+  // the window as a segmented control on one row (taste-1 ruling 8): one group of toggle buttons, one pressed
   const windowRow = (
     <div className="rb-spread rb-spread--wrap rb-window-row">
-      <div className="rb-row" role="group" aria-label="Requests from">
-        <span className="rb-meta-inline">Requests from</span>
-        {WINDOWS.map((d) => (
-          <Button key={d} spacing="compact" isSelected={windowDays === d} aria-pressed={windowDays === d} isDisabled={replaying && windowDays !== d} onClick={() => !(replaying || windowDays === d) && changeWindow(d)}>
-            {`Last ${d} days`}
-          </Button>
-        ))}
+      <div className="rb-window-control">
+        <span className="rb-meta-inline rb-window-label" aria-hidden="true">
+          Requests from
+        </span>
+        <div className="rb-seg" role="group" aria-label="Requests from">
+          {WINDOWS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              className="rb-seg-item"
+              aria-pressed={windowDays === d}
+              disabled={replaying && windowDays !== d}
+              onClick={() => !(replaying || windowDays === d) && changeWindow(d)}
+            >
+              {`Last ${d} days`}
+            </button>
+          ))}
+        </div>
       </div>
       {windowStart && windowEnd && (
         <p className="rb-meta">
@@ -807,11 +831,13 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         </div>
         {!empty && (
           <Tabs id="rb-preview-tabs">
-            {/* short labels on a row that scrolls rather than wraps (UI gate 2 C-M9) */}
+            {/* one row: short labels at 390 ("Blocked 12"), scrolling rather than wrapping if ever too long (C-M9, ruling 8) */}
             <div className="rb-tabs-scroll">
               <TabList>
                 {tabs.map((t) => (
-                  <Tab key={t.key}>{`${t.title} (${t.rows.length.toLocaleString('en-US')})`}</Tab>
+                  <Tab key={t.key}>
+                    {narrow ? `${TAB_SHORT[t.key]} ${t.rows.length.toLocaleString('en-US')}` : `${t.title} (${t.rows.length.toLocaleString('en-US')})`}
+                  </Tab>
                 ))}
               </TabList>
             </div>

@@ -29,6 +29,7 @@ import {
 } from '../prefs';
 import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
 import { sentencesWithEdit } from '../draftDiff';
+import { useMediaQuery } from '../useMediaQuery';
 import { stagedFlag, stagedMessage } from '../stageCopy';
 
 // A staged change is watched STAGED_WATCH_MS for its publish (the page event can take a few minutes to arrive). Polls
@@ -36,20 +37,6 @@ import { stagedFlag, stagedMessage } from '../stageCopy';
 import { POLL_MS, STAGED_WATCH_MS, pollDue } from '../pollSchedule';
 
 type FlagItem = { id: number; title: string; description: string };
-
-function useMediaQuery(query: string): boolean {
-  const get = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false);
-  const [matches, setMatches] = useState(get);
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    const m = window.matchMedia(query);
-    const on = () => setMatches(m.matches);
-    m.addEventListener('change', on);
-    on();
-    return () => m.removeEventListener('change', on);
-  }, [query]);
-  return matches;
-}
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 

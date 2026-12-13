@@ -34,14 +34,18 @@ type Note =
   | { kind: 'drafted'; message: string }
   | { kind: 'error'; message: string };
 
+/**
+ * The status line: the status lozenge, then "v1 since Nov 24 · Project RFS" (taste-1 ruling 8: the lozenge moved here
+ * from beside each truncated sentence). The status is the listed rules': Active when any are in force, else Draft.
+ */
 function metaLine(s: PolicyState): string {
   const p = s.policy;
   const parts: string[] = [];
-  if (p?.activeVersion) parts.push(`v${p.activeVersion}`, `Active since ${shortDate(p.activeSince)}`);
+  if (p?.activeVersion) parts.push(`v${p.activeVersion} since ${shortDate(p.activeSince)}`);
   // A staged change says so on its own line (StagingStatus); a waiting draft is summarised here.
   if (s.staging?.state !== 'staged' && p && p.latestVersion && p.latestVersion !== p.activeVersion && (s.rules.draft.length || s.rules.staged.length)) {
     const waiting = s.rules.draft.length + s.rules.staged.length;
-    parts.push(p.activeVersion ? `v${p.latestVersion} draft: ${plural(waiting, 'rule')} to review` : `v${p.latestVersion} draft, not in force yet`);
+    parts.push(p.activeVersion ? `v${p.latestVersion} draft: ${plural(waiting, 'rule')} to review` : `v${p.latestVersion}, not in force yet`);
   }
   if (s.pageDraftDiffers) parts.push('Unpublished edit');
   if (p?.projectKey) parts.push(`Project ${p.projectKey}`);
@@ -177,6 +181,8 @@ export function Byline({ host }: { host: Host }) {
         ? { label: `Review ${plural(drafts, 'draft rule')}`, run: () => toEditor(), busy: 'open' as const }
         : null;
   const meta = metaLine(state);
+  // the list's status, said once on the status line; a row in another state (a staged change) says so under its rule
+  const listStatus: RuleView['status'] | null = hasRules ? (state.rules.active.length ? 'active' : rules[0].status) : null;
 
   return (
     <div className="rb-byline rb-stack-200">
@@ -185,8 +191,9 @@ export function Byline({ host }: { host: Host }) {
         <Heading size="small" as="h1">
           {state.title}
         </Heading>
-        {(meta || state.policy?.source === 'fallback') && (
-          <div className="rb-row">
+        {(meta || listStatus || state.policy?.source === 'fallback') && (
+          <div className="rb-row rb-row--tight rb-status-line">
+            {listStatus && <Lozenge appearance={STATUS_APPEARANCE[listStatus]}>{STATUS_LABEL[listStatus]}</Lozenge>}
             {meta && <p className="rb-meta">{meta}</p>}
             {state.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
@@ -200,20 +207,16 @@ export function Byline({ host }: { host: Host }) {
         <ul className="rb-byline-rules" aria-label="Rules from this policy">
           {rules.slice(0, MAX_LINES).map((r) => (
             <li key={`${r.id}-${r.version}`} className="rb-byline-rule">
-              <div className="rb-byline-rule-head">
-                <PolicyQuote
-                  compact
-                  items={r.cites.map((c) => {
-                    const now = c.n !== null ? quoted[c.n - 1] : undefined;
-                    return { key: c.sentenceId, n: c.n, text: now && r.status !== 'active' ? <SentenceText sentence={now} /> : c.text };
-                  })}
-                  label="Cited sentences"
-                />
-                <span className="rb-lozenge-slot">
-                  <Lozenge appearance={STATUS_APPEARANCE[r.status]}>{STATUS_LABEL[r.status]}</Lozenge>
-                </span>
-              </div>
+              <PolicyQuote
+                compact
+                items={r.cites.map((c) => {
+                  const now = c.n !== null ? quoted[c.n - 1] : undefined;
+                  return { key: c.sentenceId, n: c.n, text: now && r.status !== 'active' ? <SentenceText sentence={now} /> : c.text };
+                })}
+                label="Cited sentences"
+              />
               <RuleSentence rule={r} />
+              {r.status !== listStatus && <p className="rb-meta">{`${STATUS_LABEL[r.status]} in v${r.version}`}</p>}
             </li>
           ))}
           {rules.length > MAX_LINES && (
