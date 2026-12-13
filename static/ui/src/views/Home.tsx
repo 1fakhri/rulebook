@@ -18,7 +18,7 @@ import { TryYourOwn } from './TryYourOwn';
 
 /**
  * Rulebook home (Jira global page): left nav Policies · Decisions · Try your own · Settings. First run (no policy the
- * caller can see) is a full-width onboarding with two paths. A `#rule=<id>` deep link (the validator refusal's
+ * caller can see) is the onboarding's two paths in the Policies view, inside the same shell (taste-3 ruling 3). A `#rule=<id>` deep link (the validator refusal's
  * "View rule") opens Policies with that rule's policy expanded and the rule highlighted, when the caller may see it.
  * Every state opens with the product header ("§ Rulebook", brand layer); the page's one H1 is the view's title (or,
  * on first run, "Put a policy in force").
@@ -64,8 +64,6 @@ export function Home({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const [preset, setPreset] = useState<DecisionFilterInput>({});
-  /** First run, "Try one sentence first": the nav and the Try view instead of the onboarding. */
-  const [leftOnboarding, setLeftOnboarding] = useState(false);
   const onConsent = useCallback(() => setNeedsAccess(true), []);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const focusRuleId = host.ruleParam;
@@ -93,13 +91,21 @@ export function Home({ host }: { host: Host }) {
   const current = NAV.find((n) => n.id === view)!;
   // First run only on an empty site: no policy at all (viewable or not) and no sample. Otherwise the nav stays, so a
   // caller who can't view any policy still reaches Decisions.
-  const firstRun = !leftOnboarding && list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
+  const firstRun = list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
   /** The view's title, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
   const viewHeader = (
     <header>
       <Heading size="medium" as="h1">
         {current.title}
+      </Heading>
+    </header>
+  );
+  /** First run's H1 (the Policies view of an empty site). */
+  const firstRunHeader = (
+    <header>
+      <Heading size="medium" as="h1">
+        Put a policy in force
       </Heading>
     </header>
   );
@@ -128,26 +134,7 @@ export function Home({ host }: { host: Host }) {
   if (needsAccess) body = shell(<NeedsAccess onRetry={() => void load()} />);
   else if (error) body = shell(<LoadError error={error} what="your policies" where="Confluence" onRetry={() => void load()} />);
   else if (!list) body = <HomeSkeleton />;
-  else if (firstRun) {
-    body = (
-      <div className="rb-stack-300">
-        <header>
-          <Heading size="medium" as="h1">
-            Put a policy in force
-          </Heading>
-        </header>
-        {list.focus && 'hidden' in list.focus && <RuleHidden />}
-        <Onboarding
-          host={host}
-          sample={sample}
-          onTry={() => {
-            setLeftOnboarding(true);
-            setView('try');
-          }}
-        />
-      </div>
-    );
-  } else {
+  else {
     body = (
       <div className="rb-home-layout">
         <nav className="rb-nav" aria-label="Rulebook">
@@ -167,8 +154,15 @@ export function Home({ host }: { host: Host }) {
           </ul>
         </nav>
         <div className="rb-home-main rb-stack-200">
-          {viewHeader}
-          {view === 'policies' && (
+          {firstRun && view === 'policies' ? firstRunHeader : viewHeader}
+          {/* first run sits in the same shell as every other view (taste-3 ruling 3) */}
+          {view === 'policies' && firstRun && (
+            <>
+              {list.focus && 'hidden' in list.focus && <RuleHidden />}
+              <Onboarding host={host} sample={sample} onTry={() => setView('try')} />
+            </>
+          )}
+          {view === 'policies' && !firstRun && (
             <>
               {list.focus && 'hidden' in list.focus && <RuleHidden />}
               <Policies
@@ -187,12 +181,7 @@ export function Home({ host }: { host: Host }) {
             <Decisions key={JSON.stringify(preset)} policies={list.policies} preset={preset} onConsent={onConsent} onOpenPolicies={() => setView('policies')} />
           )}
           {view === 'try' && (
-            <TryYourOwn
-              host={host}
-              sample={sample}
-              onConsent={onConsent}
-              onBack={leftOnboarding ? () => setLeftOnboarding(false) : undefined}
-            />
+            <TryYourOwn host={host} sample={sample} onConsent={onConsent} />
           )}
           {view === 'settings' && <Settings host={host} sample={sample} onConsent={onConsent} />}
         </div>

@@ -2454,3 +2454,19 @@ html[data-color-mode='dark'] .rb-activity-legend {
   margin-inline-end: var(--ds-space-050);
   color: var(--ds-icon-subtle);
 }
+
+/* ---- First run (taste-3 ruling 3): what the sample holds, and the own-page steps behind one disclosure */
+.rb-sample-list {
+  display: grid;
+  gap: var(--ds-space-100);
+}
+.rb-sample-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-100);
+  font: var(--ds-font-body);
+  color: var(--ds-text);
+}
+.rb-own-steps {
+  margin-top: var(--ds-space-100);
+}

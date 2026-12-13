@@ -386,7 +386,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
   // ---------------- home
   { ...base, view: 'home', name: 'loading', title: 'Loading', note: 'Nav and table skeletons.', extension: home(), responses: homeResponses({ listPolicies: 'pending' }) },
   {
-    ...base, view: 'home', name: 'first-run', title: 'First run (onboarding)', note: 'No policies, no sample: two paths, full width.',
+    ...base, view: 'home', name: 'first-run', title: 'First run (onboarding)', note: 'No policies, no sample: two paths in the home shell (nav present); the own-page steps collapsed.',
     extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),
   },
   {

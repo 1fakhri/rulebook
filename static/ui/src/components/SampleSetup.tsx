@@ -3,6 +3,10 @@ import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import SectionMessage from '@atlaskit/section-message';
 import { router } from '@forge/bridge';
+import IconTile from '@atlaskit/icon/icon-tile';
+import PageIcon from '@atlaskit/icon/core/page';
+import PeopleGroupIcon from '@atlaskit/icon/core/people-group';
+import TaskIcon from '@atlaskit/icon/core/task';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
 import { setupProgress } from '../sampleProgress';
@@ -139,12 +143,36 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
           {done ? 'The sample is ready' : 'Try Rulebook on sample data'}
         </Heading>
       )}
-      {!done && !(p && (running || resumable)) && (
-        <p className="rb-p">
-          Creates sample data: the {SAMPLE_PROJECT} project with {SAMPLE_REQUESTS} labelled refund requests and their approval history, a
-          policy page in the {SAMPLE_SPACE} space, and the {group} group with you in it. Takes about four minutes.
-        </p>
-      )}
+      {!done && !(p && (running || resumable)) &&
+        (embedded ? (
+          <>
+            {/* what the sample holds, as a short visual list (taste-3 ruling 3) */}
+            <ul className="rb-plain-list rb-sample-list" aria-label="What the sample creates">
+              <li>
+                <IconTile icon={PageIcon} appearance="blue" size="small" label="" />
+                <span>A refund policy page</span>
+              </li>
+              <li>
+                <IconTile icon={TaskIcon} appearance="blueBold" size="small" label="" />
+                <span>
+                  <span className="rb-figure">{SAMPLE_REQUESTS}</span> refund requests
+                </span>
+              </li>
+              <li>
+                <IconTile icon={PeopleGroupIcon} appearance="gray" size="small" label="" />
+                <span>{group} approvers, with you in the group</span>
+              </li>
+            </ul>
+            <p className="rb-p">
+              All sample data, in a new {SAMPLE_PROJECT} project, {SAMPLE_SPACE} space and {group} group. Takes about four minutes.
+            </p>
+          </>
+        ) : (
+          <p className="rb-p">
+            Creates sample data: the {SAMPLE_PROJECT} project with {SAMPLE_REQUESTS} labelled refund requests and their approval history, a
+            policy page in the {SAMPLE_SPACE} space, and the {group} group with you in it. Takes about four minutes.
+          </p>
+        ))}
       {done && view?.counts && (
         <p className="rb-p">
           {view.counts.past} past and {view.counts.open} open requests in {view.projectKey}, approved by {group}. Open the policy
