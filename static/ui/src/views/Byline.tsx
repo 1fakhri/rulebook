@@ -17,6 +17,7 @@ import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
+import { stagingKey, watchStaging, watchable } from '../stagingWatch';
 import type { PolicyState, RuleView } from '../types';
 
 const MAX_LINES = 5;
@@ -74,6 +75,28 @@ export function Byline({ host }: { host: Host }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // While a change is staged (judge fix 8): the cheap status poll every 10 s for up to 5 minutes; when the staging
+  // changes (published: Active; or other text), one quiet reload, so "Staged" moves to "Active" without a reload.
+  const staging = state?.staging ?? null;
+  const watchKey = watchable(staging) ? stagingKey(staging) : '';
+  useEffect(() => {
+    if (!pageId || !watchable(staging)) return;
+    return watchStaging(
+      staging,
+      async () => {
+        const res = await safe(api.getDraftStatus(pageId));
+        return res.ok ? res.data.staging : undefined;
+      },
+      () => {
+        void safe(api.getPolicyState(pageId)).then((res) => {
+          if (res.ok) setState(res.data);
+        });
+      },
+    );
+    // restart only when the watched staging itself changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId, watchKey]);
 
   if (!pageId) {
     return (

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LIMITS, LIMIT_MESSAGE, LimitError, REFUSED, createLimiter, type LimitKind } from '../../src/security/limits';
 import { DRAFTING_TTL_MS } from '../../static/ui/src/prefs';
 import { STAGED_WATCH_MS, pollsWithin } from '../../static/ui/src/pollSchedule';
+import { STAGING_WATCH_POLLS } from '../../static/ui/src/stagingWatch';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
 
@@ -78,8 +79,8 @@ describe('limiter', () => {
     expect(await userThenInstall('browse')).toEqual({ user: LIMITS.browse.buckets[0].limit, install: LIMITS.browse.buckets[1].limit });
   });
 
-  it('browse covers an hour of heavy normal use: two Rovo drafts and a staged change watched, plus 40 page loads', () => {
-    const heavyHour = 2 * pollsWithin(DRAFTING_TTL_MS) + pollsWithin(STAGED_WATCH_MS) + 40;
+  it('browse covers an hour of heavy normal use: two Rovo drafts and a staged change watched (editor and byline), plus 40 page loads', () => {
+    const heavyHour = 2 * pollsWithin(DRAFTING_TTL_MS) + pollsWithin(STAGED_WATCH_MS) + STAGING_WATCH_POLLS + 40;
     expect(LIMITS.browse.windowSeconds).toBe(3600);
     expect(heavyHour).toBeLessThanOrEqual(LIMITS.browse.buckets[0].limit);
     // and the install cap holds at least ten such users
