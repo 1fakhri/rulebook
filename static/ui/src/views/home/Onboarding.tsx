@@ -34,7 +34,7 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-sample">
           <div className="rb-stack-050">
             <p className="rb-eyebrow">Path 1 · sample data</p>
-            <Heading size="small" as="h2" id="rb-path-sample">
+            <Heading size="xsmall" as="h2" id="rb-path-sample">
               Set up the sample
             </Heading>
           </div>
@@ -46,7 +46,7 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-own">
           <div className="rb-stack-050">
             <p className="rb-eyebrow">Path 2 · your own policy</p>
-            <Heading size="small" as="h2" id="rb-path-own">
+            <Heading size="xsmall" as="h2" id="rb-path-own">
               Use my own policy page
             </Heading>
           </div>

@@ -212,7 +212,7 @@ body {
 }
 .rb-saving {
   font: var(--ds-font-body-small);
-  color: var(--ds-text-subtlest);
+  color: var(--ds-text-subtle);
 }
 
 .rb-approve-bar {
@@ -990,8 +990,9 @@ button.rb-pq-chip:hover {
 }
 .rb-pq-note {
   display: block;
+  /* a meta line: font.body.small at color.text.subtle, never smaller or fainter (taste-1 ruling 7) */
   font: var(--ds-font-body-small);
-  color: var(--ds-text-subtlest);
+  color: var(--ds-text-subtle);
   margin-top: var(--ds-space-025);
 }
 .rb-pq-note--subtle {
@@ -1849,7 +1850,7 @@ html[data-color-mode='dark'] .rb-strip {
   flex: none;
   font: var(--ds-font-body-small);
   font-variant-numeric: tabular-nums;
-  color: var(--ds-text-subtlest);
+  color: var(--ds-text-subtle);
 }
 .rb-try-count.is-over {
   color: var(--ds-text-danger);

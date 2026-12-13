@@ -49,7 +49,7 @@ export function AdminSettings({ host }: { host: Host }) {
     <div className="rb-home">
       <ProductHeader context="Settings" actions={<Button onClick={openHome}>Open Rulebook</Button>} />
       <header className="rb-home-header rb-stack-050">
-        <Heading size="large" as="h1">
+        <Heading size="medium" as="h1">
           Site setup
         </Heading>
         <p className="rb-meta">How Rulebook is set up on this site. Policies, decisions and Try your own are in Apps → Rulebook.</p>

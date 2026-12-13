@@ -100,7 +100,7 @@ export function Home({ host }: { host: Host }) {
   /** The view's title and line, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
   const viewHeader = (
     <header className="rb-stack-050">
-      <Heading size="large" as="h1">
+      <Heading size="medium" as="h1">
         {current.title}
       </Heading>
       <p className="rb-meta">{current.line}</p>
@@ -135,7 +135,7 @@ export function Home({ host }: { host: Host }) {
     body = (
       <div className="rb-stack-300">
         <header className="rb-stack-050">
-          <Heading size="large" as="h1">
+          <Heading size="medium" as="h1">
             Put a policy in force
           </Heading>
           <p className="rb-meta">Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.</p>

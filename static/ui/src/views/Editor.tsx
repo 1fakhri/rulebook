@@ -468,7 +468,7 @@ export function Editor({ host }: { host: Host }) {
     main = (
       <section className="rb-stack-200" aria-live="polite">
         <div role="status">
-          <Heading size="small" as="h2">
+          <Heading size="xsmall" as="h2">
             Rovo is reading your policy…
           </Heading>
           <p className="rb-meta rb-gap-050">Drafts appear here as soon as Rovo saves them. Nothing is enforced until you approve.</p>
@@ -612,7 +612,7 @@ export function Editor({ host }: { host: Host }) {
       />
       <header className="rb-editor-header">
         <div className="rb-stack-100">
-          <Heading size="large" as="h1">
+          <Heading size="medium" as="h1">
             {s.title}
           </Heading>
           <div className="rb-row">
@@ -729,7 +729,7 @@ function EditorShell({ children }: { children: ReactNode }) {
     <main className="rb-editor">
       <ProductHeader context="Policy rules" />
       <header className="rb-editor-header rb-stack-050">
-        <Heading size="large" as="h1">
+        <Heading size="medium" as="h1">
           Policy rules
         </Heading>
       </header>

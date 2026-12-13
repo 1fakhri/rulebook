@@ -418,7 +418,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       />
       <header className="rb-editor-header rb-preview-header">
         <div className="rb-stack-100">
-          <Heading size="large" as="h1">
+          <Heading size="medium" as="h1">
             {s.title}
           </Heading>
           <p className="rb-meta">
@@ -726,7 +726,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
       <div className="rb-stack-200">
         {stageBar(openAffectedOf(result))}
         <section className="rb-stack-100" aria-labelledby="rb-live-title">
-          <Heading size="small" as="h2" id="rb-live-title">
+          <Heading size="xsmall" as="h2" id="rb-live-title">
             {`v${stagedView.version} is in force`}
           </Heading>
           <p className="rb-p">
