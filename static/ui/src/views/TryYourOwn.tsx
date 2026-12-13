@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@atlaskit/button/new';
-import Lozenge from '@atlaskit/lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import Select from '@atlaskit/select';
 import TextArea from '@atlaskit/textarea';
@@ -13,7 +12,6 @@ import { Enforcement } from '../components/Enforcement';
 import { QuoteToRule } from '../components/QuoteToRule';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { openEditorFromJira, openRovoSentence, type Host } from '../host';
-import { STATUS_APPEARANCE, STATUS_LABEL } from '../format';
 import { addedStep, canDraft, counterState, draftHint, namedTransition, needsHumanText, tryErrorCopy } from '../tryModel';
 import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
 
@@ -431,7 +429,6 @@ function RuleResult(props: {
           {/* the fact the view's subtitle carried, now the status line (taste-1 ruling 2) */}
           <span className="rb-meta-inline">for {project.name} ({project.key}), read against its own fields, groups and transitions</span>
         </span>
-        <Lozenge appearance={STATUS_APPEARANCE.draft}>{STATUS_LABEL.draft}</Lozenge>
       </div>
       {/* the quote is the sentence as written; words Rulebook adds are an insertion, as the page will carry them (UI gate 2 J-M7) */}
       <QuoteToRule

@@ -1,4 +1,4 @@
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from './Lozenge';
 import { notPreviewedText, stagingDisplay, stagingText } from '../stagingCopy';
 import type { StagingView } from '../types';
 

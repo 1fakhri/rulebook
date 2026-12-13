@@ -1,10 +1,9 @@
 import { forwardRef, useEffect, useState } from 'react';
 import Button from '@atlaskit/button/new';
-import Lozenge from '@atlaskit/lozenge';
 import StatusErrorIcon from '@atlaskit/icon/core/status-error';
 import { token } from '@atlaskit/tokens';
 import { NUMERIC_WORD_OPS, OP_WORDS, ruleSentence, type WordOp } from '../../../../src/domain/ruleWords';
-import { STATUS_APPEARANCE, STATUS_LABEL } from '../format';
+import { STATUS_LABEL } from '../format';
 import { wordDiff } from '../textDiff';
 import type { Catalogs, ConditionView, FieldError, Op, Result, RulePatch, RuleView } from '../types';
 import { QuoteChip } from './PolicyQuote';
@@ -287,9 +286,10 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
             </span>
           )}
         </span>
-        {/* the status sits at the card's right edge, so the § chips stand alone on the left (brand gate minor 1) */}
+        {/* no status lozenge: the section title says it ("Draft v2", "Staged · v2", "In force · v1"), and a card head never
+            holds a lone lozenge (taste-1 ruling 4); the actions hold the right edge (brand gate minor 1) */}
+        <span className="rb-visually-hidden">{STATUS_LABEL[rule.status]}</span>
         <span className="rb-row rb-row--tight rb-card-status">
-          <Lozenge appearance={STATUS_APPEARANCE[rule.status]}>{STATUS_LABEL[rule.status]}</Lozenge>
           {editable && onRemove && (
             <Button appearance="subtle" spacing="compact" isLoading={busy === 'remove'} isDisabled={busy !== null} onClick={() => act('remove', onRemove)}>
               Remove

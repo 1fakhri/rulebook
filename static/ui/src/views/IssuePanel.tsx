@@ -3,7 +3,7 @@ import Button from '@atlaskit/button/new';
 import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
 import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
 import StatusSuccessIcon from '@atlaskit/icon/core/status-success';
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from '../components/Lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { token } from '@atlaskit/tokens';
 import { showFlag } from '@forge/bridge';

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from '../components/Lozenge';
 import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe } from '../api';
 import { Wordmark } from '../components/Brand';

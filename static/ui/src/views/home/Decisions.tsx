@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from '../../components/Lozenge';
 import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import Button from '@atlaskit/button/new';
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from './Lozenge';
 
 /** First-run coach mark under the chip of the first sentence that became a rule. Escape or "Got it" dismisses it (remembered per viewer). */
 export function CoachMark({ onDismiss }: { onDismiss: () => void }) {

@@ -123,6 +123,17 @@ body {
 .rb-byline-rule + .rb-byline-rule {
   border-top: 1px solid var(--ds-border);
 }
+/* ADS lozenges with no outline (taste-1 ruling 4): @atlaskit/lozenge 17 draws a 1px border in --border-color with
+   !important; this selector is more specific, so the border stays transparent and the tint and label are the cue. */
+.rb-lozenge {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.rb-lozenge > span {
+  border-color: transparent !important;
+}
 .rb-lozenge-slot {
   flex: none;
   margin-top: 1px;

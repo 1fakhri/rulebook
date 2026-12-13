@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Button from '@atlaskit/button/new';
 import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
 import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
-import Lozenge from '@atlaskit/lozenge';
+import { Lozenge } from '../../components/Lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { api, consentSafe } from '../../api';
 import { LinesSkeleton } from '../../components/Skeleton';
@@ -50,11 +50,8 @@ function RuleList({ host, policy, state, highlight, onRetry }: {
             const on = r.id === highlight;
             return (
               <li key={`${r.id}-${r.version}`} ref={on ? ref : undefined} className={`rb-policy-rule${on ? ' is-highlighted' : ''}`} aria-current={on ? 'true' : undefined}>
-                {on && (
-                  <span className="rb-linked-note">
-                    <Lozenge appearance="inprogress">Linked rule</Lozenge>
-                  </span>
-                )}
+                {/* plain text, not a lone lozenge over the rule (taste-1 ruling 4) */}
+                {on && <p className="rb-linked-note rb-meta">The rule your link points to</p>}
                 <QuoteToRule items={citedItems(r.ns, r.sentences, r.id)} rule={r.rule} label="Cited sentences and the rule" />
               </li>
             );
