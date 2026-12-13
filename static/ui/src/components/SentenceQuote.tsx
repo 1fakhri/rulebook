@@ -3,6 +3,7 @@ import { wordDiff } from '../textDiff';
 import type { SentenceView } from '../types';
 import type { QuoteItem } from './PolicyQuote';
 import { NOT_DRAFTED } from '../draftDiff';
+import { ALWAYS_ENFORCED_SELF_APPROVAL, NOT_A_REQUIREMENT } from '../../../../src/domain/needsHuman';
 
 /** The sentence text, with the change from the drafted version shown as struck-through / underlined words. */
 export function SentenceText({ sentence }: { sentence: Pick<SentenceView, 'text' | 'diff' | 'before'> }) {
@@ -43,16 +44,21 @@ type Options = {
 
 /** One editor sentence as a PolicyQuote item: "§N" chip, text, and what it became. */
 export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
+  // judge fix 3: a sentence the engine always enforces, or one that requires nothing, never needs a human or a rule
   const status =
     o.ruleCount > 0
       ? `${o.ruleCount} rule${o.ruleCount === 1 ? '' : 's'}`
-      : o.needsHuman
-        ? 'Needs a human'
-        : sentence.diff === 'added'
-          ? 'New on the page'
-          : o.drafted
-            ? NOT_DRAFTED
-            : '';
+      : sentence.role === 'built_in'
+        ? ALWAYS_ENFORCED_SELF_APPROVAL
+        : o.needsHuman
+          ? 'Needs a human'
+          : sentence.role === 'not_requirement'
+            ? NOT_A_REQUIREMENT
+            : sentence.diff === 'added'
+              ? 'New on the page'
+              : o.drafted
+                ? NOT_DRAFTED
+                : '';
   const change = sentence.diff === 'changed' ? 'Changed since the draft' : sentence.diff === 'moved' ? 'Moved since the draft' : '';
   const note = [status, change].filter(Boolean).join(' · ');
   return {
@@ -60,7 +66,7 @@ export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
     n: sentence.n,
     text: <SentenceText sentence={sentence} />,
     note: note || undefined,
-    noteTone: o.needsHuman && o.ruleCount === 0 ? 'warning' : o.ruleCount > 0 ? 'subtle' : undefined,
+    noteTone: o.needsHuman && o.ruleCount === 0 && !sentence.role ? 'warning' : o.ruleCount > 0 || sentence.role === 'built_in' ? 'subtle' : undefined,
     sentenceId: sentence.id,
     selected: o.selected,
     onSelect: o.onSelect ? () => o.onSelect!(sentence.id) : undefined,

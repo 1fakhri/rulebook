@@ -118,3 +118,91 @@ export function orderNeedsHuman(items: string[], sentences: Pick<Sentence, 'text
   const out = [...best.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => needsHumanItem(v.s, v.code));
   return loose === null ? out : [...out, needsHumanItem(null, loose)];
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Sentences that need no human (judge fix 3): built in, or not a requirement
+
+/**
+ * The status of a sentence that states the one rule Rulebook applies on every check: an approval by the requester
+ * (the issue's reporter or creator) never counts (src/domain/evidence.ts drops it before any rule is read).
+ */
+export const ALWAYS_ENFORCED_SELF_APPROVAL = "Always enforced: Rulebook never counts the requester's own approval";
+/** The status of a sentence that states no requirement (it describes the page, or what a request holds). */
+export const NOT_A_REQUIREMENT = 'Not a requirement';
+
+/** What a sentence with no rule is, when it isn't something a person must write a rule for. */
+export type SentenceRole = 'built_in' | 'not_requirement';
+
+const APPROVAL = /\bapprov(?:al|als|e|es|ed|er|ers|ing)\b|\bsign[- ]?offs?\b/;
+const SELF = new RegExp(
+  [
+    "\\b(?:requesters?|requestors?|submitters?|reporters?|applicants?|claimants?)\\b(?!'s)",
+    '\\b(?:person|people|employee|employees|user|users|someone|agent|individual|staff member|one)\\s+who\\s+(?:requested|raised|submitted|created|filed|opened|reported|logged|made|asked for)\\b',
+    '\\b(?:their|his|her|your) own (?:request|refund|claim|expense|ticket|purchase|payment)s?\\b',
+    "\\b(?:requester|requestor|submitter|reporter)'s own\\b",
+    '\\bself[- ]?approv',
+  ].join('|'),
+);
+const NEGATED = new RegExp(
+  [
+    "\\b(?:does not|doesn't|do not|don't|will not|won't|shall not|must not|cannot|can't|can not|may not|is not|isn't|are not|aren't|never)\\s+(?:count|counts|be counted|valid|be valid|accepted|be accepted|qualify|approve|be approved|satisfy)\\b",
+    '\\bnot (?:valid|counted|accepted|allowed|permitted)\\b',
+    '\\b(?:invalid|disallowed|prohibited|forbidden)\\b',
+  ].join('|'),
+);
+/** Anything that makes the sentence more than the built-in rule: an exception, a condition, another requirement, a list. */
+const MORE = /\b(?:unless|except|other than|if|or|and|requires?|required|needs?|before|after)\b|[$\d]/;
+
+/**
+ * Whether the sentence states exactly the rule Rulebook always applies, the requester's own approval never counting
+ * (judge fix 3). Conservative: it must name an approval, the requester and a negation ("does not count", "cannot
+ * approve"), and nothing more (no exception, condition, amount or second requirement). Anything else is not built in.
+ */
+export function statesSelfApproval(text: string): boolean {
+  const t = text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ');
+  return APPROVAL.test(t) && SELF.test(t) && NEGATED.test(t) && !MORE.test(t);
+}
+
+/** An item read back from its stored form: its sentence (null when it cites none) and its code. */
+function readItem(item: string, sentences: Pick<Sentence, 'text'>[]): { s: Pick<Sentence, 'text'> | null; code: ReasonCode } {
+  const copies = new Map<string, ReasonCode>(REASON_CODES.map((c) => [`${NEEDS_HUMAN_REASONS[c]}.`, c]));
+  const heads = sentences.map((s) => ({ p: `${headOf(s)}: `, s })).sort((a, b) => b.p.length - a.p.length);
+  for (const h of heads) {
+    const code = item.startsWith(h.p) ? copies.get(item.slice(h.p.length)) : undefined;
+    if (code) return { s: h.s, code };
+  }
+  return { s: null, code: copies.get(item) ?? 'other' };
+}
+
+/**
+ * Shown items (shownNeedsHuman's output) split by what they really are (judge fix 3): an item whose sentence states the
+ * built-in rule (statesSelfApproval) and an item coded not_requirement need no human, so they leave the list and their
+ * sentences are returned instead. Every other item stays, in order.
+ */
+export function splitNeedsHuman(
+  items: string[], sentences: Pick<Sentence, 'text'>[],
+): { needsHuman: string[]; builtIn: string[]; notRequirement: string[] } {
+  const out = { needsHuman: [] as string[], builtIn: [] as string[], notRequirement: [] as string[] };
+  for (const item of items) {
+    const { s, code } = readItem(item, sentences);
+    if (s && statesSelfApproval(s.text)) out.builtIn.push(s.text);
+    else if (code === 'not_requirement') {
+      if (s) out.notRequirement.push(s.text);
+    } else out.needsHuman.push(item);
+  }
+  return out;
+}
+
+/**
+ * A sentence's role (judge fix 3), given the split items of its version: built in when it states the self-approval
+ * rule; not a requirement when its item says so, or when it reads like no requirement at all (`requirementLike` false)
+ * and no item says it needs a human. Undefined otherwise (a rule, a needs-a-human item, or not drafted yet).
+ */
+export function sentenceRole(
+  text: string, split: { needsHuman: string[]; notRequirement: string[] }, requirementLike: boolean,
+): SentenceRole | undefined {
+  if (statesSelfApproval(text)) return 'built_in';
+  if (split.needsHuman.some((item) => item.startsWith(`${headOf({ text })}: `))) return undefined;
+  if (!requirementLike || split.notRequirement.some((t) => headOf({ text: t }) === headOf({ text }))) return 'not_requirement';
+  return undefined;
+}

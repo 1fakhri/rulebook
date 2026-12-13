@@ -1,4 +1,4 @@
-import { codeForParserReason, needsHumanItem, shownNeedsHuman } from '../domain/needsHuman';
+import { codeForParserReason, needsHumanItem, sentenceRole, shownNeedsHuman, splitNeedsHuman } from '../domain/needsHuman';
 import { parseSentence } from '../domain/parseFallback';
 import { enforcementOf } from './enforcement';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
@@ -229,7 +229,16 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     for (const c of r.cites) if (c.n !== null) mappedIds.add(sentences[c.n - 1].id);
   }
   // Map on read (security gate 2 re-check 2, H1): only Rulebook's own copy is shown; stored free text reads as `other`.
-  const needsHuman = shownNeedsHuman(version?.needsHuman ?? [], drafted);
+  // Then only what really needs a human stays (judge fix 3): a sentence stating the self-approval rule is built in, and
+  // one that states no requirement is said so; neither is counted or listed as needing a human.
+  const split = splitNeedsHuman(shownNeedsHuman(version?.needsHuman ?? [], drafted), drafted);
+  const needsHuman = split.needsHuman;
+  const sentenceViews = version
+    ? views.map((v) => {
+      const role = sentenceRole(v.text, split, NORMATIVE.test(v.text));
+      return role ? { ...v, role } : v;
+    })
+    : views;
   // A newer draft waits beside the rules in force (more drafts of the live version itself just add to it).
   const draftPending = activeVersion !== null && activeVersion !== latest && (draft.length > 0 || staged.length > 0);
 
@@ -274,7 +283,7 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     },
     rules,
     needsHuman,
-    sentences: views,
+    sentences: sentenceViews,
     removedSentences,
     coverage: {
       version: shownVersion ?? null, mapped: mappedIds.size, total: sentences.length, needsHuman: needsHuman.length,

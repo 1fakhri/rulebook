@@ -42,3 +42,27 @@ describe('dev harness needsHuman fixtures', () => {
     expect(checked).toBeGreaterThan(0);
   });
 });
+
+// Judge fix 3: the screenshots show what the server says of each sentence once drafted.
+describe('dev harness sentence roles', () => {
+  it("every drafted state's roles and needs-a-human list are the server's own (sentenceRole, splitNeedsHuman)", async () => {
+    const { SCENARIOS } = await import('../dev/fixtures');
+    const { sentenceRole, splitNeedsHuman } = await import('../../../src/domain/needsHuman');
+    const { NORMATIVE } = await import('../../../src/rules/builder');
+    let checked = 0;
+    for (const sc of SCENARIOS) {
+      const r = sc.responses.getPolicyState;
+      if (!r || typeof r !== 'object' || !('ok' in r) || !r.ok) continue;
+      const st = r.data as { policy: { latestVersion: number } | null; needsHuman: string[]; sentences: { text: string; role?: string }[] };
+      if (!st.policy?.latestVersion) {
+        expect(st.sentences.every((x) => x.role === undefined), sc.name).toBe(true);
+        continue;
+      }
+      const split = splitNeedsHuman(st.needsHuman, st.sentences);
+      expect(split.needsHuman, sc.name).toEqual(st.needsHuman);
+      expect(st.sentences.map((x) => x.role), sc.name).toEqual(st.sentences.map((x) => sentenceRole(x.text, split, NORMATIVE.test(x.text))));
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});

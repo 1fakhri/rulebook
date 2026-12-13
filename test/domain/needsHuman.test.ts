@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   NEEDS_HUMAN_REASONS, REASON_CODES, codeForParserReason, codeForProblems, needsHumanItem, orderNeedsHuman, shownNeedsHuman, CODE_SPECIFICITY,
+  splitNeedsHuman, statesSelfApproval,
 } from '../../src/domain/needsHuman';
+import { POLICY_SENTENCES } from '../../src/sample/policy';
 import { splitSentences } from '../../src/domain/sentences';
 import { POLICY_XHTML } from '../fixtures/policies';
 
@@ -76,5 +78,51 @@ describe('orderNeedsHuman (Task 16d: the selection channel)', () => {
   it('every code has a place in the specificity order, other last', () => {
     expect([...CODE_SPECIFICITY].sort()).toEqual([...REASON_CODES].sort());
     expect(CODE_SPECIFICITY.at(-1)).toBe('other');
+  });
+});
+
+describe('sentences that need no human (judge fix 3)', () => {
+  const SAMPLE = POLICY_SENTENCES.map((s) => s.text);
+  const SELF_SENTENCE = SAMPLE.find((t) => /requested the refund does not count/.test(t))!;
+
+  it('the sample\'s self-approval sentence states the built-in rule; no other sample sentence does', () => {
+    expect(SAMPLE.filter(statesSelfApproval)).toEqual([SELF_SENTENCE]);
+  });
+
+  it('other ways of saying the built-in rule', () => {
+    for (const t of [
+      'Requesters cannot approve their own refunds.',
+      'Self-approval is not allowed.',
+      "The requester\u2019s own approval doesn't count.",
+      'An approval from the employee who submitted the expense is not valid.',
+    ]) expect([t, statesSelfApproval(t)]).toEqual([t, true]);
+  });
+
+  it('never when the sentence says more than the built-in rule, or something else', () => {
+    for (const t of [
+      "Approvals by the requester's manager do not count.", // the manager, not the requester
+      'An approval by the requester does not count unless they are a director.', // an exception
+      'Refunds over $500 require Finance approval, and an approval by the requester does not count.', // a second requirement
+      'An approval by the requester or their manager does not count.', // someone else too
+      'The requester must attach a receipt.', // no approval
+      'An approval by the person who requested the refund counts once.', // no negation
+      'Finance approves refunds.',
+    ]) expect([t, statesSelfApproval(t)]).toEqual([t, false]);
+  });
+
+  it('splits shown items: built-in and not-a-requirement sentences leave the list, every other item stays in order', () => {
+    const sentences = SAMPLE.map((text) => ({ text }));
+    const items = [
+      needsHumanItem(sentences[0], 'not_requirement'),
+      needsHumanItem(sentences[3], 'judgment'),
+      needsHumanItem({ text: SELF_SENTENCE }, 'other'),
+      needsHumanItem(sentences[5], 'soft'),
+      needsHumanItem(null, 'not_requirement'),
+      needsHumanItem(null, 'other'),
+    ];
+    const out = splitNeedsHuman(items, sentences);
+    expect(out.needsHuman).toEqual([items[1], items[3], items[5]]);
+    expect(out.builtIn).toEqual([SELF_SENTENCE]);
+    expect(out.notRequirement).toEqual([sentences[0].text]);
   });
 });

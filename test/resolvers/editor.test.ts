@@ -13,7 +13,9 @@ import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { POLICY_XHTML } from '../fixtures/policies';
-import { NEEDS_HUMAN_REASONS, needsHumanItem } from '../../src/domain/needsHuman';
+import { ALWAYS_ENFORCED_SELF_APPROVAL, NEEDS_HUMAN_REASONS, needsHumanItem, statesSelfApproval } from '../../src/domain/needsHuman';
+import { NORMATIVE } from '../../src/rules/builder';
+import { policyStorage } from '../../src/sample/policy';
 
 const NOW = '2026-11-12T09:00:00.000Z';
 const LEAD = 'acc-lead';
@@ -235,6 +237,40 @@ describe('getPolicyState', () => {
     expect(s.canEdit).toBe(true);
     expect(s.pageChanged).toBe(false);
     expect(s.draftPending).toBe(false);
+  });
+
+  it('judge fix 3: the self-approval sentence is built in and sentences that require nothing are "not a requirement"; neither needs a human', async () => {
+    const body = policyStorage('Finance');
+    const page = splitSentences(body);
+    const t = setup({ body });
+    // what Rovo sent for the sample page: §1 and §5 as not_requirement, §4 as judgment; §6 nothing
+    const items = [[0, 'not_requirement'], [3, 'judgment'], [4, 'not_requirement']].map(([i, reason]) => ({
+      sentenceId: page[i as number].id, quote: page[i as number].text, reason,
+    }));
+    const saved = await t.seed([], PAGE_ID, items);
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+
+    // expected, from the page itself: an item stays only when it is not coded not_requirement and its sentence isn't built in
+    const human = items.filter((x) => x.reason !== 'not_requirement' && !statesSelfApproval(x.quote));
+    expect(s.needsHuman).toEqual(human.map((x) => needsHumanItem({ text: x.quote }, x.reason as 'judgment')));
+    expect(s.coverage).toMatchObject({ needsHuman: human.length, text: coverageText(0, page.length, human.length) });
+    const flagged = new Set(human.map((x) => x.sentenceId));
+    const coded = new Set(items.filter((x) => x.reason === 'not_requirement').map((x) => x.sentenceId));
+    const want = page.map((x) =>
+      statesSelfApproval(x.text) ? 'built_in' : flagged.has(x.id) ? undefined : coded.has(x.id) || !NORMATIVE.test(x.text) ? 'not_requirement' : undefined);
+    expect(s.sentences.map((x) => x.role)).toEqual(want);
+    // the sample's shape: §1 and §6 aren't requirements, §5 is built in, §4 needs a human, §2 and §3 are rules to write
+    expect(want).toEqual(['not_requirement', undefined, undefined, undefined, 'built_in', 'not_requirement']);
+
+    // the save summary says the same: 1 item needs a human, §5 is built in
+    expect(saved.needsHuman).toEqual(s.needsHuman);
+    expect(saved.message).toContain(`; ${human.length} item needs a human; §5 is built in (${ALWAYS_ENFORCED_SELF_APPROVAL.replace('Always enforced: ', '')})`);
+  });
+
+  it('before anything is drafted, no sentence has a role', async () => {
+    const { deps } = setup({ body: policyStorage('Finance') });
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+    expect(s.sentences.every((x) => x.role === undefined)).toBe(true);
   });
 
   it('a non-admin gets no catalogs and a read-only state', async () => {

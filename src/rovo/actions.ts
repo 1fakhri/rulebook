@@ -1,7 +1,7 @@
 import type { FieldCatalog, TransitionCatalog } from '../domain/parseFallback';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
 import { UNKNOWN_SENTENCE_MESSAGE, buildRule, type Catalogs } from '../rules/builder';
-import { REASON_CODES, isReasonCode, needsHumanItem, orderNeedsHuman } from '../domain/needsHuman';
+import { ALWAYS_ENFORCED_SELF_APPROVAL, REASON_CODES, isReasonCode, needsHumanItem, orderNeedsHuman, splitNeedsHuman, statesSelfApproval } from '../domain/needsHuman';
 import { PolicyTooLargeError, normalizeText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
 import { PlatformError } from '../platform/http';
@@ -421,13 +421,21 @@ export async function saveDraftVersion(
   });
   if (rules.length) await deps.repo.saveRules(rules, { createdBy: caller.accountId });
   const n = rules.length;
+  // What the editor shows (judge fix 3): items for the built-in self-approval rule, or for a sentence that is no
+  // requirement, don't need a human; a sentence stating the built-in rule is said to be always enforced.
+  const human = splitNeedsHuman(needsHuman, sentences).needsHuman;
+  const builtIn = sentences
+    .map((x, i) => ({ x, n: i + 1 }))
+    .filter(({ x }) => statesSelfApproval(x.text) && !rules.some((r) => r.sentenceIds.includes(x.id)))
+    .map(({ n: k }) => `§${k}`);
   return {
     saved: n,
-    needsHuman,
+    needsHuman: human,
     policyVersion: version,
     message:
       `Saved ${n} draft rule${n === 1 ? '' : 's'} for ${projectKey}` +
-      (needsHuman.length ? `; ${needsHuman.length} item${needsHuman.length === 1 ? '' : 's'} need a human` : '') +
+      (human.length ? `; ${human.length} item${human.length === 1 ? ' needs' : 's need'} a human` : '') +
+      (builtIn.length ? `; ${builtIn.join(' and ')} ${builtIn.length === 1 ? 'is' : 'are'} built in (${ALWAYS_ENFORCED_SELF_APPROVAL.replace(/^Always enforced: /, '')})` : '') +
       '. Drafts are not enforced until a person approves them in Rulebook.' + dropped,
   };
 }

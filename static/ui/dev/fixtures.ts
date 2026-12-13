@@ -6,7 +6,7 @@
  */
 import type { Catalogs, PolicyState, Result, RuleView, SentenceView, StagingView } from '../src/types';
 import * as P from './fixturesPreview';
-import { codeForParserReason, needsHumanItem } from '../../../src/domain/needsHuman';
+import { codeForParserReason, needsHumanItem, splitNeedsHuman } from '../../../src/domain/needsHuman';
 
 export type Responder = Result<unknown> | 'pending' | 'consent' | ((payload: Record<string, unknown>, callIndex: number) => Result<unknown>);
 export type Scenario = {
@@ -93,6 +93,13 @@ const NEEDS_HUMAN = [needsHumanItem({ text: TEXT[3] }, 'judgment'), needsHumanIt
 /** What Rulebook's own parser stores for the same two sentences ("Drafted without Rovo"): judgment, and a negation. */
 const NEEDS_HUMAN_FALLBACK = [needsHumanItem({ text: TEXT[3] }, codeForParserReason('relies on judgment')), needsHumanItem({ text: TEXT[4] }, 'other')];
 
+/**
+ * What the server says of the sample's sentences once a version is drafted (judge fix 3, src/resolvers/editor.ts):
+ * §5 states the self-approval rule Rulebook always applies; §1 and §6 require nothing (no normative word).
+ * fixtureStory.test.ts checks these against the server's own sentenceRole.
+ */
+const ROLES: Partial<Record<number, SentenceView['role']>> = { 0: 'not_requirement', 4: 'built_in', 5: 'not_requirement' };
+
 type StateOver = Partial<PolicyState> & { policy?: PolicyState['policy'] };
 function state(over: StateOver = {}): PolicyState {
   const base: PolicyState = {
@@ -101,14 +108,30 @@ function state(over: StateOver = {}): PolicyState {
     coverage: { version: null, mapped: 0, total: 6, needsHuman: 0, text: '0 of 6 sentences mapped' },
     pageChanged: false, draftPending: false, canEdit: true, catalogs: CATALOGS,
   };
-  return { ...base, ...over };
+  const out = { ...base, ...over };
+  if (!out.policy?.latestVersion) return out;
+  // as served: only the items that really need a human, the sentences' roles, and the coverage that counts them
+  const needsHuman = splitNeedsHuman(out.needsHuman, TEXT.map((text) => ({ text }))).needsHuman;
+  const n = needsHuman.length;
+  return {
+    ...out,
+    needsHuman,
+    sentences: out.sentences.map((x) => {
+      const i = TEXT.indexOf(x.text);
+      return i >= 0 && ROLES[i] ? { ...x, role: ROLES[i] } : x;
+    }),
+    coverage: {
+      ...out.coverage, needsHuman: n,
+      text: `${out.coverage.mapped} of ${out.coverage.total} sentences mapped${n ? ` · ${n} need${n === 1 ? 's' : ''} a human` : ''}`,
+    },
+  };
 }
 const linked = (o: Partial<NonNullable<PolicyState['policy']>> = {}): PolicyState['policy'] => {
   const p = { id: 'sample-policy', projectKey: PROJECT, latestVersion: 1, activeVersion: null, activeSince: null, source: 'rovo' as const, draftedAt: daysAgo(0), ...o };
   // the server's one target version (nextVersionOf): latest + 1, or in force + 1
   return { ...p, nextVersion: o.nextVersion ?? Math.max(p.latestVersion, p.activeVersion ?? 0) + 1 };
 };
-const MAPPED = { version: 1, mapped: 2, total: 6, needsHuman: 2, text: '2 of 6 sentences mapped · 2 need a human' };
+const MAPPED = { version: 1, mapped: 2, total: 6, needsHuman: 1, text: '2 of 6 sentences mapped · 1 needs a human' };
 
 const S = {
   empty: state(),
@@ -371,19 +394,19 @@ export const SCENARIOS: Scenario[] = [
     view: 'editor', name: 'page-changed', title: 'Page changed since drafting', note: 'Sentence diff: struck-through and underlined words; added and removed sentences.',
     extension: editor(), storage: COACH_DISMISSED,
     responses: {
-      getPolicyState: ok({
+      getPolicyState: ok(state({
         ...S.drafts,
         sentences: changedSentences,
         removedSentences: [{ id: ids[5], text: TEXT[5], n: 6 }],
         pageChanged: true,
         rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.map((r, i) => (i === 0 ? { ...r, cites: [cite(1, true)] } : r)) },
-      }),
+      })),
     },
   },
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } }) },
+    responses: { getPolicyState: ok(state({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: 6, needsHuman: 2, text: '1 of 6 sentences mapped · 2 need a human' } })) },
   },
   ...previewScenarios(),
   ...stagingScenarios(),

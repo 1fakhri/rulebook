@@ -30,6 +30,12 @@ export type SentenceView = {
   diff: 'same' | 'changed' | 'added' | 'moved' | 'new';
   /** The drafted version's text, when `diff` is 'changed'. */
   before?: string;
+  /**
+   * What the sentence is when no person needs to write a rule for it (judge fix 3; only once the policy is drafted):
+   * built_in when it states the rule Rulebook always applies (the requester's own approval never counts), and
+   * not_requirement when it states no requirement. Absent otherwise.
+   */
+  role?: 'built_in' | 'not_requirement';
 };
 
 export type Catalogs = {
