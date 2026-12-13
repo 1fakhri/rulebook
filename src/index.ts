@@ -11,6 +11,8 @@ import {
   bulkChangelogs, countIssues, getIssue, getIssueProjectKey, getMyDisplayName, getRequestTypeFieldIdCached, getTransitionsHistory,
   addIssueLabel, getUserDisplayNames, getUserGroups, postApprovalRequest, postNeedsActionComment, recentApprovalRequests, searchIssuesPage,
   visibleIssueKeys,
+  visibleIssues,
+  getUsers,
 } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
@@ -143,6 +145,7 @@ const replayDeps = (): ReplayDeps => ({
     await new Queue({ key: REPLAY_QUEUE }).push({ body: { replayId } });
   },
   visibleIssueKeys,
+  visibleIssues,
 });
 resolver.define('startReplay', editorResolver(startReplay, replayDeps));
 resolver.define('getReplay', editorResolver(getReplay, replayDeps));
@@ -190,8 +193,10 @@ resolver.define('saveFeedback', feedbackResolver(saveFeedback, feedbackDeps));
 const homeDeps = (): HomeDeps => ({
   ...rovoDeps(),
   visibleIssueKeys,
+  visibleIssues,
   getMyDisplayName,
   getUserDisplayNames,
+  getUsers,
   recentApprovalRequests,
   postApprovalRequest,
 });

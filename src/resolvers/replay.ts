@@ -1,5 +1,6 @@
 import { queueErrorText } from '../queue/queueError';
-import { ruleWordsOf } from './home';
+import { ruleWordsOf, seeIssues } from './home';
+import type { IssueTypeInfo } from '../platform/jira';
 import { createHash } from 'node:crypto';
 import { fieldsUsed, summarize } from '../domain/replay';
 import type { Rule } from '../domain/rules';
@@ -45,6 +46,8 @@ export type ReplayDeps = EditorDeps & {
   pushReplay(replayId: string): Promise<void>;
   /** Which of these keys (at most 100) the caller can view. */
   visibleIssueKeys(keys: string[]): Promise<Set<string>>;
+  /** The same search with each visible issue's type (taste-3 ruling 2), when wired: used instead, never as well. */
+  visibleIssues?(keys: string[]): Promise<Map<string, IssueTypeInfo | null>>;
 };
 
 export const NARROW_WINDOW = 'Narrow the window (limit 1,000 requests).';
@@ -209,14 +212,14 @@ export async function startReplay(input: Input, context: unknown, deps: ReplayDe
 }
 
 /** The keys the caller can view: one check per 50 keys, a few at a time. A failing check hides its keys (fail closed). */
-async function visibleOf(deps: ReplayDeps, keys: string[]): Promise<Set<string>> {
+async function visibleOf(deps: ReplayDeps, keys: string[]): Promise<Map<string, IssueTypeInfo | null>> {
   const unique = [...new Set(keys)];
   const batches: string[][] = [];
   for (let i = 0; i < unique.length; i += VISIBILITY_BATCH) batches.push(unique.slice(i, i + VISIBILITY_BATCH));
-  const out = new Set<string>();
+  const out = new Map<string, IssueTypeInfo | null>();
   for (let i = 0; i < batches.length; i += VISIBILITY_CONCURRENCY) {
-    const answers = await Promise.all(batches.slice(i, i + VISIBILITY_CONCURRENCY).map((b) => deps.visibleIssueKeys(b)));
-    for (const set of answers) for (const k of set) out.add(k);
+    const answers = await Promise.all(batches.slice(i, i + VISIBILITY_CONCURRENCY).map((b) => seeIssues(deps, b)));
+    for (const seen of answers) for (const [k, t] of seen) out.set(k, t);
   }
   return out;
 }
@@ -255,7 +258,11 @@ export async function getReplay(input: Input, context: unknown, deps: ReplayDeps
   const failedIn: ReplayFailure[] = Array.isArray(result.failed) ? result.failed : [];
   if (replay.status === 'failed' && rows.length === 0 && failedIn.length === 0) return view;
   const visible = await visibleOf(deps, [...rows.map((r) => r.key), ...failedIn.flatMap((f) => f.keys)]);
-  const shown = rows.filter((r) => visible.has(r.key));
+  // the issue-type icon comes from the caller's own visibility search, never from the stored rows (taste-3 ruling 2)
+  const shown = rows.filter((r) => visible.has(r.key)).map((r) => {
+    const issueType = visible.get(r.key);
+    return issueType ? { ...r, issueType } : r;
+  });
   // Each chunk keeps its own "some keys hidden" mark before empty chunks are dropped (no index shift).
   const chunks = failedIn.map((f) => {
     const keys = f.keys.filter((k) => visible.has(k));

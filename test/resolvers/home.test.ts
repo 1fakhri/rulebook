@@ -670,6 +670,36 @@ describe('listDecisions (audit)', () => {
     for (let i = 2; i <= 60; i += 2) expect(all).not.toContain(`"PAY-${i}"`);
   });
 
+  it('taste-3 ruling 2: with visibleIssues wired, the same ONE search also gives each row its issue type; avatars come with the names', async () => {
+    const { deps, searches } = await setup({ decisions: many.slice(0, 6), visibleKeys: odd });
+    const typed: string[][] = [];
+    const types = (k: string) => (Number(k.split('-')[1]) % 3 === 0 ? { name: 'Bug' } : { name: 'Task', iconUrl: `https://acme.atlassian.net/icons/task.svg` });
+    deps.visibleIssues = vi.fn(async (keys: string[]) => {
+      typed.push(keys);
+      return new Map(keys.filter(odd).map((k) => [k, types(k)] as const));
+    });
+    const avatar = (id: string) => `https://secure.gravatar.com/avatar/${id}`;
+    deps.getUsers = vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, { displayName: id === CALLER ? 'Lee Lead' : 'Someone', avatarUrl: avatar(id) }])));
+    const names = vi.spyOn(deps, 'getUserDisplayNames');
+    const out = await listDecisions({}, CONTEXT, deps);
+    // one visibility search in all (visibleIssueKeys is not called as well), and still only visible rows
+    expect(typed).toHaveLength(1);
+    expect(searches).toHaveLength(0);
+    expect(names).not.toHaveBeenCalled();
+    const want = many.slice(0, 6).map((d) => d.issueKey).filter(odd);
+    expect(out.decisions.map((d) => d.issueKey)).toEqual(want);
+    expect(out.decisions.map((d) => d.issueType)).toEqual(want.map(types));
+    expect(out.decisions.every((d) => d.actor === 'Lee Lead' && d.actorAvatar === avatar(CALLER))).toBe(true);
+  });
+
+  it('taste-3 ruling 2: without visibleIssues or getUsers, rows carry no type and no avatar (and the old reads are used)', async () => {
+    const { deps, searches } = await setup({ decisions: many.slice(0, 3) });
+    const out = await listDecisions({}, CONTEXT, deps);
+    expect(searches).toHaveLength(1);
+    expect(out.decisions.some((d) => 'issueType' in d || 'actorAvatar' in d)).toBe(false);
+    expect(out.decisions[0].actor).toBe('Lee Lead');
+  });
+
   it('page-gates reasons and applies the filters', async () => {
     const { deps } = await setup({
       decisions: [

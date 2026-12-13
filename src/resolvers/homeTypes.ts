@@ -44,9 +44,14 @@ export type ApprovalView = {
 /** A field value used by a decision: `name` is the field id when the policy page is hidden. */
 export type FieldValueView = { id: string; name: string; value: string };
 
+/** An issue's type as the caller reads it (taste-3 ruling 2): its name, and Jira's own icon on an Atlassian host. */
+export type IssueTypeView = { name: string; iconUrl?: string };
+
 export type DecisionView = {
   id: string;
   issueKey: string;
+  /** The issue's type, from the caller's own visibility search (absent when Jira didn't say). */
+  issueType?: IssueTypeView;
   at: string;
   result: DecisionResultView;
   /**
@@ -63,6 +68,8 @@ export type DecisionView = {
   group?: string;
   /** Who made the transition (display name), when known. */
   actor?: string;
+  /** Their avatar (read as the caller with the name), on an Atlassian or Gravatar host only. */
+  actorAvatar?: string;
   approvals: ApprovalView[];
   fieldValues: FieldValueView[];
 };

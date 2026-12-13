@@ -11,6 +11,7 @@ import { SkeletonLine } from '../../components/Skeleton';
 import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
 import { TableSkeleton } from './TableSkeleton';
+import { IssueKey, Person } from '../../components/NativeObjects';
 
 type Option<T extends string> = { label: string; value: T };
 type Range = 'any' | '1d' | '7d' | '30d' | '90d';
@@ -303,8 +304,9 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
                   return (
                     <tr key={d.id}>
                       <td data-label="Request" className="rb-dec-key">
-                        <button type="button" className="rb-linkish rb-num" onClick={() => void openIssue(d.issueKey)}>
-                          {d.issueKey}
+                        {/* the issue-type icon beside the key (taste-3 ruling 2) */}
+                        <button type="button" className="rb-linkish" onClick={() => void openIssue(d.issueKey)}>
+                          <IssueKey issueKey={d.issueKey} type={d.issueType} />
                         </button>
                       </td>
                       <td data-label="Result" className="rb-dec-result">
@@ -319,7 +321,7 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
                       </td>
                       {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
                       <td data-label="Who" className="rb-dec-who">
-                        {d.actor ?? <span className="rb-subtlest">Unknown</span>}
+                        {d.actor ? <Person name={d.actor} src={d.actorAvatar} /> : <span className="rb-subtlest">Unknown</span>}
                       </td>
                       <td data-label="Time" className="rb-dec-time rb-nowrap">
                         {dateTime(d.at)}

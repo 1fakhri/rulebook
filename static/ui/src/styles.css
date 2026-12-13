@@ -2404,3 +2404,53 @@ html[data-color-mode='dark'] .rb-activity-legend {
     padding: 0 var(--ds-space-100);
   }
 }
+
+/* ---- Native Jira and Confluence objects (taste-3 ruling 2): issue-type icons, avatars, the page icon */
+.rb-issue-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-075);
+  white-space: nowrap;
+}
+.rb-issuetype {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--ds-radius-small);
+}
+.rb-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-100);
+  min-width: 0;
+}
+.rb-person-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rb-avatar {
+  display: inline-flex;
+  flex: none;
+}
+.rb-avatar-initials {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-background-accent-gray-subtler);
+  color: var(--ds-text);
+  font: var(--ds-font-body-small);
+  font-weight: var(--ds-font-weight-semibold);
+  letter-spacing: 0;
+}
+.rb-page-glyph {
+  display: inline-flex;
+  vertical-align: -3px;
+  margin-inline-end: var(--ds-space-050);
+  color: var(--ds-icon-subtle);
+}

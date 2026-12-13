@@ -426,6 +426,23 @@ describe('getReplay', () => {
     expect(view.result!.notRead).toBe(visibleUnread);
   });
 
+  it('taste-3 ruling 2: with visibleIssues wired, the same visibility search gives each shown row its issue type', async () => {
+    const { repo, deps, replayId, visibleCalls } = await started();
+    const typed: string[][] = [];
+    deps.visibleIssues = async (keys) => {
+      typed.push(keys);
+      return new Map(keys.filter((k) => k !== 'RFS-2').map((k) => [k, k === 'RFS-3' ? null : { name: 'Task' }] as const));
+    };
+    const rows = [rowOf('RFS-1'), rowOf('RFS-2'), rowOf('RFS-3')];
+    await repo.updateReplay(replayId, { status: 'done', progress: 100, result: { rows, failed: [], partial: false, processed: 3, elapsedMs: 10 } });
+    const view = await getReplay({ replayId }, CONTEXT, deps);
+    expect(typed).toEqual([['RFS-1', 'RFS-2', 'RFS-3']]);
+    expect(visibleCalls).toHaveLength(0); // one search, not two
+    expect(view.result!.rows.map((r) => [r.key, r.issueType])).toEqual([['RFS-1', { name: 'Task' }], ['RFS-3', undefined]]);
+    // the stored rows are never changed
+    expect(((await repo.getReplay(replayId))!.result as StoredReplayResult).rows.some((r) => 'issueType' in r)).toBe(false);
+  });
+
   it('reports a queued or running replay silent for over 16 minutes as failed (without changing it)', async () => {
     const { repo, deps, replayId } = await started();
     deps.now = () => new Date(Date.parse(NOW) + 15 * 60_000);

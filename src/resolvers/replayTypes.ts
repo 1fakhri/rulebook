@@ -9,6 +9,8 @@ export type ReplayStatusView = 'queued' | 'running' | 'done' | 'failed';
 /** One request in the replay, judged as it was at its transition (past) or as it is now (open). */
 export type ReplayRowView = {
   key: string;
+  /** The issue's type, from the caller's visibility search when the preview is read (taste-3 ruling 2). */
+  issueType?: { name: string; iconUrl?: string };
   /** Not yet through the governed transition: judged on current values as if it happened now. */
   open: boolean;
   /** YYYY-MM-DD: the Request date field when the issue has one, else the transition date (or created date, open). */

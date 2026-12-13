@@ -12,7 +12,7 @@ vi.mock('@forge/api', () => {
 
 import {
   APPROVAL_REQUEST_PROPERTY, NEEDS_ACTION_PROPERTY, addIssueLabel, getMyDisplayName, getUserDisplayNames, postApprovalRequest, postNeedsActionComment,
-  recentApprovalRequests, visibleIssueKeys,
+  getUsers, recentApprovalRequests, safeImageUrl, visibleIssueKeys, visibleIssues,
 } from '../../src/platform/jira';
 import { PlatformError } from '../../src/platform/http';
 
@@ -46,6 +46,41 @@ describe('visibleIssueKeys (one JQL search as the caller)', () => {
     asUser.requestJira.mockClear();
     expect((await visibleIssueKeys(['nope'])).size).toBe(0);
     expect(asUser.requestJira).not.toHaveBeenCalled();
+  });
+});
+
+describe('visibleIssues (taste-3 ruling 2): the same one search as the caller, with each issue type', () => {
+  it('asks for issuetype only, keeps asked keys, and keeps an icon only on an Atlassian host', async () => {
+    const site = 'https://acme.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium';
+    asUser.requestJira.mockResolvedValueOnce(ok({ issues: [
+      { key: 'PAY-1', fields: { issuetype: { name: 'Task', iconUrl: site } } },
+      { key: 'PAY-2', fields: { issuetype: { name: 'Bug', iconUrl: 'https://evil.example/x.png' } } },
+      { key: 'PAY-3', fields: {} },
+      { key: 'OTHER-9', fields: { issuetype: { name: 'Task' } } },
+    ] }));
+    const out = await visibleIssues(['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4']);
+    expect([...out]).toEqual([['PAY-1', { name: 'Task', iconUrl: site }], ['PAY-2', { name: 'Bug' }], ['PAY-3', null]]);
+    expect(asUser.requestJira).toHaveBeenCalledTimes(1);
+    expect(asApp.requestJira).not.toHaveBeenCalled();
+    expect(JSON.parse(asUser.requestJira.mock.calls[0][1].body)).toEqual({ jql: 'key in ("PAY-1", "PAY-2", "PAY-3", "PAY-4")', fields: ['issuetype'], maxResults: 100 });
+    // the visibility answer is visibleIssueKeys' own
+    asUser.requestJira.mockResolvedValueOnce(ok({ errorMessages: ['none'] }, 400));
+    expect((await visibleIssues(['PAY-1'])).size).toBe(0);
+  });
+
+  it('safeImageUrl keeps https URLs on the site, the avatar service or Gravatar, nothing else', () => {
+    const keep = [
+      'https://acme.atlassian.net/images/icons/issuetypes/task.svg',
+      'https://secure.gravatar.com/avatar/abc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSO-4.png',
+      'https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/initials/SO-4.png',
+      'https://api.atlassian.com/ex/jira/x/avatar.png',
+    ];
+    for (const u of keep) expect(safeImageUrl(u), u).toBe(new URL(u).toString());
+    const drop = [
+      'http://acme.atlassian.net/x.png', 'https://acme.atlassian.net.evil.example/x.png', 'https://evil.example/atlassian.net/x.png',
+      'https://user:pw@acme.atlassian.net/x.png', 'https://acme.atlassian.net:8443/x.png', 'javascript:alert(1)', 'data:image/png;base64,AAAA', 42, undefined,
+    ];
+    for (const u of drop) expect(safeImageUrl(u), String(u)).toBeUndefined();
   });
 });
 
@@ -114,6 +149,19 @@ describe('names', () => {
     expect(String(asUser.requestJira.mock.calls[0][0])).toBe('/rest/api/3/user/bulk?maxResults=50&accountId=a1');
     asUser.requestJira.mockClear();
     expect(await getUserDisplayNames([])).toEqual({});
+    // taste-3 ruling 2: the same one read, with the 24 px avatar when it is on an allowed host
+    asUser.requestJira.mockResolvedValueOnce(ok({ values: [
+      { accountId: 'a1', displayName: 'Dana Cho', avatarUrls: { '24x24': 'https://secure.gravatar.com/avatar/a1?s=24', '48x48': 'https://secure.gravatar.com/avatar/a1?s=48' } },
+      { accountId: 'a2', displayName: 'Lee Park', avatarUrls: { '24x24': 'https://tracker.example/a2.png' } },
+      { accountId: 'a3', displayName: 'Mia Novak' },
+    ] }));
+    expect(await getUsers(['a1', 'a2', 'a3'])).toEqual({
+      a1: { displayName: 'Dana Cho', avatarUrl: 'https://secure.gravatar.com/avatar/a1?s=24' },
+      a2: { displayName: 'Lee Park' },
+      a3: { displayName: 'Mia Novak' },
+    });
+    expect(asUser.requestJira.mock.calls.at(-1)![0]).toBe('/rest/api/3/user/bulk?maxResults=50&accountId=a1&accountId=a2&accountId=a3');
+    asUser.requestJira.mockClear();
     expect(asUser.requestJira).not.toHaveBeenCalled();
     asUser.requestJira.mockResolvedValueOnce(ok({ displayName: 'Lee Lead' }));
     expect(await getMyDisplayName()).toBe('Lee Lead');

@@ -67,6 +67,7 @@ export function sampleRows(from = 500, to = 300, windowDays = 30): ReplayRowView
       const a = judge(r, after);
       return {
         key: `RFS-${r.seq}`,
+        issueType: { name: 'Task' },
         open: r.open,
         date: r.requestDate,
         dateSource: 'request' as const,

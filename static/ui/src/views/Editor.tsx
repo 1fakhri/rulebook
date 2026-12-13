@@ -3,6 +3,7 @@ import Button from '@atlaskit/button/new';
 import { AutoDismissFlag, FlagGroup } from '@atlaskit/flag';
 import Heading from '@atlaskit/heading';
 import StatusSuccessIcon from '@atlaskit/icon/core/status-success';
+import PageIcon from '@atlaskit/icon/core/page';
 import { Lozenge } from '../components/Lozenge';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import { token } from '@atlaskit/tokens';
@@ -672,7 +673,7 @@ export function Editor({ host }: { host: Host }) {
         actions={
           <>
             {s.canEdit && projectKey && ruleCount > 0 && <Button onClick={() => toMode('preview')}>Preview impact</Button>}
-            <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+            <Button appearance="subtle" iconBefore={PageIcon} onClick={() => void openPage(pageId)}>
               View page
             </Button>
           </>

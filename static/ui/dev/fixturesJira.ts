@@ -69,6 +69,8 @@ const FIELDS = [
 function decision(over: Partial<DecisionView> & Pick<DecisionView, 'id' | 'at' | 'result'>): DecisionView {
   return {
     issueKey: 'RFS-142',
+    // the sample's requests are Tasks (the business template); the harness has no site, so the ADS glyph draws it
+    issueType: { name: 'Task' },
     reason: '',
     ruleId: 'r-refund-500-v2',
     cite: cite(N_MAIN),

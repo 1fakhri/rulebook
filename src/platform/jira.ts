@@ -115,22 +115,55 @@ const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-\d{1,12}$/;
 const ACCOUNT_ID = /^[A-Za-z0-9:_-]{1,128}$/;
 export const MAX_VISIBILITY_KEYS = 100;
 
+/** An issue's type as the caller reads it: the name, and Jira's icon when its URL is on an Atlassian host. */
+export type IssueTypeInfo = { name: string; iconUrl?: string };
+
 /**
- * Which of these issue keys the CALLER can view: ONE JQL search as the user (`key in (...)`, fields=key). Jira answers
- * 200 with the visible issues (and a warning for the others) when at least one is visible, and 400 ("does not exist or
- * you do not have permission") when none is: 400 is "none visible". Any other failure throws (the caller fails closed).
+ * Hosts an image URL from Jira may point at (taste-3 ruling 2): the site itself, Atlassian's avatar service and the
+ * Gravatar front of it. These are the hosts Forge's Custom UI CSP already allows in img-src, so no manifest change
+ * (no new egress, no new permission). Anything else is dropped and the UI draws its own glyph or initials.
+ */
+const IMAGE_HOSTS = [/^[a-z0-9-]+\.atlassian\.net$/, /^[a-z0-9-]+\.jira\.com$/, /^api\.atlassian\.com$/, /^secure\.gravatar\.com$/, /^avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net$/];
+export function safeImageUrl(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > 1000) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return undefined;
+  return IMAGE_HOSTS.some((h) => h.test(u.hostname)) ? u.toString() : undefined;
+}
+
+/**
+ * Which of these issue keys the CALLER can view: ONE JQL search as the user (`key in (...)`). Jira answers 200 with the
+ * visible issues (and a warning for the others) when at least one is visible, and 400 ("does not exist or you do not
+ * have permission") when none is: 400 is "none visible". Any other failure throws (the caller fails closed).
  * Keys that don't look like issue keys are never sent and never visible.
  */
 export async function visibleIssueKeys(keys: string[]): Promise<Set<string>> {
+  return new Set((await searchVisible(keys, ['key'])).keys());
+}
+
+/**
+ * The same one search as the caller, asking also for each visible issue's type (taste-3 ruling 2: the issue-type icon
+ * next to its key). The visibility answer is visibleIssueKeys' own; a type Jira didn't send is null.
+ */
+export async function visibleIssues(keys: string[]): Promise<Map<string, IssueTypeInfo | null>> {
+  return searchVisible(keys, ['issuetype']);
+}
+
+async function searchVisible(keys: string[], fields: string[]): Promise<Map<string, IssueTypeInfo | null>> {
   const wanted = [...new Set(keys.filter((k) => ISSUE_KEY.test(k)))];
-  if (wanted.length === 0) return new Set();
+  if (wanted.length === 0) return new Map();
   if (wanted.length > MAX_VISIBILITY_KEYS) throw new PlatformError(0, 'visibleIssueKeys', 'TRUNCATED');
   const asked = new Set(wanted);
   const search = (list: string[]) =>
     jiraPost('user', route`/rest/api/3/search/jql`, {
       // Quoted keys: an unquoted key whose project was deleted or renamed is a JQL syntax-level error on some sites.
       jql: `key in (${list.map((k) => `"${k}"`).join(', ')})`,
-      fields: ['key'],
+      fields,
       maxResults: MAX_VISIBILITY_KEYS,
     });
   let res = await search(wanted);
@@ -140,12 +173,20 @@ export async function visibleIssueKeys(keys: string[]): Promise<Set<string>> {
     // so one deleted project doesn't empty the whole page. Fail closed: anything else is "none visible".
     const named = unknownKeysIn(await res.json().catch(() => ({})), asked);
     const rest = wanted.filter((k) => !named.has(k));
-    if (named.size === 0 || rest.length === 0) return new Set();
+    if (named.size === 0 || rest.length === 0) return new Map();
     res = await search(rest);
   }
-  if (res.status === 400) return new Set();
-  const body = await okJson<{ issues?: { key?: unknown }[] }>(res, 'visibleIssueKeys');
-  return new Set((body.issues ?? []).map((i) => i.key).filter((k): k is string => typeof k === 'string' && asked.has(k)));
+  if (res.status === 400) return new Map();
+  const body = await okJson<{ issues?: { key?: unknown; fields?: { issuetype?: { name?: unknown; iconUrl?: unknown } | null } }[] }>(res, 'visibleIssueKeys');
+  const out = new Map<string, IssueTypeInfo | null>();
+  for (const i of body.issues ?? []) {
+    if (typeof i.key !== 'string' || !asked.has(i.key)) continue;
+    const t = i.fields?.issuetype;
+    const name = typeof t?.name === 'string' ? t.name.trim().slice(0, 60) : '';
+    const iconUrl = safeImageUrl(t?.iconUrl);
+    out.set(i.key, name ? { name, ...(iconUrl ? { iconUrl } : {}) } : null);
+  }
+  return out;
 }
 
 /** Asked keys that a JQL 400 names in its error messages ("An issue with key 'X-1' does not exist ..."). */
@@ -169,14 +210,27 @@ export async function getMyDisplayName(): Promise<string> {
 
 /** Display names of up to 50 accounts, as the caller (`/user/bulk`). Unknown or hidden accounts are simply absent. */
 export async function getUserDisplayNames(accountIds: string[]): Promise<Record<string, string>> {
+  const users = await getUsers(accountIds);
+  return Object.fromEntries(Object.entries(users).map(([id, u]) => [id, u.displayName]));
+}
+
+export type UserInfo = { displayName: string; avatarUrl?: string };
+
+/**
+ * Display names and avatars of up to 50 accounts, as the caller (the same one `/user/bulk` read; taste-3 ruling 2): the
+ * 24 px avatar (48 px when that is all Jira sends), only on an Atlassian or Gravatar host (safeImageUrl).
+ */
+export async function getUsers(accountIds: string[]): Promise<Record<string, UserInfo>> {
   const ids = [...new Set(accountIds.filter((a) => ACCOUNT_ID.test(a)))].slice(0, 50);
   if (ids.length === 0) return {};
   const query = ids.map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
   const res = await jira('user', assumeTrustedRoute(`/rest/api/3/user/bulk?maxResults=50&${query}`));
-  const body = await okJson<{ values?: { accountId?: unknown; displayName?: unknown }[] }>(res, 'getUserDisplayNames');
-  const out: Record<string, string> = {};
+  const body = await okJson<{ values?: { accountId?: unknown; displayName?: unknown; avatarUrls?: Record<string, unknown> }[] }>(res, 'getUserDisplayNames');
+  const out: Record<string, UserInfo> = {};
   for (const u of body.values ?? []) {
-    if (typeof u.accountId === 'string' && typeof u.displayName === 'string') out[u.accountId] = u.displayName;
+    if (typeof u.accountId !== 'string' || typeof u.displayName !== 'string') continue;
+    const avatarUrl = safeImageUrl(u.avatarUrls?.['24x24'] ?? u.avatarUrls?.['48x48']);
+    out[u.accountId] = { displayName: u.displayName, ...(avatarUrl ? { avatarUrl } : {}) };
   }
   return out;
 }

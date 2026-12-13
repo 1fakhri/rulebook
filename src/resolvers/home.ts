@@ -1,6 +1,6 @@
 import type { Condition, Rule } from '../domain/rules';
 import { PlatformError } from '../platform/http';
-import type { ApprovalRequestMark } from '../platform/jira';
+import type { ApprovalRequestMark, IssueTypeInfo, UserInfo } from '../platform/jira';
 import type { Outcome } from '../validator/governedTransition';
 import {
   HIDDEN_POLICY, ISSUE_KEY, RovoInputError, governingOutcomes, issueKeyOf, issueProjectOf, policyCiter, type Citation, type Input,
@@ -37,6 +37,15 @@ export type HomeDeps = RovoDeps & {
   getMyDisplayName(): Promise<string>;
   /** Display names as the caller; missing accounts are absent. */
   getUserDisplayNames(accountIds: string[]): Promise<Record<string, string>>;
+  /**
+   * The same read with avatars (taste-3 ruling 2), when wired: used instead of getUserDisplayNames, never as well.
+   */
+  getUsers?(accountIds: string[]): Promise<Record<string, UserInfo>>;
+  /**
+   * visibleIssueKeys' own search, also returning each visible issue's type (taste-3 ruling 2), when wired: used instead
+   * of visibleIssueKeys, never as well, so the caller's visibility check is the same one search.
+   */
+  visibleIssues?(keys: string[]): Promise<Map<string, IssueTypeInfo | null>>;
   recentApprovalRequests(issueKey: string): Promise<ApprovalRequestMark[]>;
   /** Posts the comment AS THE CALLER. */
   postApprovalRequest(issueKey: string, text: string, ruleId: string): Promise<void>;
@@ -154,7 +163,9 @@ export function precheckClause(o: Pick<Outcome, 'result' | 'reason'>, rule: { re
  * (name, group, time) and the field values used. Rules are read from the store (any status: old decisions cite
  * retired versions); names come from the evidence, else one user lookup as the caller.
  */
-async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: ReturnType<typeof policyCiter>): Promise<DecisionView[]> {
+async function decisionViews(
+  deps: HomeDeps, rows: StoredDecision[], citer: ReturnType<typeof policyCiter>, types?: Map<string, IssueTypeInfo | null>,
+): Promise<DecisionView[]> {
   // The rules of every policy on the page: one set query (security gate 2 M1(b)).
   const policyIds = [...new Set(rows.filter((d) => d.policyId && d.ruleId).map((d) => d.policyId!))];
   const allRules = policyIds.length ? await deps.repo.listRulesForPolicies(policyIds).catch(() => [] as StoredRule[]) : [];
@@ -167,7 +178,8 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
     if (d.actorAccountId) ids.add(d.actorAccountId);
     if (!d.evidence?.approvals) for (const a of d.evidence?.approverAccountIds ?? []) ids.add(a);
   }
-  const names = ids.size ? await deps.getUserDisplayNames([...ids]).catch(() => ({}) as Record<string, string>) : {};
+  const users = ids.size ? await usersOf(deps, [...ids]) : {};
+  const names: Record<string, string> = Object.fromEntries(Object.entries(users).map(([id, u]) => [id, u.displayName]));
 
   const out: DecisionView[] = [];
   for (const d of rows) {
@@ -202,21 +214,40 @@ async function decisionViews(deps: HomeDeps, rows: StoredDecision[], citer: Retu
         }))
       : (d.evidence?.approverAccountIds ?? []).slice(0, 20).map((id) => ({ displayName: names[id] ?? 'A Jira user' }));
 
+    const issueType = types?.get(d.issueKey);
+    const actorAvatar = d.actorAccountId ? users[d.actorAccountId]?.avatarUrl : undefined;
     out.push({
       id: d.id,
       issueKey: d.issueKey,
+      ...(issueType ? { issueType } : {}),
       at: d.at,
       result: d.result,
       reason,
       ...(d.ruleId ? { ruleId: d.ruleId } : {}),
       ...(cite ? { cite } : {}),
       ...(rule && shown ? { transitionName: rule.scope.transitionName, group: rule.requirement.group, rule: ruleWordsOf(rule) } : {}),
-      ...(d.actorAccountId && names[d.actorAccountId] ? { actor: names[d.actorAccountId] } : {}),
+      ...(d.actorAccountId && names[d.actorAccountId] ? { actor: names[d.actorAccountId], ...(actorAvatar ? { actorAvatar } : {}) } : {}),
       approvals,
       fieldValues,
     });
   }
   return out;
+}
+
+/** Names (and avatars, when wired) of these accounts as the caller; a failed read is no names, never an error. */
+async function usersOf(deps: HomeDeps, ids: string[]): Promise<Record<string, UserInfo>> {
+  if (deps.getUsers) return deps.getUsers(ids).catch(() => ({}));
+  const names = await deps.getUserDisplayNames(ids).catch(() => ({}) as Record<string, string>);
+  return Object.fromEntries(Object.entries(names).map(([id, displayName]) => [id, { displayName }]));
+}
+
+/**
+ * Which of these keys the caller can view, with each one's type when visibleIssues is wired: THE visibility check
+ * (one search as the caller per call), in either form. A key absent from the map is not visible.
+ */
+export async function seeIssues(deps: Pick<HomeDeps, 'visibleIssueKeys' | 'visibleIssues'>, keys: string[]): Promise<Map<string, IssueTypeInfo | null>> {
+  if (deps.visibleIssues) return deps.visibleIssues(keys);
+  return new Map([...(await deps.visibleIssueKeys(keys))].map((k) => [k, null]));
 }
 
 /** Decisions of one issue grouped by transition (same time), newest first; each check takes its most severe result. */
@@ -378,11 +409,11 @@ const VISIBILITY_BATCH = 100;
 const DAY_MS = 86_400_000;
 
 /** Which of these keys the caller can view: the Decisions view's filter (one search as the caller), per 100 keys. */
-async function visibleIn(deps: HomeDeps, keys: string[]): Promise<Set<string>> {
+async function visibleIn(deps: HomeDeps, keys: string[]): Promise<Map<string, IssueTypeInfo | null>> {
   const batches: string[][] = [];
   for (let i = 0; i < keys.length; i += VISIBILITY_BATCH) batches.push(keys.slice(i, i + VISIBILITY_BATCH));
-  const out = new Set<string>();
-  for (const seen of await Promise.all(batches.map((b) => deps.visibleIssueKeys(b)))) for (const k of seen) out.add(k);
+  const out = new Map<string, IssueTypeInfo | null>();
+  for (const seen of await Promise.all(batches.map((b) => seeIssues(deps, b)))) for (const [k, t] of seen) out.set(k, t);
   return out;
 }
 
@@ -442,7 +473,7 @@ async function recentDecisions(deps: HomeDeps, since: string, visiblePolicyIds: 
   const mine = recent?.filter((d) => visiblePolicyIds.has(d.policyId)) ?? [];
   const activityKeys = keysOf(mine);
   const keys = [...new Set([...keysOf(notChecked ?? []).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
-  const seen = keys.length ? await visibleIn(deps, keys) : new Set<string>();
+  const seen = keys.length ? await visibleIn(deps, keys) : new Map<string, IssueTypeInfo | null>();
   const asked = new Set(keys);
   return {
     notChecked30d: notChecked ? new Set(notChecked.filter((d) => seen.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size : null,
@@ -647,9 +678,9 @@ async function decisionPage(
   }
   const rows = await deps.repo.listDecisions({ policyId, result, from, to, before, limit: DECISION_PAGE });
   // ONE search as the caller for the whole page; rows on issues they can't view are dropped here.
-  const visible = rows.length ? await deps.visibleIssueKeys(rows.map((d) => d.issueKey)) : new Set<string>();
+  const visible = rows.length ? await seeIssues(deps, rows.map((d) => d.issueKey)) : new Map<string, IssueTypeInfo | null>();
   const kept = rows.filter((d) => visible.has(d.issueKey));
-  const decisions = await decisionViews(deps, kept, policyCiter(deps));
+  const decisions = await decisionViews(deps, kept, policyCiter(deps), visible);
   const nextCursor = rows.length === DECISION_PAGE ? encodeCursor(rows[rows.length - 1]) : null;
   return { decisions, morePages: nextCursor !== null, nextCursor };
 }

@@ -16,6 +16,7 @@ import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
 import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural, policyCiteLabel } from '../format';
 import { openConfluencePage, type Host } from '../host';
+import { PageGlyph, PersonAvatar } from '../components/NativeObjects';
 import type { CheckView, DecisionView, GovernedRuleView, IssueGovernance } from '../types';
 
 /**
@@ -38,6 +39,7 @@ function PolicyCite({ host, cite, chips }: { host: Host; cite: GovernedRuleView[
   const pageId = cite.pageId;
   return (
     <button type="button" className="rb-linkish rb-panel-policy" onClick={() => void openConfluencePage(host, pageId)}>
+      <PageGlyph />
       {label}
       <span className="rb-visually-hidden"> (opens the policy page in a new tab)</span>
     </button>
@@ -159,10 +161,13 @@ function whoLine(check: CheckView): string {
 
 /** The last check: the decision line (outcome, who, when), then each decision with its evidence; no card (taste-1 ruling 3). */
 function CheckCard({ check, governed }: { check: CheckView; governed: Set<string> }) {
+  // the person who moved it, as an ADS Avatar beside their name (taste-3 ruling 2)
+  const who = check.decisions.find((d) => d.actor);
   return (
     <article className="rb-decision rb-stack-100" aria-labelledby="rb-last-decision">
       <p className="rb-row rb-row--tight rb-decision-line">
         <Outcome result={check.result} />
+        {who?.actor && <PersonAvatar name={who.actor} src={who.actorAvatar} />}
         <span className="rb-meta-inline" id="rb-last-decision">
           {whoLine(check)}
         </span>

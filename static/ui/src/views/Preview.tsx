@@ -20,6 +20,7 @@ import { PUBLISHED_DIFFERS, STAGING_EXPIRED, StagingStatus } from '../components
 import { plural, shortDate } from '../format';
 import { stageCard } from '../stageCopy';
 import { openPage, type Host } from '../host';
+import { IssueKey } from '../components/NativeObjects';
 import { useMediaQuery } from '../useMediaQuery';
 import {
   editGroup, groupRows, headlineFigures, headlineParts, headlineText, openAffectedOf, outcomeOf, progressText, runKey, stripDate, windowChange,
@@ -183,7 +184,8 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
                         void router.open(url);
                       }}
                     >
-                      {r.key}
+                      {/* the issue-type icon beside the key (taste-3 ruling 2) */}
+                      <IssueKey issueKey={r.key} type={r.issueType} />
                     </a>
                     <span className="rb-meta">{open ? `Requested ${dayText(r.date)}` : dayText(stripDate(r))}</span>
                   </td>
@@ -421,7 +423,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
               <PageIcon label="" color="currentColor" />
             </button>
           ) : (
-            <Button appearance="subtle" onClick={() => void openPage(pageId)}>
+            <Button appearance="subtle" iconBefore={PageIcon} onClick={() => void openPage(pageId)}>
               View page
             </Button>
           )

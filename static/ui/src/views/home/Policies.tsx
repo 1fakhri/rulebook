@@ -18,6 +18,7 @@ import { openConfluencePage, openEditorFromJira, openProject, type Host } from '
 import type { PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
 import { router } from '@forge/bridge';
 import { SAMPLE_GROUP, SAMPLE_PROJECT } from '../../sampleCopy';
+import { PageGlyph } from '../../components/NativeObjects';
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
 
@@ -237,6 +238,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
                             void openEditorFromJira(host, p.pageId);
                           }}
                         >
+                          <PageGlyph />
                           {p.title}
                           <span className="rb-visually-hidden"> (opens its rules in the rule editor)</span>
                         </a>
@@ -290,6 +292,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
                           void openConfluencePage(host, p.pageId);
                         }}
                       >
+                        <PageGlyph />
                         Open page<span className="rb-visually-hidden">: {p.title}</span>
                       </a>
                     </td>
