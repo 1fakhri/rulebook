@@ -14,7 +14,8 @@ import { NeedsHuman } from '../components/NeedsHuman';
 import { ProjectPicker } from '../components/ProjectPicker';
 import { RuleCard } from '../components/RuleCard';
 import { LoadError } from '../components/LoadError';
-import { PolicyQuote, type QuoteItem } from '../components/PolicyQuote';
+import { PolicyQuote, QuoteChip, type QuoteItem } from '../components/PolicyQuote';
+import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { StagingStatus } from '../components/StagingStatus';
@@ -110,6 +111,8 @@ export function Editor({ host }: { host: Host }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState<DraftingMarker | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
+  /** The in-force rules, folded to one line while a draft or staged version is shown (taste-1 ruling 1). */
+  const [showInForce, setShowInForce] = useState(false);
   const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
   /** Draft cards holding an edit that failed: neither counted nor approved by "Approve N rules". */
   const [invalidIds, setInvalidIds] = useState<Set<string>>(() => new Set());
@@ -214,11 +217,19 @@ export function Editor({ host }: { host: Host }) {
       if (!state) return;
       const all = [...state.rules.draft, ...state.rules.staged, ...state.rules.active];
       const rule = all.find((r) => ruleSentenceIds(r, state.sentences).includes(sentenceId) || r.sentenceIds.includes(sentenceId));
-      const el = rule ? cards.current.get(`${rule.id}-${rule.version}`) : undefined;
-      if (el) {
-        el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
-        el.focus({ preventScroll: true });
-      }
+      if (!rule) return;
+      const go = () => {
+        const el = cards.current.get(`${rule.id}-${rule.version}`);
+        if (el) {
+          el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+          el.focus({ preventScroll: true });
+        }
+      };
+      // a rule only in the folded in-force line: unfold it, then go to its card once it renders
+      if (!cards.current.has(`${rule.id}-${rule.version}`) && rule.status === 'active') {
+        setShowInForce(true);
+        window.setTimeout(go, 0);
+      } else go();
     },
     [state],
   );
@@ -377,6 +388,25 @@ export function Editor({ host }: { host: Host }) {
     void setEditorView(pageId, m === 'preview' ? 'preview' : undefined);
   };
 
+  /** A staged rule worded exactly like the rule in force it replaces: it changes nothing, so it isn't shown in full. */
+  const unchanged = (r: RuleView) => {
+    const prev = previousOf(r);
+    return !!prev && ruleSentence(prev) === ruleSentence(r);
+  };
+  const stagedChanged = s.rules.staged.filter((r) => !unchanged(r));
+  const stagedSame = s.rules.staged.filter(unchanged);
+  // ruling 1: while a draft or staged version is shown, the rules in force fold into one line
+  const foldable = (drafts.length > 0 || s.rules.staged.length > 0) && s.rules.active.length > 0;
+  const inForceFolded = foldable && !showInForce;
+  const registerCard = (keys: string[]) => (el: HTMLElement | null) => {
+    for (const k of keys) {
+      if (el) {
+        el.tabIndex = -1;
+        cards.current.set(k, el as HTMLDivElement);
+      } else cards.current.delete(k);
+    }
+  };
+
   const card = (r: RuleView) => (
     <RuleCard
       ref={(el) => {
@@ -424,16 +454,40 @@ export function Editor({ host }: { host: Host }) {
     );
   };
 
-  const ruleGroup = (title: string, meta: string, list: RuleView[], withQuotes: boolean) =>
-    list.length > 0 && (
+  const ruleGroup = (title: string, meta: ReactNode, list: RuleView[], withQuotes: boolean, same: RuleView[] = []) =>
+    (list.length > 0 || same.length > 0) && (
       <section className="rb-stack-100" aria-label={title}>
         <div className="rb-spread">
           <h2 className="rb-section-title">{title}</h2>
           <span className="rb-meta">{meta}</span>
         </div>
-        <ul className="rb-cards">{list.map((r) => (narrow ? paired(r, withQuotes) : <li key={`${r.id}-${r.version}`}>{card(r)}</li>))}</ul>
+        {list.length > 0 && (
+          <ul className="rb-cards">{list.map((r) => (narrow ? paired(r, withQuotes) : <li key={`${r.id}-${r.version}`}>{card(r)}</li>))}</ul>
+        )}
+        {/* only the rules that change are shown in full (taste-1 ruling 1); the rest is one line of § chips */}
+        {same.length > 0 && (
+          <p className="rb-fold-line" ref={registerCard(same.map((r) => `${r.id}-${r.version}`))}>
+            <span className="rb-meta-inline">{`Unchanged from v${activeVersion ?? ''}:`}</span>
+            {same.flatMap((r) =>
+              r.cites.map((c) => (
+                <QuoteChip
+                  key={`${r.id}-${c.sentenceId}`}
+                  n={c.n}
+                  label={c.n ? `Show sentence ${c.n}, unchanged from v${activeVersion ?? ''}` : 'Cited sentence is no longer on the page'}
+                  onClick={() => showSentence(c.sentenceId)}
+                />
+              )),
+            )}
+          </p>
+        )}
       </section>
     );
+  const inForceToggle = (open: boolean) => (
+    <button type="button" className="rb-linkish rb-fold-toggle" aria-expanded={open} onClick={() => setShowInForce(!open)}>
+      {open ? 'Hide' : 'Show'}
+      <span className="rb-visually-hidden"> the rules in force</span>
+    </button>
+  );
 
   const sentenceList = (list: SentenceView[], withCoach: boolean, withRemoved = true) => {
     const items: QuoteItem[] = list.map((x) => itemOf(x, withCoach));
@@ -530,6 +584,9 @@ export function Editor({ host }: { host: Host }) {
       </section>
     );
   } else {
+    // narrow: the sentences already quoted above a rule shown in full; the others are listed once at the end
+    const quotedGroup = drafts.length > 0 ? drafts : s.rules.staged.length > 0 ? stagedChanged : s.rules.active;
+    const quotedAbove = new Set(quotedGroup.flatMap((r) => ruleSentenceIds(r, s.sentences)));
     main = (
       <div className="rb-stack-300">
         {drafts.length > 0 && (
@@ -545,20 +602,36 @@ export function Editor({ host }: { host: Host }) {
         )}
         {ruleGroup(
           `Staged · v${s.staging?.version ?? latest}`,
-          plural(s.rules.staged.length, 'rule'),
-          s.rules.staged,
+          stagedSame.length ? `${plural(stagedChanged.length, 'rule')} ${stagedChanged.length === 1 ? 'changes' : 'change'}` : plural(s.rules.staged.length, 'rule'),
+          stagedChanged,
           drafts.length === 0,
+          stagedSame,
         )}
-        {ruleGroup(
-          `In force${activeVersion ? ` · v${activeVersion}` : ''}`,
-          s.policy?.activeSince ? `Since ${shortDate(s.policy.activeSince)}` : '',
-          s.rules.active,
-          drafts.length === 0 && s.rules.staged.length === 0,
+        {inForceFolded ? (
+          // "In force · v1 · 2 rules (show)": one line while a draft or staged version is the subject (taste-1 ruling 1)
+          <section className="rb-fold" aria-label="In force">
+            <h2 className="rb-section-title">{`In force${activeVersion ? ` · v${activeVersion}` : ''}`}</h2>
+            <span className="rb-meta-inline">
+              {plural(s.rules.active.length, 'rule')}
+              {s.policy?.activeSince ? ` · since ${shortDate(s.policy.activeSince)}` : ''}
+            </span>
+            {inForceToggle(false)}
+          </section>
+        ) : (
+          ruleGroup(
+            `In force${activeVersion ? ` · v${activeVersion}` : ''}`,
+            <>
+              {s.policy?.activeSince ? `Since ${shortDate(s.policy.activeSince)}` : ''}
+              {foldable && <> · {inForceToggle(true)}</>}
+            </>,
+            s.rules.active,
+            drafts.length === 0 && s.rules.staged.length === 0,
+          )
         )}
         {narrow && (
           <section className="rb-stack-100" aria-label="Other sentences">
             <h2 className="rb-section-title">Other sentences on the page</h2>
-            {sentenceList(quoted.filter((x) => !counts.has(x.id)), false)}
+            {sentenceList(quoted.filter((x) => !quotedAbove.has(x.id)), false)}
           </section>
         )}
       </div>

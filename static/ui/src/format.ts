@@ -1,4 +1,4 @@
-import type { DecisionResultView, RuleView } from './types';
+import type { DecisionResultView, DecisionView, RuleView, RuleWordsView } from './types';
 
 /** "§2" or "§2, §4"; a sentence no longer on the page reads "§–". */
 export const citeLabel = (r: RuleView) => r.cites.map((c) => `§${c.n ?? '–'}`).join(' ');
@@ -86,3 +86,52 @@ export function policyCiteLabel(
   return chips ? `${cite.policy} v${cite.version}` : `${cite.policy} ${citation(cite)}`;
 }
 
+/** One rule the Decisions rows share, said once above them (taste-1 ruling 1). */
+export type DecisionRule = {
+  key: string;
+  /** The rule line's element id, the target of each row's chip. */
+  domId: string;
+  /** "§2", or "§2 §3" for a rule citing several sentences. */
+  chip: string;
+  policy: string;
+  version: number;
+  rule: RuleWordsView;
+  /** The decisions (row ids) that checked it. */
+  ids: string[];
+};
+
+/**
+ * The rules of the decisions shown, in the order they first appear: one per policy version and rule. Only rules whose
+ * policy page the caller can view (a hidden one has no rule words: its row says "Blocked by a Rulebook policy (v1 §3)").
+ */
+export function decisionRules(rows: DecisionView[]): DecisionRule[] {
+  const out: DecisionRule[] = [];
+  for (const d of rows) {
+    if (!d.rule || !d.cite?.visible) continue;
+    const key = `${d.cite.policyId}|${d.cite.version}|${d.ruleId ?? JSON.stringify(d.rule)}`;
+    const known = out.find((r) => r.key === key);
+    if (known) {
+      known.ids.push(d.id);
+      continue;
+    }
+    out.push({
+      key,
+      domId: `rb-dec-rule-${out.length + 1}`,
+      chip: (d.cite.ns?.length ? d.cite.ns : [d.cite.n]).map((n) => `§${n ?? '–'}`).join(' '),
+      policy: d.cite.policy,
+      version: d.cite.version,
+      rule: d.rule,
+      ids: [d.id],
+    });
+  }
+  return out;
+}
+
+/**
+ * A row's short outcome: the lozenge already says "not checked", so a "Not checked: " lead is dropped ("Amount is
+ * empty, so Rulebook refused the transition."). The full reason stays in the cell's title.
+ */
+export function shortReason(reason: string): string {
+  const rest = reason.replace(/^not checked:\s*/i, '');
+  return rest === reason || !rest ? reason : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+}

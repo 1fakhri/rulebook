@@ -7,20 +7,16 @@ export function SkeletonLine({ width = '100%', height = 12, subtle = false }: { 
 export function CardSkeleton({ label = 'Loading rule', chip }: { label?: string; chip?: string }) {
   return (
     <div className="rb-card" role="status" aria-label={label}>
-      <div className="rb-card-head">
-        <span className="rb-row">
-          {chip ? (
-            <span className="rb-pq-chip" aria-hidden="true">
-              {chip}
-            </span>
-          ) : (
-            <SkeletonLine width={28} height={20} />
-          )}
-          <SkeletonLine width={52} height={16} subtle />
-        </span>
-        <SkeletonLine width={120} height={24} subtle />
+      <div className="rb-card-cites">
+        {chip ? (
+          <span className="rb-pq-chip" aria-hidden="true">
+            {chip}
+          </span>
+        ) : (
+          <SkeletonLine width={28} height={20} />
+        )}
       </div>
-      <div className="rb-stack-100">
+      <div className="rb-card-body rb-stack-100">
         <SkeletonLine width="92%" height={14} />
         <SkeletonLine width="64%" height={14} />
       </div>

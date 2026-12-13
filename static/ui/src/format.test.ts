@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ruleSentence } from '../../../src/domain/ruleWords';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, policyCiteLabel, resultCounts } from './format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, decisionRules, policyCiteLabel, resultCounts, shortReason } from './format';
 import { wordDiff } from './textDiff';
-import type { DecisionResultView, RuleView } from './types';
+import type { DecisionResultView, DecisionView, RuleView } from './types';
 
 const rule: RuleView = {
   id: 'r1', version: 1, status: 'active', sentenceIds: ['a', 'b'],
@@ -64,5 +64,36 @@ describe('the panel policy link (brand gate minor 7)', () => {
   it('keeps them without chips, and for a page the user cannot see', () => {
     expect(policyCiteLabel(cite, false)).toBe(`${cite.policy} ${citation(cite)}`);
     expect(policyCiteLabel({ ...cite, visible: false }, true)).toBe(`A Rulebook policy (${citation(cite)})`);
+  });
+});
+
+describe('Decisions: each rule once, one line per row (taste-1 ruling 1)', () => {
+  const words = { conditions: rule.conditions, exceptions: [], requirement: rule.requirement, scope: { transitionName: 'Pay refund' } };
+  const cite = { policyId: 'p1', policy: 'Refund policy', visible: true, version: 2, n: 2, sentence: 'x', ns: [2], sentences: ['x'] };
+  const row = (id: string, over: Partial<DecisionView> = {}): DecisionView => ({
+    id, issueKey: `RFS-${id}`, at: '2026-12-12T10:00:00Z', result: 'pass', reason: 'Finance approval found.', rule: words, ruleId: 'r1', cite,
+    approvals: [], fieldValues: [], ...over,
+  });
+  it('one rule line per policy version and rule, in first-seen order, with the rows that share it', () => {
+    const rules = decisionRules([
+      row('1'),
+      row('2', { ruleId: 'r9', cite: { ...cite, policyId: 'p2', policy: 'Vendor policy', version: 1, n: 3, ns: [3, 4] } }),
+      row('3'),
+      row('4', { rule: undefined, cite: { ...cite, visible: false } }),
+      row('5', { rule: undefined, cite: undefined, ruleId: undefined }),
+    ]);
+    expect(rules.map((r) => [r.chip, r.policy, r.version, r.ids])).toEqual([
+      ['§2', 'Refund policy', 2, ['1', '3']],
+      ['§3 §4', 'Vendor policy', 1, ['2']],
+    ]);
+    expect(new Set(rules.map((r) => r.domId)).size).toBe(2);
+  });
+  it('the same rule in another version is another line', () => {
+    expect(decisionRules([row('1'), row('2', { cite: { ...cite, version: 1 } })])).toHaveLength(2);
+  });
+  it('a row\'s short reason drops the "Not checked: " the lozenge already says', () => {
+    expect(shortReason('Not checked: Amount is empty, so Rulebook refused the transition.')).toBe('Amount is empty, so Rulebook refused the transition.');
+    expect(shortReason('No Finance approval found.')).toBe('No Finance approval found.');
+    expect(shortReason('Blocked by a Rulebook policy (v1 §3).')).toBe('Blocked by a Rulebook policy (v1 §3).');
   });
 });

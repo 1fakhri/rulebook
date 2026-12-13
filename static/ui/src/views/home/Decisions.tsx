@@ -5,9 +5,8 @@ import { Lozenge } from '../../components/Lozenge';
 import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';
-import { CiteLine } from '../../components/PolicyQuote';
 import { RuleSentence } from '../../components/RuleSentence';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, dateTime, resultCounts, shortDate } from '../../format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, dateTime, decisionRules, resultCounts, shortDate, shortReason, type DecisionRule } from '../../format';
 import { SkeletonLine } from '../../components/Skeleton';
 import { openIssue } from '../../host';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
@@ -48,26 +47,36 @@ const toInput = (f: Filter, cursor?: string): DecisionFilterInput => ({
 });
 
 /**
- * The outcome first, on its own line; then the citation and THE rule sentence in subtle text (UI gate 2 J-M11). The
- * wording of the rule is unchanged (gate 1 R2). At 390 the rule body is dropped (CSS), the citation stays.
+ * THE rule sentence once per rule, above the rows (taste-1 ruling 1, superseding UI gate 2 J-M11's rule under each
+ * row): its § chip, the sentence, then the policy and version. The wording of the rule is unchanged (gate 1 R2).
  */
-function RuleCell({ d }: { d: DecisionView }) {
+function RuleLines({ rules, focused }: { rules: DecisionRule[]; focused: string | null }) {
+  if (rules.length === 0) return null;
   return (
-    <div className="rb-dec-cell">
-      <p className="rb-dec-outcome">{d.reason}</p>
-      {/* the policy and its § chips (brand gate suggestion 1) */}
-      {d.cite?.visible !== false &&
-        (d.cite ? (
-          <CiteLine className="rb-meta" policy={d.cite.policy} version={d.cite.version} ns={d.cite.ns?.length ? d.cite.ns : [d.cite.n]} />
-        ) : (
-          <span className="rb-meta">Not matched to a rule</span>
-        ))}
-      {d.rule && (
-        <div className="rb-dec-rule">
-          <RuleSentence rule={d.rule} size="small" />
-        </div>
-      )}
-    </div>
+    <ul className="rb-plain-list rb-dec-rules" aria-label="The rules these decisions checked">
+      {rules.map((r) => (
+        <li key={r.key} id={r.domId} tabIndex={-1} className={`rb-dec-rule-line${focused === r.key ? ' is-highlighted' : ''}`}>
+          <span className="rb-pq-chip" aria-hidden="true">
+            {r.chip}
+          </span>
+          <p className="rb-dec-rule-text">
+            <span className="rb-visually-hidden">{`${r.chip}: `}</span>
+            <RuleSentence rule={r.rule} as="span" />
+            <span className="rb-meta-inline">{` · ${r.policy} v${r.version}`}</span>
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A row's one chip: its rule's § numbers, a button to the rule line above (the only chip in the row, ruling 4). */
+function RowChip({ rule, onShow }: { rule: DecisionRule | undefined; onShow: (r: DecisionRule) => void }) {
+  if (!rule) return null;
+  return (
+    <button type="button" className="rb-pq-chip" aria-label={`${rule.policy} v${rule.version} ${rule.chip}: show its rule`} onClick={() => onShow(rule)}>
+      {rule.chip}
+    </button>
   );
 }
 
@@ -109,6 +118,8 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
   const [more, setMore] = useState(false);
   /** A failed "Load more" keeps the rows already shown; the error sits where the button was. */
   const [moreError, setMoreError] = useState<string | null>(null);
+  /** The rule line a row's chip pointed to (highlighted until another is picked). */
+  const [focusedRule, setFocusedRule] = useState<string | null>(null);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const seq = useRef(0);
 
@@ -163,6 +174,15 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
     }
   };
 
+  const rules = useMemo(() => decisionRules(rows ?? []), [rows]);
+  const showRule = (r: DecisionRule) => {
+    setFocusedRule(r.key);
+    const el = document.getElementById(r.domId);
+    if (el) {
+      el.scrollIntoView({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      el.focus({ preventScroll: true });
+    }
+  };
   const policyOptions: Option<string>[] = [{ label: 'All policies', value: 'all' }, ...policies.map((p) => ({ label: p.title, value: p.id }))];
   const filtered = filter.policyId !== 'all' || filter.result !== 'all' || filter.range !== 'any';
   // nothing logged at all: filters have nothing to narrow (UI gate 2 J-m3)
@@ -262,39 +282,50 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
         </div>
       ) : (
         <>
+          <RuleLines rules={rules} focused={focusedRule} />
+          {/* one line per row: request, outcome, the short reason, the rule's § chip, who and when (taste-1 ruling 1) */}
           <div className="rb-table-wrap">
-            <table className="rb-table">
+            <table className="rb-table rb-dec-table">
               <caption className="rb-visually-hidden">Decisions Rulebook logged, newest first</caption>
               <thead>
                 <tr>
                   <th scope="col">Request</th>
                   <th scope="col">Result</th>
-                  <th scope="col">Outcome and rule</th>
+                  <th scope="col">Outcome</th>
+                  <th scope="col">Rule</th>
                   <th scope="col">Who</th>
                   <th scope="col">Time</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((d) => (
-                  <tr key={d.id}>
-                    <td data-label="Request" className="rb-cell-primary">
-                      <button type="button" className="rb-linkish rb-num" onClick={() => void openIssue(d.issueKey)}>
-                        {d.issueKey}
-                      </button>
-                    </td>
-                    <td data-label="Result">
-                      <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
-                    </td>
-                    <td data-label="Outcome" className="rb-cell-wide">
-                      <RuleCell d={d} />
-                    </td>
-                    {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
-                    <td data-label="Who">{d.actor ?? <span className="rb-subtlest">Unknown</span>}</td>
-                    <td data-label="Time" className="rb-nowrap">
-                      {dateTime(d.at)}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((d) => {
+                  const rule = rules.find((r) => r.ids.includes(d.id));
+                  return (
+                    <tr key={d.id}>
+                      <td data-label="Request" className="rb-dec-key">
+                        <button type="button" className="rb-linkish rb-num" onClick={() => void openIssue(d.issueKey)}>
+                          {d.issueKey}
+                        </button>
+                      </td>
+                      <td data-label="Result" className="rb-dec-result">
+                        <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
+                      </td>
+                      <td data-label="Outcome" className="rb-dec-reason" title={d.reason}>
+                        {shortReason(d.reason)}
+                      </td>
+                      <td data-label="Rule" className="rb-dec-chip">
+                        {rule ? <RowChip rule={rule} onShow={showRule} /> : <span className="rb-subtlest">{d.cite ? '' : 'No rule'}</span>}
+                      </td>
+                      {/* "Who", not "Moved by": a blocked attempt wasn't moved (UI gate 2 J-M9) */}
+                      <td data-label="Who" className="rb-dec-who">
+                        {d.actor ?? <span className="rb-subtlest">Unknown</span>}
+                      </td>
+                      <td data-label="Time" className="rb-dec-time rb-nowrap">
+                        {dateTime(d.at)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

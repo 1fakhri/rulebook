@@ -20,7 +20,7 @@ type Props = {
   /** Editable cards render each token themselves (an inline editor). */
   renderToken?: (part: TokenPart, key: string) => ReactNode;
   size?: 'body' | 'small';
-  as?: 'p' | 'div';
+  as?: 'p' | 'div' | 'span';
   id?: string;
 };
 

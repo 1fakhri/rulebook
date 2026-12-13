@@ -422,7 +422,7 @@ function RuleResult(props: {
   const added = draft.completed ? addedStep(text, draft.sentence) : null;
 
   return (
-    <article className="rb-card rb-try-card rb-stack-200" aria-label="The drafted rule">
+    <article className="rb-try-card rb-stack-200" aria-label="The drafted rule">
       <div className="rb-card-head">
         <span className="rb-row rb-row--tight">
           <span className="rb-strong">Draft rule</span>

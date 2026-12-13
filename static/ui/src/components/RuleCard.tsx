@@ -269,51 +269,57 @@ export const RuleCard = forwardRef<HTMLDivElement, RuleCardProps>(function RuleC
       data-rule-id={rule.id}
       aria-busy={saving || busy !== null}
     >
-      <div className="rb-card-head">
-        <span className="rb-row rb-row--tight">
-          {rule.cites.map((c) => (
-            <QuoteChip
-              key={c.sentenceId}
-              n={c.n}
-              label={c.n ? `Show sentence ${c.n}` : 'Cited sentence is no longer on the page'}
-              onClick={() => onCiteClick(c.sentenceId)}
-            />
-          ))}
-          {rule.cites.some((c) => c.changed) && <span className="rb-meta">Sentence changed since the draft</span>}
-          {saving && (
-            <span className="rb-saving" role="status">
-              Saving…
-            </span>
-          )}
-        </span>
-        {/* no status lozenge: the section title says it ("Draft v2", "Staged · v2", "In force · v1"), and a card head never
-            holds a lone lozenge (taste-1 ruling 4); the actions hold the right edge (brand gate minor 1) */}
-        <span className="rb-visually-hidden">{STATUS_LABEL[rule.status]}</span>
-        <span className="rb-row rb-row--tight rb-card-status">
-          {editable && onRemove && (
+      {/* the § chips beside the sentence, as in a quote; no head line holding a lone chip or lozenge (taste-1 ruling 4):
+          the section title says the status ("Draft v2", "Staged · v2", "In force · v1") */}
+      <div className="rb-card-cites">
+        {rule.cites.map((c) => (
+          <QuoteChip
+            key={c.sentenceId}
+            n={c.n}
+            label={c.n ? `Show sentence ${c.n}` : 'Cited sentence is no longer on the page'}
+            onClick={() => onCiteClick(c.sentenceId)}
+          />
+        ))}
+      </div>
+      <div className="rb-card-body">
+        <span className="rb-visually-hidden">{`${STATUS_LABEL[rule.status]}: `}</span>
+        {/* a refused edit keeps the refused value in its word (error style), so the error and the word agree (UI gate 2 C-M11) */}
+        <RuleSentence rule={editFailed && error?.patch ? withPatch(rule, error.patch, catalogs) : rule} anyType={editable} renderToken={editable ? renderToken : undefined} as="div" />
+        {(rule.cites.some((c) => c.changed) || saving) && (
+          <p className="rb-meta rb-gap-050">
+            {rule.cites.some((c) => c.changed) ? 'Sentence changed since the draft' : ''}
+            {saving && (
+              <span className="rb-saving" role="status">
+                {rule.cites.some((c) => c.changed) ? ' · ' : ''}Saving…
+              </span>
+            )}
+          </p>
+        )}
+        {previous && <ChangeLine before={ruleSentence(previous)} after={ruleSentence(rule)} />}
+        {shownErrors.length > 0 && (
+          <div className="rb-card-foot" role="alert">
+            {shownErrors.map((m) => (
+              <p key={m} className="rb-field-error">
+                <StatusErrorIcon label="" color={token('color.icon.danger')} size="small" />
+                <span>{m}</span>
+              </p>
+            ))}
+            {editFailed && <p className="rb-meta">Fix it to approve this rule. It isn't counted in Approve until then.</p>}
+          </div>
+        )}
+      </div>
+      {editable && (onRemove || onApprove) && (
+        <div className="rb-row rb-row--tight rb-card-actions">
+          {onRemove && (
             <Button appearance="subtle" spacing="compact" isLoading={busy === 'remove'} isDisabled={busy !== null} onClick={() => act('remove', onRemove)}>
               Remove
             </Button>
           )}
-          {editable && onApprove && (
+          {onApprove && (
             <Button spacing="compact" isLoading={busy === 'approve'} isDisabled={busy !== null || saving || blocked} onClick={() => act('approve', onApprove)}>
               Approve
             </Button>
           )}
-        </span>
-      </div>
-      {/* a refused edit keeps the refused value in its word (error style), so the error and the word agree (UI gate 2 C-M11) */}
-      <RuleSentence rule={editFailed && error?.patch ? withPatch(rule, error.patch, catalogs) : rule} anyType={editable} renderToken={editable ? renderToken : undefined} as="div" />
-      {previous && <ChangeLine before={ruleSentence(previous)} after={ruleSentence(rule)} />}
-      {shownErrors.length > 0 && (
-        <div className="rb-card-foot" role="alert">
-          {shownErrors.map((m) => (
-            <p key={m} className="rb-field-error">
-              <StatusErrorIcon label="" color={token('color.icon.danger')} size="small" />
-              <span>{m}</span>
-            </p>
-          ))}
-          {editFailed && <p className="rb-meta">Fix it to approve this rule. It isn't counted in Approve until then.</p>}
         </div>
       )}
     </div>

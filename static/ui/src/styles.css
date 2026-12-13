@@ -199,6 +199,72 @@ body {
 .rb-card.has-error {
   box-shadow: inset 2px 0 0 var(--ds-border-danger);
 }
+/* chips | the rule sentence (and what changed) | the actions, top-aligned */
+.rb-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--ds-space-150);
+  align-items: start;
+}
+.rb-card-cites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-050);
+  padding-top: var(--ds-space-025);
+}
+.rb-card-cites .rb-pq-chip {
+  margin-top: 0;
+}
+.rb-card-body {
+  min-width: 0;
+}
+.rb-card-actions {
+  flex-wrap: nowrap;
+}
+@media (max-width: 599px) {
+  .rb-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .rb-card-actions {
+    grid-column: 2;
+    margin-top: var(--ds-space-100);
+  }
+}
+/* Folded rules (taste-1 ruling 1): "In force · v1 · 2 rules  Show", and "Unchanged from v1: §3" under a staged group */
+.rb-fold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-100);
+  padding-top: var(--ds-space-200);
+  border-top: 1px solid var(--ds-border);
+}
+.rb-fold .rb-section-title {
+  margin: 0;
+}
+.rb-fold-toggle {
+  font: var(--ds-font-body-small);
+}
+.rb-fold-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-075);
+  margin: 0;
+  padding-top: var(--ds-space-150);
+  border-top: 1px solid var(--ds-border);
+  scroll-margin: var(--ds-space-400);
+}
+.rb-fold-line .rb-pq-chip {
+  margin-top: 0;
+}
+.rb-fold-line:focus {
+  outline: none;
+}
+.rb-fold-line:focus-visible {
+  outline: 2px solid var(--ds-border-focused);
+  outline-offset: 2px;
+}
 .rb-card-head {
   display: flex;
   align-items: center;
@@ -206,10 +272,6 @@ body {
   gap: var(--ds-space-100);
   flex-wrap: wrap;
   margin-bottom: var(--ds-space-150);
-}
-.rb-card-status {
-  /* the status lozenge (and the actions) hold the right edge, also when the head wraps (brand gate minor 1) */
-  margin-left: auto;
 }
 .rb-card-foot {
   margin-top: var(--ds-space-150);
@@ -1885,7 +1947,6 @@ html[data-color-mode='dark'] .rb-strip {
 }
 /* The drafted rule: a section on the page surface under a divider, not a card (taste-1 ruling 3) */
 .rb-try-card {
-  margin: 0;
   padding: var(--ds-space-300) 0 0;
   border-top: 1px solid var(--ds-border);
 }
@@ -1988,11 +2049,49 @@ html[data-color-mode='dark'] .rb-strip {
   }
 }
 
-/* Decisions (UI gate 2 J-M11): outcome first at body medium; citation and rule below in subtle text */
-.rb-dec-cell {
+/* Decisions (taste-1 ruling 1): each rule once above the rows, then one line per row; the § chip is the row's only chip */
+.rb-dec-rules {
   display: grid;
   gap: var(--ds-space-050);
+}
+.rb-dec-rule-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-100);
+  padding: var(--ds-space-050) var(--ds-space-100);
+  margin: 0 calc(-1 * var(--ds-space-100));
+  scroll-margin: var(--ds-space-400);
+}
+.rb-dec-rule-line.is-highlighted {
+  background: var(--ds-background-selected);
+  box-shadow: inset 2px 0 0 var(--ds-border-selected);
+}
+.rb-dec-rule-line:focus {
+  outline: none;
+}
+.rb-dec-rule-line:focus-visible {
+  outline: 2px solid var(--ds-border-focused);
+  outline-offset: 2px;
+}
+.rb-dec-rule-text {
+  margin: 0;
   min-width: 0;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+.rb-dec-table td {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+/* the reason takes the room left and ends in an ellipsis; the full reason is the cell's title */
+.rb-dec-table td.rb-dec-reason {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rb-dec-table .rb-pq-chip {
+  margin-top: 0;
 }
 /* "Refund policy v2 [§2]": a citation in running text, its § chips inline (brand gate suggestion 1) */
 .rb-cite-line {
@@ -2004,27 +2103,54 @@ html[data-color-mode='dark'] .rb-strip {
 .rb-cite-line .rb-pq-chip {
   margin-top: 0;
 }
-.rb-dec-outcome {
-  margin: 0;
-  font: var(--ds-font-body);
-  font-weight: var(--ds-font-weight-medium);
-  color: var(--ds-text);
-  overflow-wrap: break-word;
-}
-.rb-dec-rule .rb-rs {
-  color: var(--ds-text-subtle);
-}
-.rb-dec-rule .rb-rs-token {
-  font-weight: var(--ds-font-weight-medium);
-}
 .rb-headline-skel {
   min-height: 24px;
   display: flex;
   align-items: center;
 }
+/* 390: a compact three-line row: key, result and chip; the reason; who and when */
 @media (max-width: 599px) {
-  .rb-dec-rule {
-    display: none;
+  .rb-table.rb-dec-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--ds-space-050) var(--ds-space-100);
+  }
+  .rb-table.rb-dec-table td,
+  .rb-table.rb-dec-table tbody tr:last-child td {
+    display: block;
+    width: auto;
+    padding: 0;
+  }
+  .rb-table.rb-dec-table td::before {
+    content: none;
+  }
+  .rb-table.rb-dec-table td.rb-dec-key {
+    grid-area: 1 / 1;
+  }
+  .rb-table.rb-dec-table td.rb-dec-result {
+    grid-area: 1 / 2;
+  }
+  .rb-table.rb-dec-table td.rb-dec-chip {
+    grid-area: 1 / 3;
+    justify-self: end;
+  }
+  .rb-table.rb-dec-table td.rb-dec-reason {
+    grid-area: 2 / 1 / 3 / -1;
+    max-width: none;
+    white-space: normal;
+  }
+  .rb-table.rb-dec-table td.rb-dec-who,
+  .rb-table.rb-dec-table td.rb-dec-time {
+    font: var(--ds-font-body-small);
+    color: var(--ds-text-subtle);
+  }
+  .rb-table.rb-dec-table td.rb-dec-who {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+  .rb-table.rb-dec-table td.rb-dec-time {
+    grid-area: 3 / 3;
+    justify-self: end;
   }
 }
 
