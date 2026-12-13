@@ -11,7 +11,8 @@ import type { StageResult, StagingView } from './types';
 export function stageCard(nextVersion: number, openAffected: number) {
   return {
     title: `Stage this change as v${nextVersion}`,
-    help: `It goes live when the page is published with this text.${openAffected ? ` The ${plural(openAffected, 'open request')} it affects then ${openAffected === 1 ? 'gets' : 'get'} a comment.` : ''}`,
+    // a status line (taste-1 ruling 2): when it goes live, and who then hears about it
+    help: `Live when the page is published with this text${openAffected ? ` · ${plural(openAffected, 'open request')} then ${openAffected === 1 ? 'gets' : 'get'} a comment` : ''}`,
   };
 }
 

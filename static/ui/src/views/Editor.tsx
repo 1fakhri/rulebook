@@ -77,12 +77,20 @@ function mappingProblems(rule: RuleView, cat: Catalogs | null, projectKey?: stri
 const ruleSentenceIds = (rule: RuleView, sentences: SentenceView[]) =>
   rule.cites.map((c) => (c.n !== null ? sentences[c.n - 1]?.id : undefined)).filter((id): id is string => !!id);
 
-function versionMeta(s: PolicyState): string {
+/**
+ * The status line under the title: "v1 in force since Nov 24 · v2 drafted Dec 12, live on the next publish once
+ * approved · Project RFS". When drafts wait for approval it says when approved rules go live: that fact was the approve
+ * bar's caption (taste-1 ruling 2: a caption that is the only place of a fact becomes the status line's text).
+ */
+function versionMeta(s: PolicyState, awaitingApproval: boolean): string {
   const p = s.policy;
   if (!p) return 'Not turned into rules yet';
   const parts: string[] = [];
   if (p.activeVersion) parts.push(`v${p.activeVersion} in force since ${shortDate(p.activeSince)}`);
-  if (p.latestVersion && p.latestVersion !== p.activeVersion) parts.push(`v${p.latestVersion} drafted ${shortDate(p.draftedAt)}`);
+  if (p.latestVersion && p.latestVersion !== p.activeVersion) {
+    const live = !awaitingApproval ? '' : p.activeVersion ? ', live on the next page publish once approved' : ', live as soon as approved';
+    parts.push(`v${p.latestVersion} drafted ${shortDate(p.draftedAt)}${live}`);
+  } else if (awaitingApproval) parts.push('more rules go live as soon as approved');
   if (p.projectKey) parts.push(`Project ${p.projectKey}`);
   return parts.join(' · ');
 }
@@ -449,12 +457,12 @@ export function Editor({ host }: { host: Host }) {
     return <PolicyQuote document items={items} label="Policy sentences" />;
   };
 
-  // The primary action, sticky while the drafts it approves are on screen.
+  // The primary action, sticky while the drafts it approves are on screen. When approved rules go live is said in the
+  // status line under the title (taste-1 ruling 2); the bar says only what blocks approval.
   const approveBar = editable && drafts.length > 0 && (
     <div className="rb-approve-bar">
       <p className="rb-meta">
-        {drafts.length - ready.length > 0 ? `${plural(drafts.length - ready.length, 'rule')} ${drafts.length - ready.length === 1 ? 'needs' : 'need'} a fix first. ` : ''}
-        {firstVersion ? `Approved rules go live at once for ${projectKey}.` : `Approved rules go live as v${latest} when the page is published.`}
+        {drafts.length - ready.length > 0 ? `${plural(drafts.length - ready.length, 'rule')} ${drafts.length - ready.length === 1 ? 'needs' : 'need'} a fix first.` : ''}
       </p>
       <Button appearance="primary" isDisabled={ready.length === 0} isLoading={busy === 'approve'} onClick={() => void approveAll()}>
         {`Approve ${plural(ready.length, 'rule')}`}
@@ -471,7 +479,7 @@ export function Editor({ host }: { host: Host }) {
           <Heading size="xsmall" as="h2">
             Rovo is reading your policy…
           </Heading>
-          <p className="rb-meta rb-gap-050">Drafts appear here as soon as Rovo saves them. Nothing is enforced until you approve.</p>
+          <p className="rb-meta rb-gap-050">Drafts appear here as soon as Rovo saves them.</p>
         </div>
         <ul className="rb-cards">
           {[0, 1, 2].map((i) => (
@@ -616,7 +624,7 @@ export function Editor({ host }: { host: Host }) {
             {s.title}
           </Heading>
           <div className="rb-row">
-            <p className="rb-meta">{versionMeta(s)}</p>
+            <p className="rb-meta">{versionMeta(s, editable && drafts.length > 0)}</p>
             {s.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
           <p className="rb-meta">

@@ -1951,11 +1951,15 @@ html[data-color-mode='dark'] .rb-strip {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-100);
+  gap: var(--ds-space-075);
   min-width: 0;
 }
-.rb-q2r-link {
-  margin: 0;
+/* Quote -> rule by layout alone (taste-1 ruling 2): the § chip and the quote, then the rule on the next line at a
+   smaller indent than the quote's text; the quote reads as the source, in subtle text */
+.rb-q2r .rb-pq-text {
+  color: var(--ds-text-subtle);
+}
+.rb-q2r > .rb-rs {
   padding-left: var(--ds-space-150);
 }
 

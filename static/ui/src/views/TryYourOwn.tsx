@@ -212,7 +212,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
             onChange={(e) => setText(e.currentTarget.value)}
           />
           <div className="rb-try-under">
-            {/* the view's subtitle already says how it reads the sentence (UI gate 2 J-M4: no duplicate helper) */}
+            {/* no helper under the field (UI gate 2 J-M4); the drafted rule's status line says what it was read against */}
             {counter.error ? (
               <p className="rb-field-error" id={ids.hint}>
                 {counter.error}
@@ -428,7 +428,8 @@ function RuleResult(props: {
       <div className="rb-card-head">
         <span className="rb-row rb-row--tight">
           <span className="rb-strong">Draft rule</span>
-          <span className="rb-meta-inline">for {project.name} ({project.key})</span>
+          {/* the fact the view's subtitle carried, now the status line (taste-1 ruling 2) */}
+          <span className="rb-meta-inline">for {project.name} ({project.key}), read against its own fields, groups and transitions</span>
         </span>
         <Lozenge appearance={STATUS_APPEARANCE.draft}>{STATUS_LABEL.draft}</Lozenge>
       </div>
@@ -459,9 +460,9 @@ function RuleResult(props: {
             Put it on a policy page
           </h2>
           {/* nothing to create in: the message below says so instead (UI gate 2 J-m8) */}
+          {/* the facts as a status line, not an explanation (taste-1 ruling 2) */}
           {!(spaces.state === 'ready' && spaces.data.spaces.length === 0 && created.state !== 'done') && <p className="rb-meta">
-            Rulebook creates “{policyTitle(project.name)}” with this sentence, links it to {project.key} and saves the rule as a draft. Nothing is
-            enforced until you approve it in the editor.
+            New page “{policyTitle(project.name)}” · linked to {project.key} · the rule saved as a draft to approve in the editor
           </p>}
         </div>
 

@@ -32,28 +32,23 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
       />
       <div className="rb-onboarding">
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-sample">
-          <div className="rb-stack-050">
-            <p className="rb-eyebrow">Path 1 · sample data</p>
-            <Heading size="xsmall" as="h2" id="rb-path-sample">
-              Set up the sample
-            </Heading>
-          </div>
+          <Heading size="xsmall" as="h2" id="rb-path-sample">
+            Set up the sample
+          </Heading>
           <Suspense fallback={<LinesSkeleton lines={3} label="Loading the sample setup" />}>
             <SampleSetup siteUrl={host.siteUrl} embedded initial={sample} onTry={onTry} />
           </Suspense>
         </section>
 
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-own">
-          <div className="rb-stack-050">
-            <p className="rb-eyebrow">Path 2 · your own policy</p>
-            <Heading size="xsmall" as="h2" id="rb-path-own">
-              Use my own policy page
-            </Heading>
-          </div>
-          <p className="rb-p">Any Confluence page that says who must approve what works, one requirement per sentence.</p>
+          <Heading size="xsmall" as="h2" id="rb-path-own">
+            Use my own policy page
+          </Heading>
           <ol className="rb-steps">
             <li>
-              <span className="rb-strong">Open your policy page in Confluence.</span>
+              {/* the page's one requirement, said in its step, not as a caption under the heading (taste-1 ruling 2) */}
+              <span className="rb-strong">Open your policy page in Confluence.</span> Any page that says who must approve what works, one
+              requirement per sentence.
             </li>
             <li>
               <span className="rb-strong">Choose Rulebook in the page byline,</span> under the page title.
@@ -66,7 +61,6 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
               <span className="rb-strong">Turn on the check.</span> {checkStep()}
             </li>
           </ol>
-          <p className="rb-meta">Nothing is enforced until you approve. Approved rules then appear here, with every decision they make.</p>
           <div className="rb-row">
             <Button onClick={() => void router.open(confluence)}>Open Confluence</Button>
             {onTry && (

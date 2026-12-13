@@ -227,7 +227,6 @@ function ProgressBlock({ start, view }: { start: StartReplayResult | null; view:
         >
           <div className="rb-progress-fill" style={{ width: `${status === 'queued' ? 2 : Math.max(2, progress)}%` }} />
         </div>
-        <p className="rb-meta">Each request is judged as it was at the time it was paid, with the approvals it had then.</p>
       </div>
       <div className="rb-stack-100" aria-hidden="true">
         <SkeletonLine width="72%" height={18} />
@@ -478,10 +477,11 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         <h2 className="rb-section-title" id="rb-edit-title">
           {differs ? 'Try a different edit' : 'Edit a sentence, then preview it'}
         </h2>
+        {/* a status line, not an explanation (taste-1 ruling 2) */}
         <p className="rb-meta">
           {differs
-            ? `The page ${s.pageDraftDiffers ? 'draft' : 'text'} is below. Change a sentence to see what that edit would do instead. Nothing is saved to the page.`
-            : `This page matches ${activeVersion ? `v${activeVersion} in force` : 'its rules'}. Change a sentence below (for example an amount) to see what the edit would have done. One sentence per line; nothing is saved to the page.`}
+            ? `The page ${s.pageDraftDiffers ? 'draft' : 'text'} · one sentence per line · nothing is saved to the page`
+            : `Matches ${activeVersion ? `v${activeVersion} in force` : 'its rules'} · one sentence per line · nothing is saved to the page`}
         </p>
       </div>
       {/* grows with its text (UI gate 2 C-M10): every line visible at 390 too */}
@@ -617,7 +617,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         </div>
       );
     }
-    const replaces = s.staging?.state === 'staged' ? ` It replaces v${s.staging.version}, staged ${shortDate(s.staging.stagedAt)}.` : '';
+    const replaces = s.staging?.state === 'staged' ? ` · replaces v${s.staging.version}, staged ${shortDate(s.staging.stagedAt)}` : '';
     // After a refusal, staging this preview can't work: "Preview again" first (UI gate 2 C-m)
     const blocked = !!stageError;
     return (

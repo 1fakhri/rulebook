@@ -324,10 +324,10 @@ export function IssuePanel({ host }: { host: Host }) {
         </SectionMessage>
       ) : (
         <div className="rb-row">
+          {/* how it asks is the button's own text, not a caption beside it (taste-1 ruling 2) */}
           <Button appearance="primary" isLoading={busy} onClick={() => void request()}>
-            {group ? `Request ${group} approval` : 'Request approval'}
+            {group ? `Request ${group} approval by comment` : 'Request approval by comment'}
           </Button>
-          <span className="rb-meta">Adds a comment to {issueKey} naming the rule.</span>
         </div>
       )}
     </div>

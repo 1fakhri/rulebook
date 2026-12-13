@@ -26,14 +26,12 @@ import { TryYourOwn } from './TryYourOwn';
 
 export type HomeView = 'policies' | 'decisions' | 'try' | 'settings';
 
-const NAV: { id: HomeView; label: string; title: string; line: string }[] = [
-  { id: 'policies', label: 'Policies', title: 'Policies', line: 'Confluence policy pages turned into rules, and what each enforces.' },
-  { id: 'decisions', label: 'Decisions', title: 'Decisions', line: 'Every transition Rulebook checked: the rule, its version, the result and who tried it.' },
-  {
-    id: 'try', label: 'Try your own', title: 'Try your own sentence',
-    line: "Paste any sentence from your own policy. Rulebook turns it into a rule for your project, against its own fields, groups and transitions.",
-  },
-  { id: 'settings', label: 'Settings', title: 'Settings', line: 'How Rulebook is set up on this site.' },
+/** Each view's title is its H1, with no subtitle under it (taste-1 ruling 2): the view itself says what it is. */
+const NAV: { id: HomeView; label: string; title: string }[] = [
+  { id: 'policies', label: 'Policies', title: 'Policies' },
+  { id: 'decisions', label: 'Decisions', title: 'Decisions' },
+  { id: 'try', label: 'Try your own', title: 'Try your own sentence' },
+  { id: 'settings', label: 'Settings', title: 'Settings' },
 ];
 
 /** The nav is static, so it renders for real while the policies load (UI gate 2 J-m4). */
@@ -97,13 +95,12 @@ export function Home({ host }: { host: Host }) {
   // caller who can't view any policy still reaches Decisions.
   const firstRun = !leftOnboarding && list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
 
-  /** The view's title and line, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
+  /** The view's title, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
   const viewHeader = (
-    <header className="rb-stack-050">
+    <header>
       <Heading size="medium" as="h1">
         {current.title}
       </Heading>
-      <p className="rb-meta">{current.line}</p>
     </header>
   );
   /** Needs-access and errors keep the page shell: the header and the nav stay, the message takes the main area. */
@@ -134,11 +131,10 @@ export function Home({ host }: { host: Host }) {
   else if (firstRun) {
     body = (
       <div className="rb-stack-300">
-        <header className="rb-stack-050">
+        <header>
           <Heading size="medium" as="h1">
             Put a policy in force
           </Heading>
-          <p className="rb-meta">Rulebook turns a Confluence policy page into rules that Jira checks at the transitions the policy names.</p>
         </header>
         {list.focus && 'hidden' in list.focus && <RuleHidden />}
         <Onboarding

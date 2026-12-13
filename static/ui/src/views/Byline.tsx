@@ -223,10 +223,7 @@ export function Byline({ host }: { host: Host }) {
           )}
         </ul>
       ) : (
-        <p className="rb-p">
-          No rules yet: turn this policy into rules.{' '}
-          <span className="rb-subtlest">Rovo drafts them sentence by sentence; nothing is enforced until you approve.</span>
-        </p>
+        <p className="rb-p">No rules yet: turn this policy into rules.</p>
       )}
 
       <p className="rb-meta">
