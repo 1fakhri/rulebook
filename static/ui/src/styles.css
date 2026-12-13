@@ -1020,29 +1020,30 @@ span.rb-stack-075 {
   outline-offset: 2px;
 }
 .rb-pq-chip {
+  /* the § marker (taste-2 ruling 1): teal text, medium weight, body font, tabular figures; no background, radius or
+     padding box. Signature accent (Brand layer): color.text.accent.teal on the surface, >= 4.5:1 light and dark */
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  align-items: baseline;
   flex: none;
-  min-width: 28px;
-  margin-top: 2px;
-  padding: 0 var(--ds-space-050);
-  font-family: var(--ds-font-family-code);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
+  min-width: 24px;
+  margin-top: 0;
+  padding: 0;
+  font: var(--ds-font-body);
   font-weight: var(--ds-font-weight-medium);
-  /* signature accent (Brand layer): teal text on its subtlest background, >= 4.5:1 light and dark */
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--ds-text-accent-teal);
-  background: var(--ds-background-accent-teal-subtlest);
-  border-radius: var(--ds-radius-small);
+  background: none;
+  border-radius: 0;
 }
 button.rb-pq-chip {
   border: 0;
-  margin-top: 0;
   cursor: pointer;
+  border-radius: var(--ds-radius-small);
 }
 button.rb-pq-chip:hover {
-  background: var(--ds-background-accent-teal-subtlest-hovered);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .rb-pq-text {
   flex: 1;
@@ -1553,6 +1554,13 @@ button.rb-pq-chip:hover {
 .rb-pq-chip--none {
   visibility: hidden;
 }
+/* Every SectionMessage gets space.200 before the next block (taste-2 ruling 3). ADS renders it as a <section> with only
+   compiled classes; every section of Rulebook's own carries an rb- class, so this matches the ADS message alone. A
+   wider stack (space.300) keeps its own gap. */
+:not(.rb-stack-300) > section:not([class*='rb-']) + * {
+  margin-top: var(--ds-space-200);
+}
+
 .rb-stack-025 > * + * {
   margin-top: var(--ds-space-025);
 }
@@ -1580,13 +1588,17 @@ span.rb-stack-050 {
 
 /* The outcome strip: the validated data palette (design direction; the only raw colours in the UI).
  * Light on surface, dark on #1D2125; the neutral is a base (color.icon.subtle), not a category. */
-.rb-strip {
+.rb-strip,
+.rb-activity,
+.rb-activity-legend {
   --rb-o-blocked: #ae2e24;
   --rb-o-newly: #e56910;
   --rb-o-allowed: #1d7afc;
   --rb-o-neutral: var(--ds-icon-subtle);
 }
-html[data-color-mode='dark'] .rb-strip {
+html[data-color-mode='dark'] .rb-strip,
+html[data-color-mode='dark'] .rb-activity,
+html[data-color-mode='dark'] .rb-activity-legend {
   --rb-o-blocked: #c9372c;
   --rb-o-newly: #d98a1f;
   --rb-o-allowed: #4688ec;
@@ -1762,8 +1774,55 @@ html[data-color-mode='dark'] .rb-strip {
   border-radius: 0;
 }
 
-/* The single primary action of the screen and its status line: the screen's one raised element, a sticky footer bar
-   (taste-1 ruling 3) */
+/* The Policies home's per-policy decision strip (taste-2 ruling 5): the outcome palette, one stacked mark per day */
+.rb-activity {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--ds-space-050);
+}
+.rb-activity-strip {
+  display: block;
+  overflow: visible;
+}
+.rb-activity-axis {
+  stroke: var(--ds-border);
+  stroke-width: 1;
+}
+.rb-activity-hit {
+  fill: transparent;
+}
+.rb-activity-strip g:hover .rb-activity-hit {
+  fill: var(--ds-background-neutral-subtle-hovered);
+}
+.rb-act--blocked {
+  fill: var(--rb-o-blocked);
+}
+.rb-act--passed {
+  fill: var(--rb-o-neutral);
+}
+.rb-act--not-checked {
+  fill: var(--rb-o-newly);
+}
+.rb-activity-figure {
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .rb-act--blocked {
+    fill: CanvasText;
+  }
+  .rb-act--passed {
+    fill: GrayText;
+  }
+  .rb-act--not-checked {
+    fill: Highlight;
+  }
+}
+
+/* The single primary action of the screen and its status line: a sticky footer bar (taste-1 ruling 3), flat (taste-2
+   ruling 2): full width on elevation.surface with only a top divider; no radius, shadow or side borders */
 .rb-stage-bar {
   position: sticky;
   bottom: 0;
@@ -1773,10 +1832,10 @@ html[data-color-mode='dark'] .rb-strip {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--ds-space-150);
-  padding: var(--ds-space-150) var(--ds-space-200);
-  background: var(--ds-surface-raised);
-  box-shadow: var(--ds-shadow-raised);
-  border-radius: var(--ds-radius-medium);
+  width: 100%;
+  padding: var(--ds-space-150) 0;
+  background: var(--ds-surface);
+  border-top: 1px solid var(--ds-border);
 }
 .rb-tab-body {
   padding-top: var(--ds-space-200);
@@ -1818,9 +1877,6 @@ html[data-color-mode='dark'] .rb-strip {
 @media (max-width: 767px) {
   .rb-preview-body {
     padding-bottom: var(--ds-space-400);
-  }
-  .rb-stage-bar {
-    padding: var(--ds-space-150);
   }
 }
 

@@ -112,7 +112,7 @@ function sharedClause(rows: ReplayRowView[], rules: RuleWords[]): { text: string
 const STATUS_LOZENGE: Record<TabKind, (r: ReplayRowView) => ReactNode> = {
   blocked: () => null,
   open: () => <Lozenge appearance="warning">Needs approval</Lozenge>,
-  unchanged: (r) => (outcomeOf(r) === 'blocked' ? <Lozenge appearance="danger">Blocked either way</Lozenge> : <Lozenge appearance="success">Passes either way</Lozenge>),
+  unchanged: (r) => (outcomeOf(r) === 'blocked' ? <Lozenge appearance="danger">Already blocked</Lozenge> : <Lozenge appearance="success">Still passes</Lozenge>),
   allowed: () => <Lozenge appearance="information">No longer blocked</Lozenge>,
 };
 
@@ -845,7 +845,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
               <TabPanel key={t.key}>
                 <div className="rb-tab-body rb-stack-100">
                   {t.key === 'unchanged' && t.rows.length > 0 && (
-                    <p className="rb-meta">{`${passing.toLocaleString('en-US')} pass either way · ${(t.rows.length - passing).toLocaleString('en-US')} blocked under both`}</p>
+                    <p className="rb-meta">{`${passing.toLocaleString('en-US')} still ${passing === 1 ? 'passes' : 'pass'} · ${(t.rows.length - passing).toLocaleString('en-US')} already blocked`}</p>
                   )}
                   <Rows rows={t.rows} host={host} kind={t.key} planField={planField} rules={result.rules ?? []} />
                 </div>

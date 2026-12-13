@@ -10,12 +10,12 @@ import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { adminProjects, enforcementOf } from './enforcement';
 import { LimitError, REFUSED, charged } from '../security/limits';
 import {
-  MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type PolicyVersion, type StoredDecision, type StoredRule,
+  MAX_DECISIONS_LIMIT, MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type PolicyVersion, type StoredDecision, type StoredRule,
 } from '../store/repo';
 import type { Result } from './editorTypes';
 import type {
-  ApprovalView, CheckView, CitationView, DecisionPage, DecisionResultView, DecisionView, FieldValueView, GovernedRuleView, IssueGovernance,
-  PrecheckView, PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus, RuleWordsView,
+  ActivityCounts, ApprovalView, CheckView, CitationView, DecisionPage, DecisionResultView, DecisionView, FieldValueView, GovernedRuleView, IssueGovernance,
+  PrecheckView, PolicyActivity, PolicyList, PolicyRow, PolicyRuleView, PolicyRules, RequestApprovalResult, RuleFocus, RuleWordsView,
 } from './homeTypes';
 
 /**
@@ -369,18 +369,75 @@ async function viewablePolicies(deps: HomeDeps, policies: Policy[]): Promise<Pol
   return policies.filter((_, i) => ok[i]);
 }
 
+/** Days the Policies home's decision strip covers (taste-2 ruling 5). */
+export const ACTIVITY_DAYS = 30;
+/** Distinct requests checked for visibility per list at most: two searches of 100 as the caller. */
+export const MAX_ACTIVITY_ISSUES = 200;
+/** Requests per visibility search (platform/jira.ts MAX_VISIBILITY_KEYS). */
+const VISIBILITY_BATCH = 100;
+const DAY_MS = 86_400_000;
+
+/** Which of these keys the caller can view: the Decisions view's filter (one search as the caller), per 100 keys. */
+async function visibleIn(deps: HomeDeps, keys: string[]): Promise<Set<string>> {
+  const batches: string[][] = [];
+  for (let i = 0; i < keys.length; i += VISIBILITY_BATCH) batches.push(keys.slice(i, i + VISIBILITY_BATCH));
+  const out = new Set<string>();
+  for (const seen of await Promise.all(batches.map((b) => deps.visibleIssueKeys(b)))) for (const k of seen) out.add(k);
+  return out;
+}
+
+/** Distinct issue keys of these rows, newest first (rows come newest first); keys that aren't issue keys never count. */
+const keysOf = (rows: StoredDecision[]) => [...new Set(rows.map((d) => d.issueKey).filter((k) => ISSUE_KEY.test(k)))];
+
+const noActivity = (): ActivityCounts => ({ blocked: 0, passed: 0, notChecked: 0 });
+const activityKind = (r: DecisionResult): keyof ActivityCounts | null =>
+  r === 'block' ? 'blocked' : r === 'pass' ? 'passed' : r === 'not_checked' || r === 'indeterminate' ? 'notChecked' : null;
+
 /**
- * Transitions in the last 30 days that couldn't be checked (Rulebook let them through), counted once per transition
- * (issue and time), only on issues the caller can view and only for policies they can see (or no policy at all, when
- * Rulebook failed before matching one). At most the newest 100 issues are looked at (one JQL search).
+ * Each policy's last 30 days (taste-2 ruling 5), from decisions ALREADY filtered to requests the caller can view: the
+ * counts by outcome, and per day. Day i covers [since + i days, since + i + 1 days). Other outcomes (didn't apply,
+ * override) aren't drawn. Every policy id given gets an entry, all zeros when it has no decisions.
  */
-async function notCheckedCount(deps: HomeDeps, since: string, visiblePolicyIds: Set<string>): Promise<number> {
-  const rows = (await deps.repo.listDecisions({ result: 'not_checked', from: since, limit: 500 }))
-    .filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId));
-  if (rows.length === 0) return 0;
-  const keys = [...new Set(rows.map((d) => d.issueKey).filter((k) => ISSUE_KEY.test(k)))].slice(0, 100);
-  const visible = await deps.visibleIssueKeys(keys);
-  return new Set(rows.filter((d) => visible.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size;
+export function activityOf(rows: StoredDecision[], policyIds: Iterable<string>, since: string, days = ACTIVITY_DAYS): Map<string, PolicyActivity> {
+  const out = new Map<string, PolicyActivity>();
+  for (const id of policyIds) out.set(id, { ...noActivity(), days: Array.from({ length: days }, noActivity) });
+  const start = Date.parse(since);
+  for (const d of rows) {
+    const a = d.policyId ? out.get(d.policyId) : undefined;
+    const kind = activityKind(d.result);
+    const t = Date.parse(d.at);
+    if (!a || !kind || !Number.isFinite(t) || t < start) continue;
+    a[kind]++;
+    a.days[Math.min(days - 1, Math.floor((t - start) / DAY_MS))][kind]++;
+  }
+  return out;
+}
+
+/**
+ * The last 30 days of decisions as the caller may see them, with ONE visibility pass (the Decisions view's filter):
+ * - notChecked30d: transitions that couldn't be checked (Rulebook let them through), counted once per transition (issue
+ *   and time), only on issues the caller can view and only for policies they can see (or no policy at all, when
+ *   Rulebook failed before matching one); its newest 100 issues are looked at;
+ * - activity: each visible policy's decisions on issues the caller can view (activityOf). The newest 500 decisions are
+ *   read, and at most MAX_ACTIVITY_ISSUES issues are checked in all: `partial` when either cap cut something.
+ * Decisions on issues the caller can't view are never counted.
+ */
+async function recentDecisions(deps: HomeDeps, since: string, visiblePolicyIds: Set<string>) {
+  const [notCheckedRows, recent] = await Promise.all([
+    deps.repo.listDecisions({ result: 'not_checked', from: since, limit: 500 }),
+    visiblePolicyIds.size ? deps.repo.listDecisions({ from: since, limit: MAX_DECISIONS_LIMIT }) : Promise.resolve([] as StoredDecision[]),
+  ]);
+  const notChecked = notCheckedRows.filter((d) => !d.policyId || visiblePolicyIds.has(d.policyId));
+  const mine = recent.filter((d) => !!d.policyId && visiblePolicyIds.has(d.policyId));
+  const activityKeys = keysOf(mine);
+  const keys = [...new Set([...keysOf(notChecked).slice(0, VISIBILITY_BATCH), ...activityKeys])].slice(0, MAX_ACTIVITY_ISSUES);
+  const seen = keys.length ? await visibleIn(deps, keys) : new Set<string>();
+  const asked = new Set(keys);
+  return {
+    notChecked30d: new Set(notChecked.filter((d) => seen.has(d.issueKey)).map((d) => `${d.issueKey}|${d.at}`)).size,
+    activity: activityOf(mine.filter((d) => seen.has(d.issueKey)), visiblePolicyIds, since),
+    partial: recent.length >= MAX_DECISIONS_LIMIT || activityKeys.some((k) => !asked.has(k)),
+  };
 }
 
 /** The version a policy row shows: the one in force, else the latest draft. */
@@ -454,11 +511,13 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
   const ids = new Set(visible.map((p) => p.id));
 
   let notChecked30d = 0;
+  let recent: Awaited<ReturnType<typeof recentDecisions>> | null = null;
   try {
-    notChecked30d = await notCheckedCount(deps, since, ids);
+    recent = await recentDecisions(deps, since, ids);
+    notChecked30d = recent.notChecked30d;
   } catch (e) {
     if (isConsentError(e)) throw e;
-    console.warn(`home: not-checked count unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
+    console.warn(`home: recent decisions unavailable (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 
   // Rules and shown versions of every listed policy: one set query each, never one per policy (security gate 2 M1(b)).
@@ -497,6 +556,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
       activeRules: s?.activeRules ?? 0,
       lastChange: s?.lastChange ?? null,
       decisions30d: s?.decisions ?? 0,
+      ...(recent ? { activity30d: recent.activity.get(p.id) } : {}),
       ...(enforcement.get(p.id)?.length ? { enforcement: enforcement.get(p.id) } : {}),
     };
   });
@@ -505,6 +565,7 @@ async function policyList(caller: ReturnType<typeof callerFrom>, focusRuleId: st
     notChecked30d,
     truncated,
     anyPolicies: all.length > 0,
+    ...(recent ? { activitySince: since, ...(recent.partial ? { activityPartial: true } : {}) } : {}),
     ...(focusRuleId ? { focus: await focusOf(deps, focusRuleId, ids) } : {}),
   };
 }

@@ -3,7 +3,7 @@
  * made-up people and requests. None of it is a real customer, page or record.
  */
 import type {
-  CheckView, CitationView, DecisionPage, DecisionView, GovernedRuleView, IssueGovernance, PolicyList, PolicyRules, Result, RuleWordsView,
+  CheckView, CitationView, DecisionPage, DecisionView, GovernedRuleView, IssueGovernance, PolicyActivity, PolicyList, PolicyRules, Result, RuleWordsView,
   SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions,
 } from '../src/types';
 import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fixtures';
@@ -135,15 +135,37 @@ const issuePanel = { type: 'jira:issuePanel', issue: { key: 'RFS-142', id: '1014
 const home = (hash = '') => ({ type: 'jira:globalPage', location: `https://sample.atlassian.net/jira/apps/sample/sample${hash}` });
 
 // ---- home data
+/**
+ * A policy's last 30 days (taste-2 ruling 5), spread over the days by a fixed pseudo-random sequence (deterministic
+ * screenshots): `blocked`, `passed` and `notChecked` decisions in all, busier on weekdays.
+ */
+function activity(blocked: number, passed: number, notChecked: number, seed: number): PolicyActivity {
+  const days = Array.from({ length: 30 }, () => ({ blocked: 0, passed: 0, notChecked: 0 }));
+  let x = seed;
+  const next = () => (x = (x * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const place = (kind: 'blocked' | 'passed' | 'notChecked', n: number) => {
+    for (let i = 0; i < n; i++) {
+      let d = Math.floor(next() * 30);
+      if (d % 7 >= 5 && next() < 0.7) d = (d + 2) % 30; // fewer at weekends
+      days[d][kind]++;
+    }
+  };
+  place('blocked', blocked);
+  place('passed', passed);
+  place('notChecked', notChecked);
+  return { blocked, passed, notChecked, days };
+}
+
 const POLICIES: PolicyList = {
   policies: [
-    { id: POLICY_ID, title: PAGE_TITLE, pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 6 }, lastChange: daysAgo(3), decisions30d: 142, enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }] },
-    { id: 'vendor-policy', title: 'Vendor payments policy', pageId: '515151', projectKey: 'FIN', version: 1, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 5 }, lastChange: daysAgo(21), decisions30d: 37 },
-    { id: 'travel-policy', title: 'Travel and expenses policy', pageId: '626262', projectKey: 'EXP', version: 1, inForce: false, activeRules: 0, coverage: { mapped: 3, total: 9 }, lastChange: daysAgo(1), decisions30d: 0 },
+    { id: POLICY_ID, title: PAGE_TITLE, pageId: SAMPLE_PAGE_ID, projectKey: 'RFS', version: 2, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 6 }, lastChange: daysAgo(3), decisions30d: 142, activity30d: activity(12, 128, 2, 7), enforcement: [{ transitionId: '31', transitionName: 'Pay refund', state: 'runs' }] },
+    { id: 'vendor-policy', title: 'Vendor payments policy', pageId: '515151', projectKey: 'FIN', version: 1, inForce: true, activeRules: 2, coverage: { mapped: 2, total: 5 }, lastChange: daysAgo(21), decisions30d: 37, activity30d: activity(4, 33, 0, 11) },
+    { id: 'travel-policy', title: 'Travel and expenses policy', pageId: '626262', projectKey: 'EXP', version: 1, inForce: false, activeRules: 0, coverage: { mapped: 3, total: 9 }, lastChange: daysAgo(1), decisions30d: 0, activity30d: activity(0, 0, 0, 1) },
   ],
   notChecked30d: 0,
   truncated: false,
   anyPolicies: true,
+  activitySince: daysAgo(30),
 };
 const NO_POLICIES: PolicyList = { policies: [], notChecked30d: 0, truncated: false, anyPolicies: false };
 const RULES: PolicyRules = {

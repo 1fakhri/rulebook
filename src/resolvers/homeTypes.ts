@@ -114,10 +114,23 @@ export type PolicyRow = {
   lastChange: string | null;
   decisions30d: number;
   /**
+   * The last 30 days of decisions on requests the caller can view (taste-2 ruling 5): counts and one entry per day,
+   * oldest first. Absent when Rulebook couldn't tell which requests the caller can view.
+   */
+  activity30d?: PolicyActivity;
+  /**
    * Per transition its rules in force name: does the project's workflow run "Rulebook policy check" (UI gate 2 J-B1)?
    * Only for policies in force, and only to admins of the policy's project (the workflow is project configuration).
    */
   enforcement?: { transitionId: string; transitionName: string; state: 'runs' | 'missing' | 'unknown' }[];
+};
+
+/** Decisions of one day (or of the whole window) by outcome: blocked (block), passed (pass), not checked (not_checked, indeterminate). */
+export type ActivityCounts = { blocked: number; passed: number; notChecked: number };
+
+export type PolicyActivity = ActivityCounts & {
+  /** ACTIVITY_DAYS entries, oldest first: day i covers [windowStart + i days, windowStart + i + 1 days). */
+  days: ActivityCounts[];
 };
 
 export type RuleFocus = { policyId: string; ruleId: string } | { hidden: true };
@@ -130,6 +143,10 @@ export type PolicyList = {
   truncated: boolean;
   /** Whether any policy exists on the site, viewable or not (no titles): decides the first-run screen. */
   anyPolicies: boolean;
+  /** Start of the policies' 30-day activity window (ISO); with activity30d. */
+  activitySince?: string;
+  /** The activity counts cover only the newest decisions (more were logged than one list reads). */
+  activityPartial?: boolean;
   focus?: RuleFocus;
 };
 

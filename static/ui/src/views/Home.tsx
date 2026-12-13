@@ -202,9 +202,8 @@ export function Home({ host }: { host: Host }) {
 
   return (
     <div className="rb-home">
-      {/* the context stays neutral until the first-run check resolves (UI gate 2 J-m4); "Overview", not a view's name, so
-          it never repeats the H1 (brand gate minor 2) */}
-      <ProductHeader context={list === null && !error && !needsAccess ? undefined : firstRun ? 'Get started' : 'Overview'} />
+      {/* the wordmark only: the H1 names the view (taste-2 ruling 4, superseding brand gate minor 2's "Overview") */}
+      <ProductHeader />
       {body}
     </div>
   );

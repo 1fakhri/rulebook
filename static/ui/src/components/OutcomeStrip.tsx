@@ -11,7 +11,7 @@ import type { ReplayRowView, ReplayVerdict } from '../types';
 /**
  * THE chart of the impact preview (design direction, "The outcome strip"): one tick per past request at its request
  * date, coloured by the validated data palette (styles.css .rb-tick--*), heights 24 / 36 / 48 px from a 900px strip and
- * 12 / 18 / 24 px below (passes either way / blocked either way / newly blocked, with a caret above), newly allowed drawn
+ * 12 / 18 / 24 px below (still passes / already blocked / newly blocked, with a caret above), newly allowed drawn
  * with a hollow top. Below 600px one stacked mark per day, always one row (UI gate 2 C-M2). A partial result draws a
  * hatched "not read" band (C-M3). Week labels only,
  * no y-axis. A legend is always shown. Hover or keyboard focus shows a tooltip per tick; the hit target is the whole
@@ -27,6 +27,8 @@ const LABELS_H = 22; // axis and week labels under the baseline
 const LEGEND_ORDER: Outcome[] = ['newly_blocked', 'blocked', 'unchanged', 'newly_allowed'];
 /** Day mode: the tallest day's stack (px). */
 const DAY_STACK = 40;
+/** Day mode: the caret's clearance above its bar, space.050 (taste-2 ruling 6). */
+const DAY_CARET_GAP = 4;
 
 const verdictWord = (v: ReplayVerdict) => RESULT_LABEL[v];
 
@@ -167,7 +169,7 @@ function DayStrip({ rows, windowStart, windowEnd, width, label, notRead, hintId 
   const cols = layout.columns;
   const max = Math.max(1, ...cols.map((c) => c.rows.length));
   const unit = Math.max(2, Math.min(8, Math.floor(DAY_STACK / max)));
-  const base = CARET + GAP + unit * max;
+  const base = CARET + DAY_CARET_GAP + unit * max;
   const h = base + LABELS_H;
   const barW = Math.max(3, Math.min(10, Math.floor(layout.dayWidth * 0.6)));
   const col = active >= 0 ? cols[active] : undefined;
@@ -236,7 +238,7 @@ function DayStrip({ rows, windowStart, windowEnd, width, label, notRead, hintId 
                 return <rect key={o} className={`rb-tick rb-tick--${o}`} x={c.x - barW / 2} y={y} width={barW} height={Math.max(1, segH - 1)} />;
               })}
               {c.counts.newly_blocked > 0 && (
-                <polygon className="rb-tick-caret rb-tick--newly_blocked" points={`${c.x - 3},${y - CARET - GAP} ${c.x + 3},${y - CARET - GAP} ${c.x},${y - GAP}`} />
+                <polygon className="rb-tick-caret rb-tick--newly_blocked" points={`${c.x - 3},${y - CARET - DAY_CARET_GAP} ${c.x + 3},${y - CARET - DAY_CARET_GAP} ${c.x},${y - DAY_CARET_GAP}`} />
               )}
               {i === active && keyboard && <rect className="rb-strip-focus" x={c.x - barW / 2 - 2} y={0} width={barW + 4} height={base + 2} />}
             </g>

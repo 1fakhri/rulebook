@@ -499,6 +499,92 @@ describe('listPolicies', () => {
     expect(searches[0].sort()).toEqual(['PAY-1', 'PAY-9']);
   });
 
+  describe('30-day activity per policy (taste-2 ruling 5)', () => {
+    const DAY = 86_400_000;
+    /** n whole days and one hour ago: day index 29 - n of the 30-day window that ends now. */
+    const dayIndexAgo = (n: number) => new Date(Date.parse(NOW) - n * DAY - 3_600_000).toISOString();
+    const RESULTS: Decision['result'][] = ['block', 'pass', 'not_checked', 'indeterminate', 'not_applicable', 'override'];
+    const KIND: Partial<Record<Decision['result'], 'blocked' | 'passed' | 'notChecked'>> = {
+      block: 'blocked', pass: 'passed', not_checked: 'notChecked', indeterminate: 'notChecked',
+    };
+    /** Expected activity computed from the inputs: only the visible policy, visible issues, the last 30 days. */
+    function expected(rows: { n: number; issueKey: string; policyId?: string; result: Decision['result'] }[], visible: (k: string) => boolean) {
+      const days = Array.from({ length: 30 }, () => ({ blocked: 0, passed: 0, notChecked: 0 }));
+      const total = { blocked: 0, passed: 0, notChecked: 0 };
+      for (const r of rows) {
+        const kind = KIND[r.result];
+        if (r.policyId !== VISIBLE_POLICY.id || !visible(r.issueKey) || r.n > 29 || !kind) continue;
+        total[kind]++;
+        days[29 - r.n][kind]++;
+      }
+      return { ...total, days };
+    }
+
+    it('counts each outcome and each day over decisions on requests the caller can view, never a hidden one', async () => {
+      const visible = (k: string) => k !== 'PAY-9';
+      const rows = Array.from({ length: 48 }, (_, i) => ({
+        n: (i * 7) % 35, // 0..34 days ago: some fall outside the window
+        issueKey: i % 5 === 0 ? 'PAY-9' : `PAY-${(i % 4) + 1}`,
+        policyId: i % 11 === 3 ? HIDDEN.id : VISIBLE_POLICY.id,
+        result: RESULTS[i % RESULTS.length],
+      }));
+      const { deps, searches } = await setup({
+        visibleKeys: visible,
+        decisions: rows.map((r) => decision({
+          at: dayIndexAgo(r.n), issueKey: r.issueKey, policyId: r.policyId, ruleId: r.policyId === HIDDEN.id ? R2.id : R1.id, result: r.result,
+        })),
+      });
+      const out = await listPolicies({}, CONTEXT, deps);
+      const want = expected(rows, visible);
+      expect(want.blocked + want.passed + want.notChecked).toBeGreaterThan(0);
+      expect(out.policies[0].activity30d).toEqual(want);
+      expect(out.activitySince).toBe(new Date(Date.parse(NOW) - 30 * DAY).toISOString());
+      expect(out.activityPartial).toBeUndefined();
+      // the hidden issue was asked about (one search as the caller, the Decisions view's filter) and never counted
+      expect(searches).toHaveLength(1);
+      expect(searches[0]).toContain('PAY-9');
+      const withHidden = expected(rows, () => true);
+      expect(withHidden).not.toEqual(want);
+      // nothing about the hidden policy or the hidden issue is in the answer
+      expect(JSON.stringify(out)).not.toMatch(/PAY-9|Secret vendor policy/);
+    });
+
+    it('a policy whose only decisions are on requests the caller cannot view shows no checks, not their count', async () => {
+      const { deps } = await setup({
+        visibleKeys: (k) => k !== 'PAY-9',
+        decisions: [decision({ issueKey: 'PAY-9', at: dayIndexAgo(1), result: 'block' }), decision({ issueKey: 'PAY-9', at: dayIndexAgo(3), result: 'pass' })],
+      });
+      const [row] = (await listPolicies({}, CONTEXT, deps)).policies;
+      expect(row.activity30d).toEqual(expected([], () => true));
+      // the site-wide figure stays a count over every request, as before
+      expect(row.decisions30d).toBe(2);
+    });
+
+    it('checks at most 200 requests, 100 per search, and says when the counts are partial', async () => {
+      const issues = 230;
+      const { deps, searches } = await setup({
+        decisions: Array.from({ length: issues }, (_, i) => decision({ issueKey: `PAY-${i + 1}`, at: new Date(Date.parse(NOW) - (i + 1) * 60_000).toISOString(), result: 'block' })),
+      });
+      const out = await listPolicies({}, CONTEXT, deps);
+      expect(searches.map((k) => k.length)).toEqual([100, 100]);
+      expect(out.activityPartial).toBe(true);
+      expect(out.policies[0].activity30d?.blocked).toBe(200);
+      // the newest requests are the ones counted
+      expect(searches.flat()).toContain('PAY-1');
+      expect(searches.flat()).not.toContain(`PAY-${issues}`);
+    });
+
+    it('when the visibility search fails, the list still answers, with no activity and no not-checked count', async () => {
+      const { deps } = await setup({ decisions: [decision({ at: dayIndexAgo(1) })] });
+      deps.visibleIssueKeys = vi.fn(async () => { throw new PlatformError(500, 'visibleIssueKeys'); });
+      const out = await listPolicies({}, CONTEXT, deps);
+      expect(out.policies).toHaveLength(1);
+      expect(out.policies[0].activity30d).toBeUndefined();
+      expect(out.activitySince).toBeUndefined();
+      expect(out.notChecked30d).toBe(0);
+    });
+  });
+
   it('deep link: focuses a rule only when the caller can view its policy page', async () => {
     const { deps } = await setup();
     expect((await listPolicies({ focusRuleId: R1.id }, CONTEXT, deps)).focus).toEqual({ policyId: VISIBLE_POLICY.id, ruleId: R1.id });

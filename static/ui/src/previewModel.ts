@@ -19,8 +19,9 @@ export function outcomeOf(row: Pick<ReplayRowView, 'before' | 'after'>): Outcome
 }
 
 export const OUTCOME_LABEL: Record<Outcome, string> = {
-  unchanged: 'Passes either way',
-  blocked: 'Blocked now and under the edit',
+  // taste-2 ruling 6: plain words, in the legend and the tooltips
+  unchanged: 'Still passes',
+  blocked: 'Already blocked',
   newly_blocked: 'Newly blocked by the edit',
   newly_allowed: 'No longer blocked under the edit',
 };

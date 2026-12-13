@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 /**
- * THE policy-quote treatment (the signature element): each cited sentence with its "§N" chip (`font.code`,
- * `color.text.accent.teal` on `color.background.accent.teal.subtlest`) and its text in `font.body` at a relaxed line
+ * THE policy-quote treatment (the signature element): each cited sentence with its "§N" marker (taste-2 ruling 1:
+ * `color.text.accent.teal` text, medium weight, body font, tabular figures, no background or box) and its text in `font.body` at a relaxed line
  * height. The 2px `color.border.accent.teal` rule is drawn only where policy text is quoted as a document (`document`:
  * the editor's Policy text and the preview's sentence diff); elsewhere the chip and plain text carry it (taste-1
  * ruling 5). `compact` is the byline's single-line variant (chips, then the first sentence cut to one line).

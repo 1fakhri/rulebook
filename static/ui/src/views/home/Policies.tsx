@@ -9,6 +9,7 @@ import { LinesSkeleton } from '../../components/Skeleton';
 import { LoadError } from '../../components/LoadError';
 import { citedItems } from '../../components/PolicyQuote';
 import { Enforcement } from '../../components/Enforcement';
+import { ActivityLegend, ActivityStrip, activityTotal } from '../../components/ActivityStrip';
 import { QuoteToRule } from '../../components/QuoteToRule';
 import { enforcementSummary } from '../../enforcementCopy';
 import { plural, shortDate } from '../../format';
@@ -204,7 +205,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
               <th scope="col" className="rb-num-col">Rules in force</th>
               <th scope="col">Coverage</th>
               <th scope="col">Last change</th>
-              <th scope="col" className="rb-num-col">Decisions, 30 days</th>
+              <th scope="col">Last 30 days</th>
               <th scope="col">Policy page</th>
             </tr>
           </thead>
@@ -275,7 +276,10 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
                       )}
                     </td>
                     <td data-label="Last change">{p.lastChange ? shortDate(p.lastChange) : <span className="rb-subtlest">–</span>}</td>
-                    <td data-label="Decisions, 30 days" className="rb-num-col rb-num">{p.decisions30d}</td>
+                    <td data-label="Last 30 days">
+                      {/* the governance signal (taste-2 ruling 5): decisions on requests the caller can view */}
+                      <ActivityStrip activity={p.activity30d} since={list.activitySince} />
+                    </td>
                     <td data-label="Policy page">
                       <a
                         className="rb-link"
@@ -308,6 +312,10 @@ export function Policies({ host, list, sample, onSeeNotChecked, onTry }: {
           </tbody>
         </table>
       </div>
+      {list.policies.some((p) => p.activity30d && activityTotal(p.activity30d) > 0) && <ActivityLegend />}
+      {list.activityPartial && (
+        <p className="rb-meta">Last 30 days counts the newest decisions only: more were logged than Rulebook reads at once.</p>
+      )}
       {list.truncated && <p className="rb-meta">Showing the first 50 policies, by title.</p>}
     </div>
   );
