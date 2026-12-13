@@ -72,5 +72,5 @@ export function sentenceDiffItems(sentences: ReplaySentenceView[], page: Pick<Se
 
 export function SentenceDiff({ sentences, page, label }: { sentences: ReplaySentenceView[]; page: Pick<SentenceView, 'n' | 'text' | 'before'>[]; label: string }) {
   if (sentences.length === 0) return null;
-  return <PolicyQuote items={sentenceDiffItems(sentences, page)} label={label} />;
+  return <PolicyQuote document items={sentenceDiffItems(sentences, page)} label={label} />;
 }

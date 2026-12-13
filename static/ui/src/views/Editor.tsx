@@ -410,7 +410,7 @@ export function Editor({ host }: { host: Host }) {
     return (
       <li key={`${r.id}-${r.version}`} className="rb-pair">
         {coachHere && coachMark}
-        {items.length > 0 && <PolicyQuote items={items} label={`Sentences of this rule`} />}
+        {items.length > 0 && <PolicyQuote document items={items} label={`Sentences of this rule`} />}
         {card(r)}
       </li>
     );
@@ -446,7 +446,7 @@ export function Editor({ host }: { host: Host }) {
         });
       }
     }
-    return <PolicyQuote items={items} label="Policy sentences" />;
+    return <PolicyQuote document items={items} label="Policy sentences" />;
   };
 
   // The primary action, sticky while the drafts it approves are on screen.
@@ -751,7 +751,7 @@ function EditorSkeleton({ narrow }: { narrow: boolean }) {
         {!narrow && (
           <div className="rb-pane-left rb-stack-200">
             {[92, 78, 88, 64, 82].map((w, i) => (
-              <div key={i} className="rb-pq rb-stack-100 rb-skel-quote">
+              <div key={i} className="rb-pq rb-pq--document rb-stack-100 rb-skel-quote">
                 <SkeletonLine width={`${w}%`} height={14} />
                 <SkeletonLine width={`${w - 30}%`} height={14} subtle />
               </div>

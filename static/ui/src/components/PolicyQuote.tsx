@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
 /**
- * THE policy-quote treatment (the signature element), used on every surface: a 2px `color.border.accent.teal` rule
- * (the brand's signature accent), then each cited sentence with its "§N" chip (`font.code`, `color.text.accent.teal`
- * on `color.background.accent.teal.subtlest`) and its text
- * in `font.body` at a relaxed line height. `compact` is the byline's single-line variant (chips, then the first
- * sentence cut to one line).
+ * THE policy-quote treatment (the signature element): each cited sentence with its "§N" chip (`font.code`,
+ * `color.text.accent.teal` on `color.background.accent.teal.subtlest`) and its text in `font.body` at a relaxed line
+ * height. The 2px `color.border.accent.teal` rule is drawn only where policy text is quoted as a document (`document`:
+ * the editor's Policy text and the preview's sentence diff); elsewhere the chip and plain text carry it (taste-1
+ * ruling 5). `compact` is the byline's single-line variant (chips, then the first sentence cut to one line).
  */
 
 export type QuoteItem = {
@@ -97,7 +97,12 @@ function Line({ item }: { item: QuoteItem }) {
   );
 }
 
-export function PolicyQuote({ items, compact = false, label }: { items: QuoteItem[]; compact?: boolean; label?: string }) {
+export function PolicyQuote({ items, compact = false, document = false, label }: {
+  items: QuoteItem[]; compact?: boolean;
+  /** Policy text quoted as a document (the editor's Policy text, the preview's sentence diff): the teal rule. */
+  document?: boolean;
+  label?: string;
+}) {
   if (compact) {
     const first = items.find((i) => i.text);
     return (
@@ -112,7 +117,7 @@ export function PolicyQuote({ items, compact = false, label }: { items: QuoteIte
     );
   }
   return (
-    <blockquote className="rb-pq" aria-label={label}>
+    <blockquote className={`rb-pq${document ? ' rb-pq--document' : ''}`} aria-label={label}>
       {items.map((i) => (
         <Line key={i.key} item={i} />
       ))}

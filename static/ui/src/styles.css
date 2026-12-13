@@ -479,9 +479,9 @@ span.rb-stack-075 {
 }
 .rb-history {
   list-style: none;
+  /* under the disclosure's text, no rule of its own: a left bar reads as a quote (taste-1 ruling 5) */
   margin: var(--ds-space-100) 0 0;
-  padding: 0 0 0 var(--ds-space-150);
-  border-left: 2px solid var(--ds-border);
+  padding: 0 0 0 var(--ds-space-300);
 }
 .rb-history-item + .rb-history-item {
   margin-top: var(--ds-space-150);
@@ -906,11 +906,13 @@ span.rb-stack-075 {
  * THE policy quote (PolicyQuote): one treatment on every surface
  */
 .rb-pq {
-  /* signature accent (Brand layer): the policy-quote rule */
-  border-left: 2px solid var(--ds-border-accent-teal);
-  padding-left: var(--ds-space-150);
   margin: 0;
   min-width: 0;
+}
+/* signature accent (Brand layer): the policy-quote rule, only on policy text quoted as a document (taste-1 ruling 5) */
+.rb-pq--document {
+  border-left: 2px solid var(--ds-border-accent-teal);
+  padding-left: var(--ds-space-150);
 }
 .rb-pq-row {
   position: relative;
@@ -1006,7 +1008,6 @@ button.rb-pq-chip:hover {
   display: flex;
   align-items: center;
   gap: var(--ds-space-075);
-  padding-left: var(--ds-space-100);
 }
 .rb-pq--compact .rb-pq-chip {
   margin-top: 0;
