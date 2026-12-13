@@ -587,7 +587,7 @@ function previewScenarios(): Scenario[] {
     },
     {
       ...base, name: 'preview-done-open', title: 'Preview: open requests tab', note: 'Open requests affected.',
-      responses: draft(done()), after: tab('Open requests'),
+      responses: draft(done()), after: tab('Open'), // "Open requests (3)", or "Open 3" at 390 (taste-1 ruling 8)
     },
     {
       ...base, name: 'preview-done-unchanged', title: 'Preview: unchanged tab', note: 'Unchanged requests (blocked either way, or passing).',
