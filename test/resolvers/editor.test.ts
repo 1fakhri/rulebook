@@ -267,6 +267,19 @@ describe('getPolicyState', () => {
     expect(saved.message).toContain(`; ${human.length} item needs a human; §5 is built in (${ALWAYS_ENFORCED_SELF_APPROVAL.replace('Always enforced: ', '')})`);
   });
 
+  it('review fix round 1: a self-approval sentence that also requires something stays with a human, in the editor and the summary', async () => {
+    const body = '<p>Requesters cannot approve their own refunds; Finance must approve all refunds.</p>';
+    const [only] = splitSentences(body);
+    const t = setup({ body });
+    const saved = await t.seed([], PAGE_ID, [{ sentenceId: only.id, quote: only.text, reason: 'other' }]);
+    const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(s.needsHuman).toEqual([needsHumanItem(only, 'other')]);
+    expect(s.sentences[0].role).toBeUndefined();
+    expect(saved.needsHuman).toEqual(s.needsHuman);
+    expect(saved.message).not.toContain('built in');
+    expect(saved.message).toContain('; 1 item needs a human');
+  });
+
   it('before anything is drafted, no sentence has a role', async () => {
     const { deps } = setup({ body: policyStorage('Finance') });
     const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);

@@ -95,6 +95,8 @@ describe('sentences that need no human (judge fix 3)', () => {
       'Self-approval is not allowed.',
       "The requester\u2019s own approval doesn't count.",
       'An approval from the employee who submitted the expense is not valid.',
+      'Self-approvals are prohibited.',
+      'The requester must not approve their own refund.',
     ]) expect([t, statesSelfApproval(t)]).toEqual([t, true]);
   });
 
@@ -107,7 +109,22 @@ describe('sentences that need no human (judge fix 3)', () => {
       'The requester must attach a receipt.', // no approval
       'An approval by the person who requested the refund counts once.', // no negation
       'Finance approves refunds.',
+      // review fix round 1: a second requirement after the negation is a real requirement, never built in
+      'Requesters cannot approve their own refunds; Finance must approve all refunds.',
+      'Requesters cannot approve refunds, only Finance managers can.',
+      'The requester cannot approve the refund, but Finance must.',
+      'Applicants may not approve; a director must sign off.',
+      'Requesters are not allowed to skip approval.',
+      'Requesters cannot approve: Finance does.',
+      'Self-approval is not allowed for refunds over $500.',
+      'Requesters should not approve their own refunds.',
     ]) expect([t, statesSelfApproval(t)]).toEqual([t, false]);
+  });
+
+  it('a sentence with a second requirement keeps its needs-a-human item (review fix round 1)', () => {
+    const real = { text: 'Requesters cannot approve their own refunds; Finance must approve all refunds.' };
+    const item = needsHumanItem(real, 'other');
+    expect(splitNeedsHuman([item], [real])).toEqual({ needsHuman: [item], builtIn: [], notRequirement: [] });
   });
 
   it('splits shown items: built-in and not-a-requirement sentences leave the list, every other item stays in order', () => {

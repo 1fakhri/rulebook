@@ -143,24 +143,36 @@ const SELF = new RegExp(
     '\\bself[- ]?approv',
   ].join('|'),
 );
+/**
+ * The negation of the approval counting. "not allowed", "prohibited" and the like only when they end the sentence
+ * ("Self-approval is not allowed."), so "Requesters are not allowed to skip approval" (a real requirement) is not one.
+ */
 const NEGATED = new RegExp(
   [
     "\\b(?:does not|doesn't|do not|don't|will not|won't|shall not|must not|cannot|can't|can not|may not|is not|isn't|are not|aren't|never)\\s+(?:count|counts|be counted|valid|be valid|accepted|be accepted|qualify|approve|be approved|satisfy)\\b",
-    '\\bnot (?:valid|counted|accepted|allowed|permitted)\\b',
-    '\\b(?:invalid|disallowed|prohibited|forbidden)\\b',
+    '\\bnot (?:valid|counted|accepted)\\b',
+    '\\b(?:is |are )?(?:not allowed|not permitted|invalid|disallowed|prohibited|forbidden)\\s*[.!]?\\s*$',
   ].join('|'),
 );
-/** Anything that makes the sentence more than the built-in rule: an exception, a condition, another requirement, a list. */
-const MORE = /\b(?:unless|except|other than|if|or|and|requires?|required|needs?|before|after)\b|[$\d]/;
+/**
+ * Anything that makes the sentence more than the built-in rule, tested on the sentence WITHOUT its negation phrase:
+ * an exception or condition, a second requirement or obligation (must, shall, should, only, need, require), a contrast
+ * (but), a list (and, or), a second clause (; or :), an amount or a count.
+ */
+const MORE = /\b(?:unless|except|other than|if|or|and|but|only|must|shall|should|requires?|required|needs?|before|after)\b|[$\d;:]/;
 
 /**
  * Whether the sentence states exactly the rule Rulebook always applies, the requester's own approval never counting
  * (judge fix 3). Conservative: it must name an approval, the requester and a negation ("does not count", "cannot
- * approve"), and nothing more (no exception, condition, amount or second requirement). Anything else is not built in.
+ * approve"), and nothing more once that negation is taken out (no exception, condition, amount, second clause or
+ * second requirement). Anything else is not built in, and stays with a human.
  */
 export function statesSelfApproval(text: string): boolean {
-  const t = text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ');
-  return APPROVAL.test(t) && SELF.test(t) && NEGATED.test(t) && !MORE.test(t);
+  const t = text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  const neg = t.match(NEGATED);
+  if (!neg || !APPROVAL.test(t) || !SELF.test(t)) return false;
+  const rest = `${t.slice(0, neg.index)} ${t.slice(neg.index! + neg[0].length)}`;
+  return !MORE.test(rest);
 }
 
 /** An item read back from its stored form: its sentence (null when it cites none) and its code. */
