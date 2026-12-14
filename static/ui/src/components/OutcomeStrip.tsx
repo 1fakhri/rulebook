@@ -78,7 +78,7 @@ export function LegendGlyph({ outcome }: { outcome: Outcome }) {
 export function StripLegend({ rows, notRead = 0 }: { rows: ReplayRowView[]; notRead?: number }) {
   const counts = outcomeCounts(rows);
   return (
-    <ul className="rb-legend" aria-label="Legend">
+    <ul className="rb-legend rb-legend--strip" aria-label="Legend">
       {LEGEND_ORDER.filter((o) => o !== 'newly_allowed' || counts.newly_allowed > 0).map((o) => (
         <li key={o} className="rb-legend-item">
           <LegendGlyph outcome={o} />

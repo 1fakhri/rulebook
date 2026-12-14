@@ -2524,3 +2524,23 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-dec-rules-block {
   margin-bottom: var(--ds-space-100);
 }
+
+/* ---- taste-3 ruling 8: at 390 the preview legend is a stack, one item per row, glyphs in one column */
+@media (max-width: 599px) {
+  .rb-legend.rb-legend--strip {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--ds-space-075);
+  }
+  .rb-legend--strip .rb-legend-item {
+    display: grid;
+    grid-template-columns: 14px auto auto;
+    column-gap: var(--ds-space-075);
+    align-items: center;
+    justify-content: start;
+    justify-items: center;
+  }
+  .rb-legend--strip .rb-legend-item > :not(.rb-legend-glyph) {
+    justify-self: start;
+  }
+}
