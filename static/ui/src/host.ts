@@ -135,13 +135,29 @@ export async function setEditorView(pageId: string, viewName?: string): Promise<
   }
 }
 
-export const rovoPrompt = (pageId: string, projectKey: string) => `Turn page ${pageId} into Rulebook rules for project ${projectKey}`;
+/** The longest page title the Rovo prompt quotes (code points, the ellipsis included). */
+export const ROVO_TITLE_MAX = 80;
+
+/**
+ * The message "Turn into rules" opens Rovo chat with (task 16p bug 4). Rovo's open-chat bridge takes only a visible
+ * `prompt` (no hidden context), so the agent's page id stays in it, short and last: "Turn the page "Refund & Payments
+ * Policy" into Rulebook rules for project RFS (page 8585510)". The title is page text: one line, its double quotes
+ * turned into ’ so it can't close the quote, at most ROVO_TITLE_MAX; the agent reads it as data (prompt.md, H1).
+ */
+export function rovoPrompt(pageId: string, projectKey: string, title?: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = (title ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').replace(/["“”]/g, '’').trim();
+  const cps = [...clean];
+  const shown = cps.length > ROVO_TITLE_MAX ? `${cps.slice(0, ROVO_TITLE_MAX - 1).join('').trimEnd()}…` : clean;
+  const page = shown ? `the page "${shown}"` : 'this page';
+  return `Turn ${page} into Rulebook rules for project ${projectKey} (page ${pageId})`;
+}
 
 /**
  * Hands the page to the Rulebook agent in Rovo chat. 'unavailable' when Rovo is off for the site, the host
  * doesn't support Rovo chat here, or the bridge call fails: the caller then offers "Draft without Rovo".
  */
-export async function openRovo(pageId: string, projectKey: string): Promise<'opened' | 'unavailable'> {
+export async function openRovo(pageId: string, projectKey: string, title?: string): Promise<'opened' | 'unavailable'> {
   let enabled = true;
   try {
     enabled = await rovo.isEnabled();
@@ -150,7 +166,7 @@ export async function openRovo(pageId: string, projectKey: string): Promise<'ope
   }
   if (!enabled) return 'unavailable';
   try {
-    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt: rovoPrompt(pageId, projectKey) });
+    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt: rovoPrompt(pageId, projectKey, title) });
     return 'opened';
   } catch {
     return 'unavailable';

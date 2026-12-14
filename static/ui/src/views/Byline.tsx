@@ -195,7 +195,7 @@ export function Byline({ host }: { host: Host }) {
   const turnIntoRules = async () => {
     if (!projectKey) return toEditor(); // pick the project first
     setBusy('primary');
-    const opened = await openRovo(pageId, projectKey);
+    const opened = await openRovo(pageId, projectKey, state.title);
     setBusy(null);
     if (opened === 'opened') {
       markDrafting(pageId, state.policy?.latestVersion ?? 0);
