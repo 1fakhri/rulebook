@@ -17,6 +17,9 @@ const DARK = [
   ['editor', 'preview-draft-diff'], ['editor', 'preview-stage-ready'], ['editor', 'preview-tooltip'], ['editor', 'preview-progress'],
   ['panel', 'governed-block'], ['panel', 'no-decision'], ['home', 'first-run'], ['home', 'policies'], ['home', 'decisions'],
   ['home', 'try-rule'], ['home', 'try-your-own'], ['home', 'admin-settings'], ['brand', 'sheet'],
+  // mock-judge round 2 fixes 2, 6 and 7 (task 16o)
+  ['home', 'decisions-filtered'], ['panel', 'not-checked-internal'], ['panel', 'not-checked-field'], ['editor', 'handoff'],
+  ['editor', 'preview-staged-waiting'],
 ];
 const PROD = [
   ['byline', 'rules'], ['byline', 'draft-pending'], ['editor', 'drafts'], ['editor', 'preview-draft-diff'], ['editor', 'preview-stage-ready'],
