@@ -12,7 +12,8 @@ import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LIMIT_MESSAGE, LimitError } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { windowStartIso } from '../../src/store/repo';
-import { HOST_PREFIX, NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, ruleSentence } from '../../src/domain/ruleWords';
+import { HOST_PREFIX, NOT_CHECKED_INTERNAL, NOT_CHECKED_PLATFORM, notCheckedField, ruleSentence } from '../../src/domain/ruleWords';
+import { notCheckedKind } from '../../src/domain/outcome';
 import type { Decision, Policy, Repo } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
 
@@ -821,6 +822,22 @@ describe('decision wording (one rule sentence + an outcome clause)', () => {
     expect(outcomeClause({ result: 'indeterminate', reason: "Couldn't check right now: PlatformError.", evidence: undefined as never })).toBe(NOT_CHECKED_PLATFORM);
     expect(outcomeClause({ result: 'indeterminate', reason: 'Refund amount is empty', evidence: undefined as never }))
       .toBe('Not checked: Refund amount is empty, so Rulebook refused the transition.');
+  });
+
+  it("a missing field is said as the rule's field, for a caller who can view the policy only (round-2 fix 2)", async () => {
+    const field = R1.conditions[0].fieldName;
+    const stored = `Field ${field} was not found on this issue.`;
+    const { deps } = await setup({
+      decisions: [
+        decision({ at: daysAgo(1), result: 'not_checked', reason: stored }),
+        decision({ at: daysAgo(2), result: 'not_checked', reason: `Field ${R2.conditions[0].fieldName} was not found on this issue.`, policyId: R2.policyId, ruleId: R2.id }),
+      ],
+    });
+    const [visible, hidden] = (await listDecisions({}, CONTEXT, deps)).decisions;
+    expect(visible.reason).toBe(notCheckedField(field));
+    expect(notCheckedKind(visible.reason)).toBe('field');
+    expect(hidden.reason).toBe(`Let through: a Rulebook policy (v1 §${N_EXEMPT}) couldn't be checked.`);
+    expect(notCheckedKind(hidden.reason)).toBeNull();
   });
 
   it('an old raw error reason never reaches the view', async () => {

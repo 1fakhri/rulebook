@@ -1,3 +1,4 @@
+import { NOT_CHECKED_NEXT, notCheckedKind } from '../../../src/domain/outcome';
 import type { DecisionResultView, DecisionView, RuleView, RuleWordsView } from './types';
 
 /** "§2" or "§2, §4"; a sentence no longer on the page reads "§–". */
@@ -137,4 +138,14 @@ export function shortReason(reason: string, result?: DecisionResultView): string
   if (result !== undefined && result !== 'not_checked') return reason;
   const rest = reason.replace(/^not checked:\s*/i, '');
   return rest === reason || !rest ? reason : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+}
+
+/**
+ * A "Not checked" decision's next step (mock-judge round 2, fix 2): its category and one action, from the decision's
+ * reason (the server's outcome clause). Null for any other result, or when the reason doesn't say why (a hidden policy).
+ */
+export function notCheckedNext(d: Pick<DecisionView, 'result' | 'reason'>): { category: string; action: string } | null {
+  if (d.result !== 'not_checked') return null;
+  const kind = notCheckedKind(d.reason);
+  return kind ? NOT_CHECKED_NEXT[kind] : null;
 }

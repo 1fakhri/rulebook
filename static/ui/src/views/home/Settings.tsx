@@ -49,7 +49,8 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
   return (
     <div className="rb-stack-300">
       <dl className="rb-settings">
-        <dt>Status</dt>
+        {/* "Health": what a not-checked decision's next step points to ("see Settings → Health", round-2 fix 2) */}
+        <dt>Health</dt>
         <dd>
           <span className="rb-row rb-row--tight">
             {/* UI gate 2 J-m14: "Active", not "Working" */}

@@ -16,7 +16,8 @@ import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
 import { FirstLoadLatch, firstLoadWithBackoff, retryKindOf } from '../firstLoad';
-import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural, policyCiteLabel } from '../format';
+import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, notCheckedNext, plural, policyCiteLabel } from '../format';
+import { DecisionOutcome } from '../components/NotCheckedNext';
 import { openConfluencePage, type Host } from '../host';
 import { PageGlyph, PersonAvatar } from '../components/NativeObjects';
 import type { CheckView, DecisionView, GovernedRuleView, IssueGovernance } from '../types';
@@ -146,7 +147,12 @@ function DecisionBody({ d, evidence, governed }: { d: DecisionView; evidence: bo
   return (
     <div className="rb-stack-100">
       {d.cite?.visible && !repeat && <p className="rb-meta">{`${d.cite.policy} ${citation(d.cite)}`}</p>}
-      {d.rule && !repeat ? <RuleSentence rule={d.rule} outcome={d.reason} /> : <p className="rb-outcome">{d.reason}</p>}
+      {/* a "Not checked" decision says why and the one next step (round-2 fix 2) */}
+      {d.rule && !repeat ? (
+        <RuleSentence rule={d.rule} outcome={notCheckedNext(d) ? <DecisionOutcome d={d} /> : d.reason} />
+      ) : (
+        <p className="rb-outcome">{notCheckedNext(d) ? <DecisionOutcome d={d} /> : d.reason}</p>
+      )}
       {evidence && <Evidence d={d} />}
     </div>
   );
@@ -180,7 +186,8 @@ function CheckCard({ check, governed }: { check: CheckView; governed: Set<string
             key={d.id}
             d={d}
             governed={check.decisions.length === 1 ? governed : new Set()}
-            evidence={check.decisions.length === 1 || d.result === 'block' || d.result === 'indeterminate'}
+            // a check that didn't run gathered no evidence: no "None found" approvals under it (round-2 fix 2)
+            evidence={d.result !== 'not_checked' && (check.decisions.length === 1 || d.result === 'block' || d.result === 'indeterminate')}
           />
         ))}
       </div>

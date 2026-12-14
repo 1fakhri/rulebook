@@ -128,6 +128,12 @@ export const NOT_CHECKED_INTERNAL = 'Not checked: Rulebook hit an internal error
 export const NOT_CHECKED_INVALID = "Not checked: the rule's saved data is invalid, so the transition was let through.";
 export const NOT_CHECKED_PLATFORM = "Not checked: Rulebook couldn't read this request from Jira just then, so it refused the transition. Try again.";
 export const NOT_CHECKED_STORE = "Not checked: Rulebook couldn't read its rules just then, so it refused the transition. Try again.";
+/**
+ * A rule's condition field isn't on the request (the validator stores "Field Amount was not found on this issue.";
+ * decision views say it this way). Only for a caller who can view the policy: the field name is policy content.
+ */
+export const notCheckedField = (fieldName: string) =>
+  `Not checked: the rule's field ${fieldName} isn't on this request, so the transition was let through.`;
 
 /**
  * What a changed rule now asks for, after "now" in the activation notice: one number condition reads as its operator

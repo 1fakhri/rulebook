@@ -1,4 +1,4 @@
-import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM } from './ruleWords';
+import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, notCheckedField } from './ruleWords';
 
 /**
  * What a check found, read AFTER the rule sentence (R2: the rule itself is only ever worded by RuleSentence): "No
@@ -26,7 +26,13 @@ function requirementIn(reason: string): OutcomeRule | undefined {
 export function outcomeClause(d: OutcomeInput, rule?: OutcomeRule): string {
   const reason = (d.reason ?? '').trim();
   if (/^Not checked:/.test(reason)) return reason;
-  if (d.result === 'not_checked') return /rule data is invalid/i.test(reason) ? NOT_CHECKED_INVALID : NOT_CHECKED_INTERNAL;
+  if (d.result === 'not_checked') {
+    if (/rule data is invalid/i.test(reason)) return NOT_CHECKED_INVALID;
+    // the validator's field-only pass: "Field Amount was not found on this issue." (named only with the rule at hand)
+    const field = /^Field (.+) was not found on this issue\.?$/.exec(reason);
+    if (field) return notCheckedField(field[1]);
+    return NOT_CHECKED_INTERNAL;
+  }
   if (d.result === 'indeterminate') {
     if (/^Couldn't check right now/i.test(reason) || !reason) return NOT_CHECKED_PLATFORM;
     return `Not checked: ${reason.replace(/[.\s]+$/, '')}, so Rulebook refused the transition.`;
@@ -48,3 +54,23 @@ export function outcomeClause(d: OutcomeInput, rule?: OutcomeRule): string {
   if (valid === 0) return `No ${group} approval found.`;
   return `Only ${valid} of ${minCount} ${group} approvals found.`;
 }
+
+/** Why Rulebook couldn't check a transition it let through, by the decision's outcome clause (null: not said, e.g. a hidden policy). */
+export type NotCheckedKind = 'internal' | 'field' | 'invalid';
+export function notCheckedKind(clause: string): NotCheckedKind | null {
+  const c = clause.trim();
+  if (c === NOT_CHECKED_INTERNAL) return 'internal';
+  if (c === NOT_CHECKED_INVALID) return 'invalid';
+  if (/^Not checked: the rule's field .+ isn't on this request\b/.test(c)) return 'field';
+  return null;
+}
+
+/**
+ * The next step for a "Not checked" decision (mock-judge round 2, fix 2): the reason's category in plain words and one
+ * action. Shown on the Decisions rows, the Policies home's Recent decisions and the issue panel's last decision.
+ */
+export const NOT_CHECKED_NEXT: Record<NotCheckedKind, { category: string; action: string }> = {
+  internal: { category: 'Internal error', action: "Rulebook couldn't run this check. Try the move again; if it repeats, see Settings → Health." },
+  field: { category: 'Missing field', action: "The rule's field isn't on this request. Check the rule in the editor." },
+  invalid: { category: 'Invalid rule', action: "The rule's saved data is invalid. Check the rule in the editor." },
+};

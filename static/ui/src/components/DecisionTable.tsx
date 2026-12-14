@@ -1,6 +1,7 @@
 import { Lozenge } from './Lozenge';
 import { IssueKey, Person } from './NativeObjects';
-import { RESULT_APPEARANCE, RESULT_LABEL, dateTime, shortReason, type DecisionRule } from '../format';
+import { DecisionOutcome } from './NotCheckedNext';
+import { RESULT_APPEARANCE, RESULT_LABEL, dateTime, type DecisionRule } from '../format';
 import { openIssue } from '../host';
 import type { DecisionView } from '../types';
 
@@ -45,7 +46,8 @@ export function DecisionTable({ rows, rules, onShowRule, caption = 'Decisions Ru
                   <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
                 </td>
                 <td data-label="Outcome" className="rb-dec-reason">
-                  {shortReason(d.reason, d.result)}
+                  {/* a "Not checked" row: why, in plain words, and the one next step (round-2 fix 2) */}
+                  <DecisionOutcome d={d} />
                 </td>
                 <td data-label="Rule" className="rb-dec-chip">
                   {/* no visible rule (a hidden or unresolved policy): nothing, never "No rule" (16h review minor 2) */}

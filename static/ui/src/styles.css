@@ -1391,6 +1391,13 @@ button.rb-pq-chip:hover {
   font-weight: var(--ds-font-weight-semibold);
   overflow-wrap: break-word;
 }
+/* A "Not checked" decision's next step: the category emphasised, the action in body weight (also inside an outcome) */
+.rb-next {
+  font-weight: var(--ds-font-weight-regular);
+}
+.rb-next .rb-strong {
+  font-weight: var(--ds-font-weight-semibold);
+}
 /* A headline sentence with figures (no stat cards) */
 .rb-headline {
   margin: 0;

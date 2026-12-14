@@ -10,6 +10,7 @@ import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fix
 import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample } from '../../../src/sample/data';
 import { POLICY_SENTENCES } from '../../../src/sample/policy';
 import { TRY_EXAMPLE, policyTitle } from '../../../src/domain/trySentence';
+import { NOT_CHECKED_INTERNAL, notCheckedField } from '../../../src/domain/ruleWords';
 
 /** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
 const LIMIT_COPY = 'Too many tries. Wait a moment and retry.';
@@ -139,6 +140,22 @@ const HIDDEN_PANEL = panel({
   canRequestApproval: false,
 });
 
+/** The last check couldn't run (round-2 fix 2): why, in plain words, and the one next step. */
+const notCheckedPanel = (reason: string, withRule: boolean) =>
+  panel({
+    lastCheck: {
+      at: hoursAgo(1),
+      result: 'not_checked',
+      decisions: [
+        decision({
+          id: 'd5', at: hoursAgo(1), result: 'not_checked', reason,
+          ...(withRule ? { fieldValues: [] } : { cite: undefined, ruleId: undefined, rule: undefined, fieldValues: [] }),
+        }),
+      ],
+    },
+    history: [earlierBlock],
+  });
+
 const issuePanel = { type: 'jira:issuePanel', issue: { key: 'RFS-142', id: '10142', type: 'Refund request' }, project: { key: 'RFS', id: '10000' } };
 const home = (hash = '') => ({ type: 'jira:globalPage', location: `https://sample.atlassian.net/jira/apps/sample/sample${hash}` });
 
@@ -188,11 +205,17 @@ const RULES: PolicyRules = {
 };
 
 const people = ['Sam Okafor', 'Ana Silva', 'Lee Park', 'Mia Novak'];
+/**
+ * RFS-144 is the demo's hero request, and it is blocked (round-2 fix 2: it was a "Not checked: internal error" row on
+ * the Policies home, which no live site shows for it). The two not-checked rows sit further down, one of each kind the
+ * validator writes, worded as the server's decision views say them (src/domain/outcome.ts).
+ */
+const NOT_CHECKED_ROWS: Record<number, string> = { 7: notCheckedField('Amount'), 10: NOT_CHECKED_INTERNAL };
 const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
-  const result: DecisionView['result'] = i === 1 ? 'not_checked' : i % 4 === 0 ? 'block' : i === 6 ? 'indeterminate' : 'pass';
+  const result: DecisionView['result'] = i === 1 || i % 4 === 0 ? 'block' : NOT_CHECKED_ROWS[i] ? 'not_checked' : i === 6 ? 'indeterminate' : 'pass';
   const reason =
     result === 'block' ? BLOCK_REASON
-      : result === 'not_checked' ? 'Not checked: Rulebook hit an internal error, so the transition was let through.'
+      : result === 'not_checked' ? NOT_CHECKED_ROWS[i]
         : result === 'indeterminate' ? 'Not checked: Amount is empty, so Rulebook refused the transition.'
           : PASS_REASON;
   const vendor = i === 5 || i === 9;
@@ -210,7 +233,8 @@ const ROWS: DecisionView[] = Array.from({ length: 12 }, (_, i) => {
         rule: { ...words(10000, 'Treasury', 'Release payment'), conditions: [{ fieldId: 'customfield_10060', fieldName: 'Payment amount', op: '>' as const, value: 10000 }] },
       }
       : {}),
-    ...(result === 'not_checked' ? { cite: undefined, ruleId: undefined, rule: undefined } : {}),
+    // an internal error is logged before any rule is placed: no rule, no citation
+    ...(result === 'not_checked' && NOT_CHECKED_ROWS[i] === NOT_CHECKED_INTERNAL ? { cite: undefined, ruleId: undefined, rule: undefined } : {}),
   });
 });
 // the Policies home's Recent decisions (taste-3 ruling 4): the newest rows, as listPolicies sends them
@@ -369,6 +393,14 @@ export const JIRA_SCENARIOS: Scenario[] = [
     ...base, view: 'panel', name: 'history-open', title: 'History open', note: 'The History disclosure expanded: earlier checks, newest first.',
     extension: issuePanel, responses: { getIssueGovernance: ok(panel()) },
     after: (root) => click(root, 'History'),
+  },
+  {
+    ...base, view: 'panel', name: 'not-checked-internal', title: 'Last check not run (internal error)', note: 'Not checked: "Internal error." with the one next step (try the move again; Settings → Health).',
+    extension: issuePanel, responses: { getIssueGovernance: ok(notCheckedPanel(NOT_CHECKED_INTERNAL, false)) },
+  },
+  {
+    ...base, view: 'panel', name: 'not-checked-field', title: 'Last check not run (missing field)', note: 'Not checked: "Missing field." with the one next step (check the rule in the editor).',
+    extension: issuePanel, responses: { getIssueGovernance: ok(notCheckedPanel(notCheckedField('Amount'), true)) },
   },
   {
     ...base, view: 'panel', name: 'not-governed', title: 'Not governed', note: '"Not governed by any Rulebook policy" (subtle).',
