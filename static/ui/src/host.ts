@@ -184,12 +184,19 @@ export async function openConfluencePage(host: Pick<Host, 'siteUrl'>, pageId: st
   await router.open(host.siteUrl ? `${host.siteUrl}${path}` : path);
 }
 
+/** The rule editor's full URL for a page (the hand-off link for a project admin), or null when the module path is unknown. */
+export function editorLink(host: Pick<Host, 'siteUrl' | 'localId'>, pageId: string): string | null {
+  const base = editorPathFromLocalId(host.localId);
+  if (!base) return null;
+  const path = `${base}?pageId=${encodeURIComponent(pageId)}`;
+  return host.siteUrl ? `${host.siteUrl}${path}` : path;
+}
+
 /** Opens the rule editor (Confluence global page) for a policy page from Jira, in a new tab. */
 export async function openEditorFromJira(host: Pick<Host, 'siteUrl' | 'localId'>, pageId: string): Promise<void> {
-  const base = editorPathFromLocalId(host.localId);
-  if (!base) return openConfluencePage(host, pageId);
-  const path = `${base}?pageId=${encodeURIComponent(pageId)}`;
-  await router.open(host.siteUrl ? `${host.siteUrl}${path}` : path);
+  const link = editorLink(host, pageId);
+  if (!link) return openConfluencePage(host, pageId);
+  await router.open(link);
 }
 
 /** Opens a Jira issue (from the home's audit table). */

@@ -86,6 +86,11 @@ export type PolicyState = {
   draftSentences?: string[];
   /** Caller can edit the page and administer the linked project (or, when unlinked, edit the page). */
   canEdit: boolean;
+  /**
+   * Caller can edit the page (whether or not they administer the project). With canEdit false it marks a page editor
+   * who isn't a project admin: the editor hands approval to one (round-2 fix 6). It changes no check.
+   */
+  canEditPage?: boolean;
   /** Catalogs for the inline editors: only for a project admin of the linked project, else null (read-only). */
   catalogs: Catalogs | null;
   /**

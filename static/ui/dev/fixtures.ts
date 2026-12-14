@@ -392,8 +392,18 @@ export const SCENARIOS: Scenario[] = [
     after: (root) => openToken(root, 'Value for condition 1'),
   },
   {
-    view: 'editor', name: 'read-only', title: 'Read-only', note: 'Not a project admin: rules as text, no edit or approve.',
-    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok({ ...S.drafts, canEdit: false, catalogs: null }) },
+    view: 'editor', name: 'read-only', title: 'Read-only', note: "Can't edit the page: rules as text, no edit or approve.",
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok({ ...S.drafts, canEdit: false, canEditPage: false, catalogs: null }) },
+  },
+  {
+    view: 'editor', name: 'handoff', title: 'Approval hand-off (page editor, not a project admin)',
+    note: 'A finance lead who edits the page but isn\'t a Jira admin: "A project admin for RFS approves these rules" and "Copy link for a project admin".',
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok({ ...S.drafts, canEdit: false, canEditPage: true, catalogs: null }) },
+  },
+  {
+    view: 'editor', name: 'handoff-copied', title: 'Approval hand-off: link copied', note: 'After "Copy link for a project admin": the Flag says who to send it to.',
+    extension: editor(), storage: COACH_DISMISSED, responses: { getPolicyState: ok({ ...S.drafts, canEdit: false, canEditPage: true, catalogs: null }) },
+    after: (root) => click(root, 'Copy link for a project admin'),
   },
   {
     view: 'editor', name: 'page-changed', title: 'Page changed since drafting', note: 'Sentence diff: struck-through and underlined words; added and removed sentences.',

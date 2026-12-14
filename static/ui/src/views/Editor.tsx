@@ -26,7 +26,9 @@ import { Enforcement } from '../components/Enforcement';
 import { enforcementSummary, runsText } from '../enforcementCopy';
 import { Preview } from './Preview';
 import { plural, shortDate } from '../format';
-import { openPage, openRovo, setEditorView, type Host } from '../host';
+import { editorLink, openPage, openRovo, setEditorView, type Host } from '../host';
+import { HAND_OFF_ACTION, copyText, handOffText, handsOffApproval } from '../handOff';
+import TextField from '@atlaskit/textfield';
 import {
   DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
 } from '../prefs';
@@ -86,6 +88,8 @@ export function Editor({ host }: { host: Host }) {
   const [project, setProject] = useState<string | null>(null);
   const [rovoNote, setRovoNote] = useState<'opened' | 'unavailable' | null>(null);
   const [busy, setBusy] = useState<'rovo' | 'fallback' | 'approve' | null>(null);
+  /** The hand-off link couldn't be copied (no clipboard in this frame): it is shown to copy by hand. */
+  const [copyFailed, setCopyFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [drafting, setDrafting] = useState<DraftingMarker | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
@@ -526,6 +530,36 @@ export function Editor({ host }: { host: Host }) {
     </div>
   );
 
+  // A page editor who isn't a project admin can't approve (round-2 fix 6): the approve area names who can and offers
+  // the editor's link to send them. Nothing is written and nobody is notified; approveRules' checks are unchanged.
+  const handOff = handsOffApproval(s, projectKey) ? projectKey : null;
+  const adminLink = handOff ? editorLink(host, pageId) : null;
+  const copyAdminLink = async (link: string) => {
+    if (await copyText(link)) {
+      setCopyFailed(false);
+      pushFlag('Link copied', `Send it to a project admin for ${handOff}. It opens these rules in Rulebook.`);
+    } else setCopyFailed(true);
+  };
+  const handOffBar = handOff && drafts.length > 0 && (
+    <div className="rb-approve-bar rb-handoff">
+      <p className="rb-p">{handOffText(handOff)}</p>
+      {adminLink && (
+        <Button onClick={() => void copyAdminLink(adminLink)}>{HAND_OFF_ACTION}</Button>
+      )}
+      {adminLink && copyFailed && (
+        <div className="rb-handoff-link">
+          <TextField
+            isReadOnly
+            isCompact
+            value={adminLink}
+            aria-label="Link for a project admin (copy it by hand)"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </div>
+      )}
+    </div>
+  );
+
   // ---- right pane content
   let main: ReactNode;
   if (drafting && ruleCount === 0) {
@@ -600,6 +634,7 @@ export function Editor({ host }: { host: Host }) {
               true,
             )}
             {approveBar}
+            {handOffBar}
           </div>
         )}
         {ruleGroup(
@@ -717,11 +752,13 @@ export function Editor({ host }: { host: Host }) {
         )}
         <div className="rb-pane-right rb-stack-200">
           {needsAccess && <NeedsAccess onRetry={() => void load()} />}
-          {!s.canEdit && ruleCount > 0 && (
+          {/* a page editor with drafts to approve gets the hand-off in the approve area instead (round-2 fix 6) */}
+          {!s.canEdit && ruleCount > 0 && !(handOff && drafts.length > 0) && (
             <SectionMessage appearance="information" title="You can read these rules">
               <p className="rb-p">
-                Changing or approving them takes edit access to this page{projectKey ? ` and admin rights on Jira project ${projectKey}` : ''}. Ask the
-                policy owner.
+                {handOff
+                  ? `Changing or approving them takes admin rights on Jira project ${handOff}.`
+                  : `Changing or approving them takes edit access to this page${projectKey ? ` and admin rights on Jira project ${projectKey}` : ''}. Ask the policy owner.`}
               </p>
             </SectionMessage>
           )}

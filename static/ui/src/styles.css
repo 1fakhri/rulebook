@@ -288,6 +288,10 @@ body {
   color: var(--ds-text-subtle);
 }
 
+/* The approval hand-off (round-2 fix 6): the approve bar's place; a link to copy by hand takes the full row */
+.rb-handoff-link {
+  flex: 1 1 100%;
+}
 .rb-approve-bar {
   position: sticky;
   bottom: 0;

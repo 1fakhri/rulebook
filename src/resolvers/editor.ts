@@ -183,7 +183,7 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     return {
       pageId, title: page.title, pageVersion: page.version.number, policy: null, rules: empty, needsHuman: [], sentences: plain,
       removedSentences: [], coverage: { version: null, mapped: 0, total: sentences.length, needsHuman: 0, text: coverageText(0, sentences.length, 0) },
-      pageChanged: false, draftPending: false, canEdit: canEditPage, catalogs: null,
+      pageChanged: false, draftPending: false, canEdit: canEditPage, canEditPage, catalogs: null,
     };
   }
 
@@ -295,6 +295,7 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     ...(pageDraft ? { pageDraftDiffers: true, draftSentences: pageDraft.map((x) => x.text) } : {}),
     // Unlinked: page editors may pick a project (the picker lists only projects they administer).
     canEdit: policy.projectKey ? canEditPage && admin : canEditPage,
+    canEditPage,
     catalogs,
   };
 }

@@ -303,6 +303,26 @@ describe('getPolicyState', () => {
     expect(s.rules.draft).toHaveLength(1);
   });
 
+  it('marks a page editor who is not a project admin (the approval hand-off), and approve still refuses them (round-2 fix 6)', async () => {
+    const { deps, seed, repo, policyOf, opts } = setup();
+    await seed();
+    const cases = [
+      { canEdit: true, admin: true, expected: { canEdit: true, canEditPage: true } },
+      { canEdit: true, admin: false, expected: { canEdit: false, canEditPage: true } },
+      { canEdit: false, admin: true, expected: { canEdit: false, canEditPage: false } },
+    ];
+    for (const c of cases) {
+      Object.assign(opts, { canEdit: c.canEdit, admin: c.admin });
+      const s = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, deps);
+      expect({ canEdit: s.canEdit, canEditPage: s.canEditPage }, JSON.stringify(c)).toEqual(c.expected);
+    }
+    // the server checks are unchanged: the page editor who isn't an admin can't approve
+    Object.assign(opts, { canEdit: true, admin: false });
+    const ids = (await repo.listRules((await policyOf()).id)).map((r) => r.id);
+    await expect(approveRules({ pageId: PAGE_ID, projectKey: 'PAY', ruleIds: ids }, CONTEXT, deps)).rejects.toThrow(AuthzError);
+    expect((await repo.listRules((await policyOf()).id))[0].status).toBe('draft');
+  });
+
   it('flags a page edited since drafting and follows a changed sentence to its new number', async () => {
     const { deps, seed, opts } = setup();
     await seed();
