@@ -2469,6 +2469,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
   gap: var(--ds-space-100);
   min-width: 0;
 }
+/* the window control: a subtle neutral track (taste-4 ruling 8) */
 .rb-seg {
   display: inline-flex;
   flex: none;
@@ -2493,11 +2494,15 @@ html[data-color-mode='dark'] .rb-activity-legend {
   background: var(--ds-background-neutral-subtle-hovered);
   color: var(--ds-text);
 }
+/* taste-4 ruling 8: the selected item is filled with ADS selected (as the nav's current item), no outline-only state */
 .rb-seg-item[aria-pressed='true'] {
-  background: var(--ds-surface);
+  background: var(--ds-background-selected);
   color: var(--ds-text-selected);
-  box-shadow: inset 0 0 0 1px var(--ds-border-selected);
   cursor: default;
+}
+.rb-seg-item[aria-pressed='true']:hover {
+  background: var(--ds-background-selected-hovered);
+  color: var(--ds-text-selected);
 }
 .rb-seg-item:disabled {
   color: var(--ds-text-disabled);
