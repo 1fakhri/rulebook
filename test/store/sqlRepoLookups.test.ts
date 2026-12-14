@@ -366,6 +366,29 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(executed[7].params).toEqual([5, 'now', 'st1']);
   });
 
+  it('task 16p: reclaimVersion is ONE guarded DELETE of the pinned row; its retired rules go only when it went', async () => {
+    const repo = new SqlRepo();
+    affected = 0;
+    expect(await repo.reclaimVersion('p1', 2, 'pv-row')).toBe(false);
+    expect(executed).toHaveLength(1); // refused: no rule is touched
+    const del = executed[0];
+    expect(del.query).toMatch(/^DELETE FROM policy_versions WHERE id = \? AND policy_id = \? AND version = \? AND page_version = 0/);
+    for (const guard of [
+      "NOT EXISTS (SELECT 1 FROM rules r WHERE r.policy_id = ? AND r.version = ? AND r.status <> 'retired')",
+      "NOT EXISTS (SELECT 1 FROM stagings s WHERE s.policy_id = ? AND s.version = ? AND s.status IN ('staged', 'active'))",
+      'NOT EXISTS (SELECT 1 FROM decisions d WHERE d.policy_id = ? AND (d.policy_version = ? OR d.rule_version = ?))',
+      'NOT EXISTS (SELECT 1 FROM notices x WHERE x.policy_id = ? AND x.version = ?)',
+    ]) expect(del.query).toContain(guard);
+    expect(del.params).toEqual(['pv-row', 'p1', 2, 'p1', 2, 'p1', 2, 'p1', 2, 2, 'p1', 2]);
+    affected = 1;
+    expect(await repo.reclaimVersion('p1', 2, 'pv-row')).toBe(true);
+    expect(executed[2].query).toBe("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'");
+    expect(executed[2].params).toEqual(['p1', 2]);
+    // a reused number can tie with the discarded staging: the live one is the latest
+    await repo.latestStaging('p1');
+    expect(executed[3].query).toContain("ORDER BY staged_at DESC, version DESC, (status IN ('staged', 'active')) DESC");
+  });
+
   it('task 16p: the flag pass is marked running, and finishing it records the count and clears the mark in one statement', async () => {
     const repo = new SqlRepo();
     await repo.markStagingFlagging('st1', '2026-12-14T08:31:50.000Z');

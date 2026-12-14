@@ -230,6 +230,24 @@ export class SqlRepo implements Repo {
     await exec('DELETE FROM policy_versions WHERE policy_id = ? AND version = ?', policyId, version);
   }
 
+  /**
+   * ONE conditional DELETE of the pinned version row (every guard in the same statement), then its retired rules: see
+   * Repo.reclaimVersion. A row that went live, or that a decision or notice cites, is never deleted.
+   */
+  async reclaimVersion(policyId: string, version: number, versionRowId: string) {
+    const n = await exec(
+      `DELETE FROM policy_versions WHERE id = ? AND policy_id = ? AND version = ? AND page_version = 0
+         AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.policy_id = ? AND r.version = ? AND r.status <> 'retired')
+         AND NOT EXISTS (SELECT 1 FROM stagings s WHERE s.policy_id = ? AND s.version = ? AND s.status IN ('staged', 'active'))
+         AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.policy_id = ? AND (d.policy_version = ? OR d.rule_version = ?))
+         AND NOT EXISTS (SELECT 1 FROM notices x WHERE x.policy_id = ? AND x.version = ?)`,
+      versionRowId, policyId, version, policyId, version, policyId, version, policyId, version, version, policyId, version,
+    );
+    if (n === 0) return false;
+    await exec("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'", policyId, version);
+    return true;
+  }
+
   async latestVersion(policyId: string) {
     const rows = await q('SELECT MAX(version) AS v FROM policy_versions WHERE policy_id = ?', policyId);
     const n = Number(rows[0]?.v ?? 0);
@@ -625,7 +643,11 @@ export class SqlRepo implements Repo {
   }
 
   async latestStaging(policyId: string) {
-    const rows = await q('SELECT * FROM stagings WHERE policy_id = ? ORDER BY staged_at DESC, version DESC LIMIT 1', policyId);
+    // A reused number (task 16p) can tie on staged_at and version with the discarded staging: the live one wins.
+    const rows = await q(
+      "SELECT * FROM stagings WHERE policy_id = ? ORDER BY staged_at DESC, version DESC, (status IN ('staged', 'active')) DESC LIMIT 1",
+      policyId,
+    );
     return rows[0] ? toStaging(rows[0]) : null;
   }
 

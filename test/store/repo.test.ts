@@ -223,6 +223,47 @@ describe('latestReplayFor (Task 13 fix round 1)', () => {
   });
 });
 
+describe('task 16p: reclaimVersion (MemoryRepo)', () => {
+  const staging = (version: number, status: 'staged' | 'withdrawn' | 'active') => ({
+    id: `st${version}${status}`, policyId: 'p1', version, stagedBy: 'a', stagedAt: '2026-01-01T00:00:00.000Z', basePageVersion: 1,
+    expected: [], openAffected: [], changedRuleIds: [], notPreviewed: [], status,
+  });
+  const discarded = async () => {
+    const repo = new MemoryRepo();
+    await repo.saveVersion(pv(1, 5));
+    await repo.saveRules([rule('r1', 1, 'active'), rule('r1', 2, 'retired'), rule('r2', 2, 'retired')]);
+    await repo.saveVersion(pv(2, 0));
+    await repo.createStaging(staging(2, 'withdrawn'));
+    return repo;
+  };
+
+  it('frees a never-live version: its row and its retired rules go; the live version and the staging row stay', async () => {
+    const repo = await discarded();
+    expect(await repo.latestVersion('p1')).toBe(2);
+    expect(await repo.reclaimVersion('p1', 2, 'pv2')).toBe(true);
+    expect(await repo.latestVersion('p1')).toBe(1);
+    expect((await repo.listRules('p1')).map((r) => `${r.id}@${r.version}`)).toEqual(['r1@1']);
+    expect(await repo.getStaging('st2withdrawn')).toMatchObject({ status: 'withdrawn', version: 2 });
+  });
+
+  it('refuses a version that went live, has live or staged rules, a live staging, a decision or a notice, or another row id', async () => {
+    const cases: [string, (r: MemoryRepo) => Promise<unknown>][] = [
+      ['went live', (r) => r.saveVersion(pv(2, 6))],
+      ['a staged rule', (r) => r.saveRules([rule('r3', 2, 'staged')])],
+      ['a live staging', (r) => r.createStaging(staging(2, 'active'))],
+      ['a decision', (r) => r.logDecision({ issueKey: 'ENG-1', policyId: 'p1', policyVersion: 2, result: 'block', reason: 'x', evidence: {}, at: 'a' })],
+      ['a notice', (r) => r.claimNotice('p1', 2, 'ENG-1', 'z')],
+    ];
+    for (const [why, make] of cases) {
+      const repo = await discarded();
+      await make(repo);
+      expect(await repo.reclaimVersion('p1', 2, 'pv2'), why).toBe(false);
+      expect(await repo.latestVersion('p1'), why).toBe(2);
+    }
+    expect(await (await discarded()).reclaimVersion('p1', 2, 'another-row')).toBe(false);
+  });
+});
+
 describe('migrations', () => {
   it('are a list of CREATE TABLE statements covering all 10 tables, then ADD COLUMN migrations, then the feedback table', () => {
     const creates = MIGRATIONS.filter((m) => !m.statement.startsWith('ALTER TABLE'));

@@ -84,6 +84,9 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
   const notPreviewed = Array.isArray(ri.notPreviewed) ? ri.notPreviewed : [];
   const openAffected = storedOpenAffected(replay.result as Partial<StoredReplayResult> | undefined);
   const stagingId = newId();
+  // A staged set this one replaces, and the version row it owns, read while it is staged (reclaimVersion pins it by id).
+  const replaced = current?.status === 'staged' && current.version !== version ? current : null;
+  const replacedRow = replaced ? await deps.repo.getVersion(o.policy.id, replaced.version) : null;
 
   /** Rebuilds the previewed rules against today's catalogs, reads the published page, then writes the staged set. */
   const stage = async () => {
@@ -135,6 +138,10 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     // Re-staging replaces an earlier staged set (everything but the new one).
     await deps.repo.retireStagedRules(o.policy.id, version);
     await deps.repo.supersedeStagings(o.policy.id, stagingId);
+    // The replaced set never went live: its number is free again (task 16p), its staging row stays on record.
+    if (replaced && replacedRow && (await deps.repo.getStaging(replaced.id))?.status === 'superseded') {
+      await freeNumber(deps, o.policy.id, replaced.version, replacedRow.id);
+    }
     return { staged, page, published };
   };
   // One 'draft' point, reserved before the catalog and page reads (security gate 2 L7). It never refuses before them.
@@ -150,6 +157,14 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     if (settled.kind === 'activated') out.activated = { checking: new Set(openAffected).size };
   }
   return out;
+}
+
+/**
+ * A discarded version gives its number back (task 16p), best-effort: when the reclaim refuses (it went live, a decision
+ * cites it) or fails, the number simply stays taken.
+ */
+async function freeNumber(deps: StageDeps, policyId: string, version: number, rowId: string) {
+  await deps.repo.reclaimVersion(policyId, version, rowId).catch((e) => console.warn(`stage: version number not freed (${e instanceof Error ? e.name : 'UnknownError'})`));
 }
 
 /** Undoes a staging that failed half-way: its own rules retired, its version row deleted. Best-effort. */
@@ -170,8 +185,12 @@ export async function unstageChange(input: Input, context: unknown, deps: StageD
   // the editor, whose staged rules have no staging row (security gate 2 L9: it may have expired).
   const waits = staging?.status === 'staged';
   if (!waits && staged.length === 0) throw new EditorInputError(UNSTAGE_NOTHING);
+  // The version row this staging owns, read while it is still staged (reclaimVersion pins it by id).
+  const row = waits ? await deps.repo.getVersion(o.policy.id, staging!.version) : null;
   // Rules first: if retiring fails, nothing is withdrawn and the change stays staged as it was.
   if (staged.length > 0) await deps.repo.retireStagedRules(o.policy.id);
-  if (waits) await deps.repo.withdrawStaging(staging!.id); // false: a publish activated it meanwhile
+  const withdrawn = waits ? await deps.repo.withdrawStaging(staging!.id) : false; // false: a publish activated it meanwhile
+  // Never live: its number is free again (task 16p). The withdrawn staging stays on record.
+  if (withdrawn && row) await freeNumber(deps, o.policy.id, staging!.version, row.id);
   return { version: waits ? staging!.version : Math.max(...staged.map((r) => r.version)) };
 }

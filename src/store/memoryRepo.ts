@@ -68,6 +68,18 @@ export class MemoryRepo implements Repo {
     const i = this.versions.findIndex((x) => x.policyId === policyId && x.version === version);
     if (i >= 0) this.versions.splice(i, 1);
   }
+  async reclaimVersion(policyId: string, version: number, versionRowId: string) {
+    const i = this.versions.findIndex((x) => x.id === versionRowId && x.policyId === policyId && x.version === version && x.pageVersion === 0);
+    if (i < 0) return false;
+    const mine = this.entriesOf(policyId).filter((x) => x.r.version === version);
+    if (mine.some((x) => x.r.status !== 'retired')) return false;
+    if (this.stagings.some((s) => s.policyId === policyId && s.version === version && (s.status === 'staged' || s.status === 'active'))) return false;
+    if (this.decisions.some((d) => d.policyId === policyId && (d.policyVersion === version || d.ruleVersion === version))) return false;
+    if ([...this.notices.keys()].some((k) => k.startsWith(`${policyId}|${version}|`))) return false;
+    this.versions.splice(i, 1);
+    for (const x of mine) this.rules.delete(x.k);
+    return true;
+  }
   async latestVersion(policyId: string) {
     return this.versions.filter((x) => x.policyId === policyId).reduce((m, x) => Math.max(m, x.version), 0);
   }
@@ -405,7 +417,8 @@ export class MemoryRepo implements Repo {
   }
   async latestStaging(policyId: string) {
     const mine = this.stagings.filter((x) => x.policyId === policyId);
-    mine.sort((a, b) => (a.stagedAt < b.stagedAt ? 1 : a.stagedAt > b.stagedAt ? -1 : b.version - a.version));
+    const live = (s: Staging) => (s.status === 'staged' || s.status === 'active' ? 1 : 0);
+    mine.sort((a, b) => (a.stagedAt < b.stagedAt ? 1 : a.stagedAt > b.stagedAt ? -1 : b.version - a.version || live(b) - live(a)));
     return mine[0] ? clone(mine[0]) : null;
   }
   async getStaging(id: string) {

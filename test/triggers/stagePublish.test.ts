@@ -931,3 +931,123 @@ describe('task 16p bug 1: the flag count while the flag consumer works', () => {
     expect(st).not.toHaveProperty('flagging');
   });
 });
+
+describe('task 16p bug 3: a discarded staging frees its version number', () => {
+  const nextOf = async (t: Awaited<ReturnType<typeof setup>>) => (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).policy!.nextVersion;
+
+  it('stage v2, unstage it (never live): the next staging is v2 again, and the withdrawn staging stays on record', async () => {
+    const t = await setup();
+    const active = (await t.repo.listRules('pol1', 'active'))[0].version;
+    expect(await nextOf(t)).toBe(active + 1);
+    const first = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(first.version).toBe(active + 1);
+    const discarded = (await t.repo.latestStaging('pol1'))!;
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    // The number is free again: the editor, the preview and the stage all say v2.
+    expect(await t.repo.latestVersion('pol1')).toBe(active);
+    expect(await nextOf(t)).toBe(active + 1);
+    expect(await t.repo.getVersion('pol1', first.version)).toBeNull();
+    t.site.draft = OTHER_EDIT;
+    const second = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(second.version).toBe(first.version);
+    // Audit: the discarded staging is kept (who, when, the previewed text, withdrawn); it no longer owns the number.
+    expect(await t.repo.getStaging(discarded.id)).toMatchObject({ status: 'withdrawn', stagedBy: LEAD, expected: discarded.expected });
+    // The new v2 is whole: its own rules only, and it goes live on publish.
+    expect(await t.versions()).toEqual({ active: [active], staged: [second.version] });
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'activated', version: second.version });
+  });
+
+  it('re-staging over a staged change frees the replaced number once the new one is unstaged too', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps); // v2
+    t.site.draft = OTHER_EDIT;
+    const replaced = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps); // v3 replaces v2 (v2 never live)
+    expect(replaced.version).toBe(3);
+    expect(await t.repo.getVersion('pol1', 2)).toBeNull();
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(await nextOf(t)).toBe(2);
+  });
+
+  it('never frees a number that went live, or that a decision cites', async () => {
+    const t = await setup();
+    // v2 goes live; v3 is staged and unstaged: v3 is free, v2 never is.
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await t.publish(EDITED);
+    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id)).toBe(false);
+    expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
+    t.site.draft = OTHER_EDIT;
+    expect((await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps)).version).toBe(3);
+    // A decision citing v3 (whatever logged it) keeps the number.
+    await t.repo.logDecision({ issueKey: 'RFS-1', policyId: 'pol1', ruleId: 'x', ruleVersion: 3, policyVersion: 3, result: 'block', reason: 'r', evidence: {}, at: T0 });
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(await t.repo.getVersion('pol1', 3)).not.toBeNull();
+    expect(await nextOf(t)).toBe(4);
+  });
+
+  it('an unstage that lands while the publish activates keeps the number (it went live)', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const racing = {
+      ...t.trigger,
+      repo: Object.assign(Object.create(t.repo), {
+        markStagingActive: async (sid: string, pv: number, at: string) => {
+          await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps); // the whole unstage, between activation and mark
+          return t.repo.markStagingActive(sid, pv, at);
+        },
+      }) as MemoryRepo,
+    };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    expect(await onPageUpdated(t.event(), racing)).toMatchObject({ kind: 'activated', version: 2, unstagedLate: true });
+    expect(await t.repo.getVersion('pol1', 2)).toMatchObject({ pageVersion: 4 });
+    expect(await nextOf(t)).toBe(3);
+  });
+
+  it('concurrency: two tabs staging at once after a discard get one v2, the other is told to reload; nothing is lost', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    const a = await t.preview(); // EDITED again: the discarded preview is reused
+    t.site.draft = OTHER_EDIT;
+    const b = await t.preview();
+    const results = await Promise.allSettled([stageChange({ replayId: a }, CONTEXT, t.deps), stageChange({ replayId: b }, CONTEXT, t.deps)]);
+    const ok = results.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof stageChange>>> => r.status === 'fulfilled');
+    const refused = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(ok.map((r) => r.value.version)).toEqual([2]);
+    expect(refused.map((r) => r.reason.message)).toEqual([STAGE_RACED]);
+    // The winner's v2 is whole: its version row, its staging, its staged rules (one set, never mixed).
+    const st = (await t.repo.latestStaging('pol1'))!;
+    expect(st).toMatchObject({ status: 'staged', version: 2 });
+    expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
+    expect((await t.repo.listRules('pol1', 'staged')).every((r) => r.version === 2)).toBe(true);
+    expect((await t.repo.listRules('pol1', 'staged')).length).toBe(2);
+    // A reclaim racing the winner never takes its staged number from it.
+    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id)).toBe(false);
+  });
+
+  it('concurrency: a late reclaim of the discarded v2, landing between the new v2 row and its staging, never deletes the new row', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const discardedRow = (await t.repo.getVersion('pol1', 2))!.id;
+    // The first unstage's reclaim is slow: it lands later, below.
+    const slow = { ...t.deps, repo: Object.assign(Object.create(t.repo), { reclaimVersion: async () => false }) as MemoryRepo };
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, slow);
+    await t.repo.reclaimVersion('pol1', 2, discardedRow); // a retry frees it
+    t.site.draft = OTHER_EDIT;
+    const b = await t.preview();
+    let reclaimed: boolean | undefined;
+    const racing = {
+      ...t.deps,
+      repo: Object.assign(Object.create(t.repo), {
+        saveRules: async (...args: Parameters<MemoryRepo['saveRules']>) => {
+          // the discarded row's reclaim, and an unpinned guess at the new row, both land right after createVersion
+          reclaimed = (await t.repo.reclaimVersion('pol1', 2, discardedRow)) || (await t.repo.reclaimVersion('pol1', 2, 'some-other-row'));
+          return t.repo.saveRules(...args);
+        },
+      }) as MemoryRepo,
+    };
+    expect((await stageChange({ replayId: b }, CONTEXT, racing)).version).toBe(2);
+    expect(reclaimed).toBe(false);
+    expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+});

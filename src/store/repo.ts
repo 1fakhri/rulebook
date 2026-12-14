@@ -271,6 +271,14 @@ export interface Repo {
   deleteVersion(policyId: string, version: number): Promise<void>;
   /** Highest stored policy version number of the policy, 0 when it has none. */
   latestVersion(policyId: string): Promise<number>;
+  /**
+   * Frees the number of a discarded version (task 16p): deletes the version row `versionRowId` (policy, version) and
+   * its retired rule rows, only while it never went live and nothing refers to it: page_version 0 (never matched to a
+   * publish), no rule of it draft, staged or active, no staging of it staged or active, no decision citing it, no
+   * notice for it. The row id pins the row the caller read while it owned it, so a NEW row that took the number is
+   * never deleted. The withdrawn or superseded staging row stays (the audit record). True when it was deleted.
+   */
+  reclaimVersion(policyId: string, version: number, versionRowId: string): Promise<boolean>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
   /**
