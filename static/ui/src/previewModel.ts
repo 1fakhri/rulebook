@@ -232,9 +232,10 @@ export function stripDate(r: ReplayRowView): string {
 /**
  * One tick per past request on its row date (stripDate). Ticks of a day sit side by side around the day's centre, 3px wide
  * with a 2px gap; neighbours are nudged apart so none overlap (order by date is kept). When the window holds more
- * ticks than one line can, it wraps into up to 4 lines of consecutive days; past that, ticks get thinner.
+ * ticks than one line can, it wraps into up to 4 lines of consecutive days; past that, ticks get thinner. `maxLines` 1
+ * keeps the strip on one row at any width (the first run's example, taste-5 ruling 1): the ticks get thinner instead.
  */
-export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEnd: string, width: number): StripLayout {
+export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEnd: string, width: number, maxLines = MAX_ROWS): StripLayout {
   const past = rows.filter((r) => !r.open);
   let start = dayOf(windowStart);
   let end = dayOf(windowEnd);
@@ -256,10 +257,10 @@ export function layoutStrip(rows: ReplayRowView[], windowStart: string, windowEn
 
   const usable = Math.max(40, width);
   let pitch = TICK_PITCH;
-  let spans = splitDays(counts, Math.floor(usable / pitch), MAX_ROWS);
+  let spans = splitDays(counts, Math.floor(usable / pitch), maxLines);
   while (!spans && pitch > 1) {
     pitch = Math.max(1, pitch * 0.8);
-    spans = splitDays(counts, Math.floor(usable / pitch), MAX_ROWS);
+    spans = splitDays(counts, Math.floor(usable / pitch), maxLines);
   }
   spans ??= [[0, days - 1]];
   const tickWidth = pitch >= TICK_PITCH ? TICK_WIDTH : Math.max(1, pitch * 0.6);

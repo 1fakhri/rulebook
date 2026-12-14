@@ -14,10 +14,10 @@ const SampleSetup = lazy(() => import('../../components/SampleSetup').then((m) =
 const ImpactExample = lazy(() => import('../../components/ImpactExample').then((m) => ({ default: m.ImpactExample })));
 
 /**
- * First run, inside the home's own shell (taste-3 ruling 3): the two paths stacked on the left, top-aligned and sized to
- * their content; on the right, "What you'll see", the impact preview's headline and strip on the sample's own requests,
- * labelled Example (taste-4 ruling 1), so the screen shows the product's best moment on arrival. One column at 390.
- * The own-page path keeps its manual steps behind one disclosure, so the screen isn't a document.
+ * First run, inside the home's own shell (taste-3 ruling 3). Top to bottom, one column at every width (taste-5 ruling 1):
+ * "What you'll see", the impact preview's headline and one full-width strip on the sample's own requests, labelled
+ * Example (taste-4 ruling 1), as the focal point; "Set up the sample" right under it with the screen's one primary
+ * button; then the own-page path as a secondary section, its manual steps behind one disclosure.
  */
 export function Onboarding({ host, sample, onTry }: { host: Host; sample: SampleStatusResult | null; onTry?: () => void }) {
   const confluence = host.siteUrl ? `${host.siteUrl}/wiki` : '/wiki';
@@ -25,6 +25,9 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
   const Chevron = steps ? ChevronDownIcon : ChevronRightIcon;
   return (
     <div className="rb-first-run">
+      <Suspense fallback={<LinesSkeleton lines={4} label="Loading the example" />}>
+        <ImpactExample />
+      </Suspense>
       <div className="rb-onboarding">
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-sample">
           <Heading size="xsmall" as="h2" id="rb-path-sample">
@@ -35,7 +38,7 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
           </Suspense>
         </section>
 
-        <section className="rb-path rb-stack-200" aria-labelledby="rb-path-own">
+        <section className="rb-path rb-path--secondary rb-stack-200" aria-labelledby="rb-path-own">
           <Heading size="xsmall" as="h2" id="rb-path-own">
             Use my own policy page
           </Heading>
@@ -77,9 +80,6 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
           </div>
         </section>
       </div>
-      <Suspense fallback={<LinesSkeleton lines={4} label="Loading the example" />}>
-        <ImpactExample />
-      </Suspense>
     </div>
   );
 }

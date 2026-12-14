@@ -255,12 +255,14 @@ function DayStrip({ rows, windowStart, windowEnd, width, label, notRead, hintId 
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0, rules, tabs = true }: {
+export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0, rules, tabs = true, oneRow = false }: {
   rows: ReplayRowView[]; windowStart: string; windowEnd: string; label: string; notRead?: number;
   /** The result's rules by id: each row's clause reads its deciding rule's requirement (review fix round 1). */
   rules?: RowRules;
   /** The tabs below list every request (the preview); false for a strip shown alone (the first run's example). */
   tabs?: boolean;
+  /** Always one row of per-request marks (thinner marks rather than a second line): the first run's example (taste-5 ruling 1). */
+  oneRow?: boolean;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   /** The strip's own box, measured in both layouts (the plot element differs between them). */
@@ -293,7 +295,7 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
   }, []);
 
   const dayMode = width > 0 && width < DAY_STRIP;
-  const layout = useMemo(() => (width > 0 && !dayMode ? layoutStrip(rows, windowStart, windowEnd, width) : null), [rows, windowStart, windowEnd, width, dayMode]);
+  const layout = useMemo(() => (width > 0 && !dayMode ? layoutStrip(rows, windowStart, windowEnd, width, oneRow ? 1 : undefined) : null), [rows, windowStart, windowEnd, width, dayMode, oneRow]);
   const heights = tickHeights(width);
   const BASE = baseOf(heights);
   const LINE_H = BASE + LABELS_H;

@@ -11,6 +11,7 @@ import { exampleFigures, sampleImpactExample, sampleSentenceAt } from '../sample
  * First run's "What you'll see" (taste-4 ruling 1): the impact preview's best moment, shown on arrival. The sample's own
  * $500 -> $300 edit, its headline sentence and the real OutcomeStrip, all from the sample's requests judged in code
  * (src/sampleImpact.ts). Labelled "Example" so it never reads as the site's data. Static: nothing runs or is stored.
+ * The strip spans the content width on one row of per-request marks at any width from 600px (taste-5 ruling 1).
  */
 export function ImpactExample() {
   const ex = useMemo(() => sampleImpactExample(), []);
@@ -37,7 +38,7 @@ export function ImpactExample() {
         </span>
         <span className="rb-visually-hidden">{`Example: ${text}`}</span>
       </p>
-      <OutcomeStrip rows={ex.rows} windowStart={ex.windowStart} windowEnd={ex.windowEnd} label={`Example: ${text}`} rules={ex.rules} tabs={false} />
+      <OutcomeStrip rows={ex.rows} windowStart={ex.windowStart} windowEnd={ex.windowEnd} label={`Example: ${text}`} rules={ex.rules} tabs={false} oneRow />
     </section>
   );
 }

@@ -631,27 +631,28 @@ span.rb-stack-075 {
   min-width: 0;
 }
 
-/* First run (taste-4 ruling 1): the two paths stacked on the left, divided by an ADS divider (taste-1 ruling 3) and
-   sized to their content; "What you'll see" on the right, wide enough for the strip's per-request marks */
+/* First run (taste-5 ruling 1): one column. The example (headline and one full-width strip) on top as the focal point,
+   then "Set up the sample" with the screen's one primary button, then the own-page path as a secondary section. The
+   sections are divided by ADS dividers (taste-1 ruling 3); prose keeps a reading measure, the strip takes the full width */
 .rb-first-run {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 0;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .rb-onboarding {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  padding-right: var(--ds-space-400);
 }
 .rb-path {
-  padding: var(--ds-space-100) 0 var(--ds-space-300);
+  padding: var(--ds-space-300) 0;
   min-width: 0;
-}
-.rb-path + .rb-path {
   border-top: 1px solid var(--ds-border);
-  padding-top: var(--ds-space-300);
+}
+.rb-path > .rb-p,
+.rb-path .rb-sample-list,
+.rb-path .rb-own-steps {
+  max-width: 72ch;
 }
 .rb-example {
   min-width: 0;
@@ -659,8 +660,7 @@ span.rb-stack-075 {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-200);
-  border-left: 1px solid var(--ds-border);
-  padding: var(--ds-space-100) 0 var(--ds-space-300) var(--ds-space-400);
+  padding: var(--ds-space-100) 0 var(--ds-space-300);
 }
 .rb-example-headline {
   font: var(--ds-font-heading-small);
@@ -839,19 +839,8 @@ span.rb-stack-075 {
     width: auto;
     height: 2px;
   }
-  .rb-first-run {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .rb-onboarding {
-    padding-right: 0;
-  }
   .rb-path {
     padding: var(--ds-space-200) 0 var(--ds-space-300);
-  }
-  .rb-example {
-    border-left: 0;
-    border-top: 1px solid var(--ds-border);
-    padding: var(--ds-space-300) 0 0;
   }
   .rb-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));

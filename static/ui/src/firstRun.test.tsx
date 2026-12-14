@@ -49,3 +49,38 @@ describe('first run: set up the sample', () => {
     expect((list.match(/<li>/g) ?? []).length).toBe(3);
   });
 });
+
+describe('first run: one focal example (taste-5 ruling 1)', () => {
+  it("the example's strip is one row of per-request marks at every width from the day-strip breakpoint up", async () => {
+    const { DAY_STRIP, TICK_PITCH, layoutStrip } = await import('./previewModel');
+    const ex = sampleImpactExample();
+    const past = ex.rows.filter((r) => !r.open).length;
+    // the example's old column (~635px) held fewer per-request marks than the window has: it wrapped
+    expect(layoutStrip(ex.rows, ex.windowStart, ex.windowEnd, 635).lines.length).toBe(past > Math.floor(635 / TICK_PITCH) ? 2 : 1);
+    for (const width of [DAY_STRIP, 635, 700, 900, 1144, 1376]) {
+      const l = layoutStrip(ex.rows, ex.windowStart, ex.windowEnd, width, 1);
+      expect(l.lines.length).toBe(1);
+      expect(l.ticks.length).toBe(past);
+      // every mark inside the strip, none overlapping its neighbour
+      const xs = l.ticks.map((t) => t.x);
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...xs)).toBeLessThanOrEqual(width);
+      for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(l.pitch - 1e-9);
+    }
+  });
+
+  it('the example comes first, then the sample with the one primary button, then the own-page path, in one column', async () => {
+    vi.doMock('@atlaskit/icon/core/chevron-down', () => ({ default: () => null }));
+    vi.doMock('@atlaskit/icon/core/chevron-right', () => ({ default: () => null }));
+    const { Onboarding } = await import('./views/home/Onboarding');
+    const html = renderToStaticMarkup(<Onboarding host={{ siteUrl: 'https://example.atlassian.net' } as never} sample={{ state: 'not_set_up', canSetUp: true }} />);
+    // the example and the sample setup are lazy: on the server their fallbacks hold their places
+    const example = html.indexOf('Loading the example');
+    const sample = html.indexOf('aria-labelledby="rb-path-sample"');
+    const own = html.indexOf('aria-labelledby="rb-path-own"');
+    expect(example).toBeGreaterThan(-1);
+    expect(example).toBeLessThan(sample);
+    expect(sample).toBeLessThan(own);
+    expect(html).toContain('rb-path rb-path--secondary');
+  });
+});
