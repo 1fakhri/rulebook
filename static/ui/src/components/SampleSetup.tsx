@@ -10,7 +10,7 @@ import TaskIcon from '@atlaskit/icon/core/task';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
 import { setupProgress } from '../sampleProgress';
-import { SAMPLE_GROUP, SAMPLE_PAGE_TITLE, SAMPLE_PROJECT, SAMPLE_REQUESTS, SAMPLE_SPACE } from '../sampleCopy';
+import { SAMPLE_PAGE_TITLE, SAMPLE_PROJECT, SAMPLE_REQUESTS, SAMPLE_SPACE, sampleNames } from '../sampleCopy';
 import type { SampleStatusResult, SampleView } from '../types';
 
 /**
@@ -134,7 +134,8 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
   const shown = p ? setupProgress(p, running) : null;
   const done = view?.status === 'done';
   const resumable = view?.status === 'running';
-  const group = view?.group ?? SAMPLE_GROUP;
+  // The names the setup really used once it has them (a carried space keeps its own name); the planned ones before.
+  const { project, space, group } = sampleNames(view);
 
   return (
     <section className={`${embedded ? '' : 'rb-sample '}rb-stack-200`} aria-label="Sample data">
@@ -164,13 +165,13 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
               </li>
             </ul>
             <p className="rb-p">
-              All sample data, in a new {SAMPLE_PROJECT} project, {SAMPLE_SPACE} space and {group} group. Takes about four minutes.
+              All sample data, in a new {project} project, {space} space and {group} group. Takes about four minutes.
             </p>
           </>
         ) : (
           <p className="rb-p">
-            Creates sample data: the {SAMPLE_PROJECT} project with {SAMPLE_REQUESTS} labelled refund requests and their approval history, a
-            policy page in the {SAMPLE_SPACE} space, and the {group} group with you in it. Takes about four minutes.
+            Creates sample data: the {project} project with {SAMPLE_REQUESTS} labelled refund requests and their approval history, a
+            policy page in the {space} space, and the {group} group with you in it. Takes about four minutes.
           </p>
         ))}
       {done && view?.counts && (

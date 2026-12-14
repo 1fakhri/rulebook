@@ -279,7 +279,7 @@ export class FakeSite {
     // confluence
     if (M === 'GET /wiki/api/v2/spaces') {
       if (q('keys')) return res(200, { results: this.spaces.filter((s) => s.key === q('keys')).map((s) => ({ ...s, description: { plain: { value: s.description } } })) });
-      return res(200, { results: [{ id: '900', key: 'TEAM' }] });
+      return res(200, { results: [{ id: '900', key: 'TEAM', name: 'Team space' }] });
     }
     if (M === 'POST /wiki/api/v2/spaces') {
       if (!this.canCreateSpace) return res(403);
@@ -288,6 +288,10 @@ export class FakeSite {
       return res(200, s);
     }
     if (M === 'GET /wiki/api/v2/spaces/900/operations') return res(200, { operations: [{ operation: 'create', targetType: 'page' }] });
+    if (c.method === 'GET' && /^\/wiki\/api\/v2\/spaces\/[^/]+$/.test(p)) {
+      const sp = this.spaces.find((x) => x.id === p.split('/').pop());
+      return sp ? res(200, { id: sp.id, key: sp.key, name: sp.name, homepageId: sp.homepageId }) : res(404);
+    }
     if (M === 'GET /wiki/api/v2/pages') {
       return res(200, { results: this.pages.filter((x) => x.spaceId === q('space-id') && x.title === q('title')) });
     }

@@ -18,7 +18,7 @@ import { AddPolicy } from './AddPolicy';
 import { openConfluencePage, openEditorFromJira, openProject, type Host } from '../../host';
 import type { DecisionView, PolicyList, PolicyRow, PolicyRules, SampleStatusResult } from '../../types';
 import { router } from '@forge/bridge';
-import { SAMPLE_GROUP, SAMPLE_PROJECT } from '../../sampleCopy';
+import { sampleNames } from '../../sampleCopy';
 import { PageGlyph } from '../../components/NativeObjects';
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
@@ -119,7 +119,7 @@ export function Policies({ host, list, sample, onSeeNotChecked, onSeeDecisions, 
         <div className="rb-empty rb-empty--start rb-stack-200">
           <SectionMessage appearance="success" title="The sample is ready">
             <p className="rb-p">
-              Sample data: the {SAMPLE_PROJECT} project, {c ? `${c.past + c.open} requests` : 'its refund requests'}, the {sample.view?.group ?? SAMPLE_GROUP} group
+              Sample data: the {sampleNames(sample.view).project} project, {c ? `${c.past + c.open} requests` : 'its refund requests'}, the {sampleNames(sample.view).group} group
               and a policy page. Next, open the page, choose Rulebook in its byline, then Turn into rules.
             </p>
           </SectionMessage>

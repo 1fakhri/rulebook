@@ -93,6 +93,8 @@ export type Created = {
   planContextProjectId?: string;
   spaceId?: string;
   spaceKey?: string;
+  /** The space's name as Confluence holds it (the page's sample notice names it when the setup created the space). */
+  spaceName?: string;
   spaceCreated?: boolean;
   spaceHomepageId?: string;
   pageId?: string;
@@ -564,7 +566,11 @@ async function stepGroup(c: Ctx): Promise<boolean> {
   return true;
 }
 
-type Space = { id?: string; key?: string; homepageId?: string; description?: { plain?: { value?: string } } };
+type Space = { id?: string; key?: string; name?: string; homepageId?: string; description?: { plain?: { value?: string } } };
+
+/** A space's name as Confluence answered it (trimmed, at most 80 characters), or undefined when it sent none. */
+const spaceNameOf = (s: Space, fallback?: string): string | undefined =>
+  typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 80) : fallback;
 
 async function chooseSpace(c: Ctx): Promise<void> {
   const cr = c.d.created;
@@ -574,7 +580,8 @@ async function chooseSpace(c: Ctx): Promise<void> {
     const s = look.results?.[0];
     if (s) {
       if (!ours(c, s.description?.plain?.value)) continue;
-      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceHomepageId: s.homepageId, spaceCreated: true });
+      // A space an earlier setup made keeps the name it has now (it may predate the current sample names).
+      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceName: spaceNameOf(s), spaceHomepageId: s.homepageId, spaceCreated: true });
       return;
     }
     const res = await c.deps.call('user', 'confluence', 'POST', route`/wiki/api/v2/spaces`, {
@@ -583,7 +590,7 @@ async function chooseSpace(c: Ctx): Promise<void> {
     if (res.ok) {
       const sp = await readJson<Space>(res);
       if (!sp.id) throw new PlatformError(0, 'createSpace');
-      Object.assign(cr, { spaceId: sp.id, spaceKey: sp.key ?? key, spaceHomepageId: sp.homepageId, spaceCreated: true });
+      Object.assign(cr, { spaceId: sp.id, spaceKey: sp.key ?? key, spaceName: spaceNameOf(sp, SPACE_NAME), spaceHomepageId: sp.homepageId, spaceCreated: true });
       return;
     }
     if (res.status === 401 || res.status === 403) break; // can't create spaces: use one we can write in
@@ -594,7 +601,7 @@ async function chooseSpace(c: Ctx): Promise<void> {
     if (!s.id) continue;
     const ops = await wiki<{ operations?: { operation?: string; targetType?: string }[] }>(c, 'GET', route`/wiki/api/v2/spaces/${s.id}/operations`, 'spaceOps');
     if ((ops.operations ?? []).some((o) => o.operation === 'create' && o.targetType === 'page')) {
-      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceCreated: false });
+      Object.assign(cr, { spaceId: s.id, spaceKey: s.key, spaceName: spaceNameOf(s), spaceCreated: false });
       return;
     }
   }
@@ -621,6 +628,15 @@ async function stepPage(c: Ctx): Promise<boolean> {
   }
   const group = cr.groupName ?? SAMPLE_GROUP;
   if (!cr.pageId) {
+    if (cr.spaceCreated && !cr.spaceName) {
+      // A space carried from an earlier setup recorded without its name: the notice names it as it is called now.
+      // Best effort: without an answer the notice uses the sample's space name, as before.
+      const sp = await wiki<Space>(c, 'GET', route`/wiki/api/v2/spaces/${cr.spaceId}`, 'getSpace').catch((e) => {
+        if (isConsentError(e)) throw e;
+        return {} as Space;
+      });
+      cr.spaceName = spaceNameOf(sp);
+    }
     const key = c.setup.projectKey;
     const titles = [POLICY_TITLE, `${POLICY_TITLE} (${key})`, ...[2, 3, 4].map((i) => `${POLICY_TITLE} (${key}) ${i}`)];
     let title: string | undefined;
@@ -652,7 +668,7 @@ async function stepPage(c: Ctx): Promise<boolean> {
         title,
         ...(cr.spaceHomepageId ? { parentId: cr.spaceHomepageId } : {}),
         // The last paragraph is the sample notice, naming what this setup created (the space only when it made it).
-        body: { representation: 'storage', value: policyStorage({ group, project: cr.projectName ?? PROJECT_NAME, space: cr.spaceCreated ? SPACE_NAME : null }) },
+        body: { representation: 'storage', value: policyStorage({ group, project: cr.projectName ?? PROJECT_NAME, space: cr.spaceCreated ? (cr.spaceName ?? SPACE_NAME) : null }) },
       });
       if (!p.id) throw new PlatformError(0, 'createPage');
       cr.pageId = p.id;
@@ -922,6 +938,8 @@ export function viewOf(s: SampleSetup, now: Date = new Date()): SampleView {
     status: d.status,
     projectKey: s.projectKey,
     group: cr.groupName ?? SAMPLE_GROUP,
+    ...(cr.projectName ? { projectName: cr.projectName } : {}),
+    ...(cr.spaceName ? { spaceName: cr.spaceName } : {}),
     progress: progressOf(d),
     ...(error ? { error } : {}),
     ...(d.warnings?.length ? { warnings: d.warnings } : {}),
@@ -967,7 +985,7 @@ export function carryForward(earlier: SampleSetup[]): Created {
   const g = rows.find((c) => c.groupId && groupCreatedOf(c));
   if (g) Object.assign(out, { groupId: g.groupId, groupName: g.groupName ?? SAMPLE_GROUP, groupCreated: true });
   const sp = rows.find((c) => c.spaceId && c.spaceCreated);
-  if (sp) Object.assign(out, { spaceId: sp.spaceId, spaceKey: sp.spaceKey, spaceHomepageId: sp.spaceHomepageId, spaceCreated: true });
+  if (sp) Object.assign(out, { spaceId: sp.spaceId, spaceKey: sp.spaceKey, ...(sp.spaceName ? { spaceName: sp.spaceName } : {}), spaceHomepageId: sp.spaceHomepageId, spaceCreated: true });
   return out;
 }
 

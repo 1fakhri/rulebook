@@ -120,6 +120,34 @@ describe('sample setup, fix round 1', () => {
     expect((await h.repo.getPolicyByPage(out.pageId))?.projectKey).toBe('RFS2');
   });
 
+  it('Task 16j: the notice and the setup view name the space and project as they are really called', async () => {
+    const h = harness();
+    const first = await setupSample(ctx(), h.deps);
+    const d1 = await details(h, first.projectKey);
+    const space = h.site.spaces[0];
+    // recorded like the project's name, from Confluence's own answer
+    expect(d1.created.spaceName).toBe(space.name);
+    expect(d1.created.projectName).toBe(h.site.projects[0].name);
+    const view = (await sampleStatus({}, ctx(), h.deps)).view!;
+    expect(view).toMatchObject({ projectName: d1.created.projectName, spaceName: space.name });
+
+    // a space carried from a setup recorded before 16j (no name) and renamed since: the new notice reads its real name
+    space.name = 'Rulebook sample';
+    const row = (await h.repo.getSample(first.projectKey))!;
+    const { spaceName: _dropped, ...created } = (row.details as SampleDetails).created;
+    await h.repo.recordSample({ ...row, details: { ...(row.details as SampleDetails), created } });
+    h.site.projects.splice(0, 1);
+    await sampleStatus({}, ctx(), h.deps); // stale
+    h.later();
+    const second = await setupSample(ctx(), h.deps);
+    const page = h.site.pages.find((p) => p.id === second.pageId)!;
+    const projectName = (await details(h, second.projectKey)).created.projectName!;
+    expect(splitSentences(page.body).map((x) => x.text).at(-1)).toBe(
+      `Delete the ${projectName} project, the ${space.name} space and the ${SAMPLE_GROUP} group to remove it.`,
+    );
+    expect((await details(h, second.projectKey)).created.spaceName).toBe(space.name);
+  });
+
   it("a page with the title but without this setup's marker is never adopted", async () => {
     const h = harness();
     h.site.canCreateSpace = false; // the page goes to a shared space, where the user already has that title
@@ -129,6 +157,9 @@ describe('sample setup, fix round 1', () => {
     expect(h.site.pages.find((p) => p.id === out.pageId)?.title).toBe(`${POLICY_TITLE} (RFS)`);
     // a space the setup didn't create is never named for deletion: the notice says "this page"
     expect(h.site.pages.find((p) => p.id === out.pageId)?.body).toContain(`Delete the ${PROJECT_NAME} project, this page and the ${SAMPLE_GROUP} group to remove it.`);
+    // the setup view still names the space the page went to, for the setup copy (Task 16j)
+    expect((await details(h, out.projectKey)).created).toMatchObject({ spaceCreated: false, spaceName: 'Team space' });
+    expect((await sampleStatus({}, ctx(), h.deps)).view?.spaceName).toBe('Team space');
     expect(h.site.pages.find((p) => p.id === '555')).toMatchObject({ body: 'their own policy', props: {} });
     expect(await h.repo.getPolicyByPage('555')).toBeNull();
   });

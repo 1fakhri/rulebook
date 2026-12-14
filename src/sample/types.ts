@@ -18,6 +18,10 @@ export type SampleView = {
   projectKey: string;
   /** The approvers' group the sample uses. */
   group: string;
+  /** The sample project's name as Jira holds it, once the project exists (Task 16j: the copy names what was made). */
+  projectName?: string;
+  /** The name of the Confluence space the policy page went to, once chosen. */
+  spaceName?: string;
   progress: SampleProgress;
   /** A safe, plain message when the last step stopped; the next step resumes. */
   error?: string;
