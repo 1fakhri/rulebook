@@ -1,5 +1,3 @@
-import type { IconTileAppearance } from '@atlaskit/icon/types';
-
 /**
  * Pure parts of the native objects (components/NativeObjects.tsx; taste-3 ruling 2), kept free of ADS components so
  * they can be tested in Node.
@@ -7,17 +5,19 @@ import type { IconTileAppearance } from '@atlaskit/icon/types';
 
 export type GlyphKey = 'bug' | 'story' | 'epic' | 'subtask' | 'task' | 'work-item';
 
-/** The ADS object glyph and colour for an issue type by its name (Jira's own pairs); anything else is a work item. */
-const GLYPHS: { test: RegExp; key: GlyphKey; appearance: IconTileAppearance }[] = [
-  { test: /^bug$/i, key: 'bug', appearance: 'redBold' },
-  { test: /^story$/i, key: 'story', appearance: 'greenBold' },
-  { test: /^epic$/i, key: 'epic', appearance: 'purpleBold' },
-  { test: /^sub-?task$/i, key: 'subtask', appearance: 'blueBold' },
-  { test: /^task$/i, key: 'task', appearance: 'blueBold' },
+/**
+ * The ADS object glyph for an issue type by its name (Jira's own types); anything else is a work item. Drawn plain, at
+ * 16 px, with no tile or tint (taste-4 ruling 2): a live site shows Jira's own icon instead.
+ */
+const GLYPHS: { test: RegExp; key: GlyphKey }[] = [
+  { test: /^bug$/i, key: 'bug' },
+  { test: /^story$/i, key: 'story' },
+  { test: /^epic$/i, key: 'epic' },
+  { test: /^sub-?task$/i, key: 'subtask' },
+  { test: /^task$/i, key: 'task' },
 ];
-export function glyphOf(name?: string): { key: GlyphKey; appearance: IconTileAppearance } {
-  const hit = GLYPHS.find((g) => name && g.test.test(name.trim()));
-  return hit ? { key: hit.key, appearance: hit.appearance } : { key: 'work-item', appearance: 'grayBold' };
+export function glyphOf(name?: string): GlyphKey {
+  return GLYPHS.find((g) => name && g.test.test(name.trim()))?.key ?? 'work-item';
 }
 
 /** "Sam Okafor" -> "SO"; one name -> its first two letters. */

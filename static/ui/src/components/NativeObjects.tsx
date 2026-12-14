@@ -1,6 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import Avatar, { AvatarContent } from '@atlaskit/avatar';
-import IconTile from '@atlaskit/icon/icon-tile';
 import type { NewCoreIconProps } from '@atlaskit/icon/types';
 import { glyphOf, initialsOf, type GlyphKey } from '../nativeObjectsModel';
 import BugIcon from '@atlaskit/icon/core/bug';
@@ -45,17 +44,20 @@ function useImage(src?: string): 'loading' | 'ok' | 'failed' {
   return state;
 }
 
-/** 16 px: Jira's own issue-type icon when it loads, else the ADS object glyph for the type. Decorative (the key says it). */
+/**
+ * 16 px: Jira's own issue-type icon when it loads, else the plain ADS object glyph for the type, with no tile or tint
+ * (taste-4 ruling 2). Decorative (the key says it).
+ */
 export function IssueTypeIcon({ type }: { type?: IssueType }) {
   const img = useImage(type?.iconUrl);
   const label = type?.name ?? '';
   if (type?.iconUrl && img === 'ok') {
     return <img className="rb-issuetype" src={type.iconUrl} width={16} height={16} alt="" title={label || undefined} />;
   }
-  const g = glyphOf(type?.name);
+  const Glyph = ICONS[glyphOf(type?.name)];
   return (
-    <span className="rb-issuetype" title={label || undefined} aria-hidden="true">
-      <IconTile icon={ICONS[g.key]} appearance={g.appearance} size="xsmall" label="" />
+    <span className="rb-issuetype rb-issuetype--glyph" title={label || undefined} aria-hidden="true">
+      <Glyph label="" color="currentColor" size="medium" />
     </span>
   );
 }
@@ -102,11 +104,11 @@ export function Person({ name, src }: { name: string; src?: string }) {
   );
 }
 
-/** The ADS page icon in front of a Confluence page link's text (decorative). */
+/** The ADS page icon in front of a Confluence page link's text (decorative), at 16 px like every page icon (taste-4 ruling 2). */
 export function PageGlyph() {
   return (
     <span className="rb-page-glyph" aria-hidden="true">
-      <PageIcon label="" color="currentColor" size="small" />
+      <PageIcon label="" color="currentColor" size="medium" />
     </span>
   );
 }

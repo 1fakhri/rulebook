@@ -8,11 +8,11 @@ describe('native objects', () => {
     for (const [name, want] of cases) expect(initialsOf(name), name).toBe(want);
   });
 
-  it('each Jira issue type gets its ADS object glyph; an unknown type is a neutral work item', () => {
-    const cases: [string | undefined, string, string][] = [
-      ['Bug', 'bug', 'redBold'], ['story', 'story', 'greenBold'], ['Epic', 'epic', 'purpleBold'], ['Sub-task', 'subtask', 'blueBold'],
-      ['Subtask', 'subtask', 'blueBold'], [' Task ', 'task', 'blueBold'], ['Refund request', 'work-item', 'grayBold'], [undefined, 'work-item', 'grayBold'],
+  it('each Jira issue type gets its plain ADS object glyph (no tile appearance); an unknown type is a work item', () => {
+    const cases: [string | undefined, string][] = [
+      ['Bug', 'bug'], ['story', 'story'], ['Epic', 'epic'], ['Sub-task', 'subtask'],
+      ['Subtask', 'subtask'], [' Task ', 'task'], ['Refund request', 'work-item'], [undefined, 'work-item'],
     ];
-    for (const [name, key, appearance] of cases) expect(glyphOf(name), String(name)).toEqual({ key, appearance });
+    for (const [name, key] of cases) expect(glyphOf(name), String(name)).toBe(key);
   });
 });
