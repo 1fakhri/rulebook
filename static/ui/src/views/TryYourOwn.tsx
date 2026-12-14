@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@atlaskit/button/new';
+import AddIcon from '@atlaskit/icon/core/add';
 import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message';
 import Select from '@atlaskit/select';
 import TextArea from '@atlaskit/textarea';
@@ -281,7 +282,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
             </div>
           </div>
 
-          <div className="rb-row">
+          <div className="rb-row rb-try-actions">
             {/* once a draft is shown, Create policy page is the one primary (UI gate 2 J-M5) */}
             <Button
               appearance={drafted ? 'default' : 'primary'}
@@ -291,10 +292,14 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
             >
               {drafted ? 'Redraft' : 'Draft rule'}
             </Button>
-            <Button isDisabled={text.trim() === '' || counter.over || !projectKey || drafting || rovoOff} onClick={() => void draftWithRovo()}>
-              Draft with Rovo
-            </Button>
-            {hint ? <span className="rb-meta-inline">{hint}</span> : rovoOff ? <span className="rb-meta-inline">Rovo isn't available on this site.</span> : null}
+            {/* what Draft rule waits for, right beside it (taste-5 ruling 5); ADS disabled styling stays on the button */}
+            {hint && <span className="rb-try-hint">{hint}</span>}
+            <span className="rb-try-rovo">
+              <Button isDisabled={text.trim() === '' || counter.over || !projectKey || drafting || rovoOff} onClick={() => void draftWithRovo()}>
+                Draft with Rovo
+              </Button>
+              {!hint && rovoOff && <span className="rb-meta-inline">Rovo isn't available on this site.</span>}
+            </span>
             <span className="rb-visually-hidden" aria-live="polite">
               {drafting ? 'Drafting…' : ''}
             </span>
@@ -341,8 +346,12 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
         <ul className="rb-plain-list rb-try-examples">
           {TRY_SENTENCES.map((ex) => (
             <li key={ex.text}>
+              {/* an ADS subtle button that wraps (taste-5 ruling 5): medium weight, subtle text, the add glyph before it */}
               <button type="button" className="rb-try-example-btn" aria-pressed={text === ex.text} onClick={() => useSentence(ex)}>
-                {ex.text}
+                <span className="rb-try-example-icon" aria-hidden="true">
+                  <AddIcon label="" color="currentColor" size="small" />
+                </span>
+                <span className="rb-try-example-text">{ex.text}</span>
               </button>
             </li>
           ))}

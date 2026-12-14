@@ -2078,10 +2078,10 @@ html[data-color-mode='dark'] .rb-activity-legend {
   display: grid;
   gap: var(--ds-space-050);
 }
-/* the sentence text lines up with the heading; the button's padding sits in the gutter */
+/* the glyph lines up with the heading; the button's padding sits in the gutter */
 .rb-try-examples .rb-try-example-btn {
-  margin-inline-start: calc(-1 * var(--ds-space-150));
-  width: calc(100% + var(--ds-space-150));
+  margin-inline-start: calc(-1 * var(--ds-space-100));
+  width: calc(100% + var(--ds-space-100));
 }
 @media (max-width: 1023px) {
   .rb-try-layout {
@@ -2095,20 +2095,35 @@ html[data-color-mode='dark'] .rb-activity-legend {
     padding-top: var(--ds-space-200);
   }
 }
+/* "Sentences to try" as ADS subtle buttons that wrap (taste-5 ruling 5; ADS's own Button truncates its label to one
+   line): transparent at rest, font.body at medium weight in color.text.subtle, the ADS hover and pressed fills, and the
+   add glyph before the label, as an ADS button carries its icon */
 .rb-try-example-btn {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-075);
   width: 100%;
   max-width: 100%;
   text-align: left;
   font: var(--ds-font-body);
-  color: var(--ds-text);
-  /* an ADS subtle button that wraps (UI gate 2 J-M4: no dashed drop-zone box) */
+  font-weight: var(--ds-font-weight-medium);
+  color: var(--ds-text-subtle);
   background: var(--ds-background-neutral-subtle);
   border: none;
   border-radius: var(--ds-radius-small);
-  padding: var(--ds-space-075) var(--ds-space-150);
+  padding: var(--ds-space-075) var(--ds-space-150) var(--ds-space-075) var(--ds-space-100);
   cursor: pointer;
   overflow-wrap: anywhere;
+}
+.rb-try-example-icon {
+  display: inline-flex;
+  flex: none;
+  /* centred on the label's first 20px line */
+  margin-top: var(--ds-space-050);
+  color: var(--ds-icon-subtle);
+}
+.rb-try-example-btn[aria-pressed='true'] .rb-try-example-icon {
+  color: var(--ds-icon-selected);
 }
 .rb-try-example-btn:hover {
   background: var(--ds-background-neutral-subtle-hovered);
@@ -2127,6 +2142,17 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-try-example-btn:focus-visible {
   outline: 2px solid var(--ds-border-focused);
   outline-offset: 2px;
+}
+/* Draft rule, then what it waits for, then Draft with Rovo */
+.rb-try-hint {
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+}
+.rb-try-rovo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-100);
+  flex-wrap: wrap;
 }
 .rb-try-pickers {
   display: grid;
