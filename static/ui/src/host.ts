@@ -139,18 +139,32 @@ export async function setEditorView(pageId: string, viewName?: string): Promise<
 export const ROVO_TITLE_MAX = 80;
 
 /**
- * The message "Turn into rules" opens Rovo chat with (task 16p bug 4). Rovo's open-chat bridge takes only a visible
- * `prompt` (no hidden context), so the agent's page id stays in it, short and last: "Turn the page "Refund & Payments
- * Policy" into Rulebook rules for project RFS (page 8585510)". The title is page text: one line, its double quotes
- * turned into ’ so it can't close the quote, at most ROVO_TITLE_MAX; the agent reads it as data (prompt.md, H1).
+ * A page title as the Rovo prompt quotes it (task 16p bug 4, review ruling): page text, so nothing in it may pass for a
+ * machine value. One line; no quotes, parentheses, brackets or braces; "page" or "project" followed by a number or a key
+ * removed; at most ROVO_TITLE_MAX code points.
+ */
+export function rovoTitle(title?: string): string {
+  const cleaned = (title ?? '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f\s]+/g, ' ')
+    .replace(/["'“”‘’«»`()[\]{}<>]/g, ' ')
+    .replace(/\b(?:page|project)\b\W*[A-Za-z0-9_-]*/gi, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  const cps = [...cleaned];
+  return cps.length > ROVO_TITLE_MAX ? `${cps.slice(0, ROVO_TITLE_MAX - 1).join('').trimEnd()}…` : cleaned;
+}
+
+/**
+ * The message "Turn into rules" opens Rovo chat with. Rovo's open-chat bridge takes only a visible `prompt` (no hidden
+ * context), so the ids are in it: FIRST, in a fixed form the agent reads them from, then the title LAST as quoted data
+ * after a fixed delimiter: Turn page 8585510 into Rulebook rules for project RFS. Page title, for reference only:
+ * "Refund & Payments Policy". A crafted title can't change the page or the project (prompt.md, H1).
  */
 export function rovoPrompt(pageId: string, projectKey: string, title?: string): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = (title ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').replace(/["“”]/g, '’').trim();
-  const cps = [...clean];
-  const shown = cps.length > ROVO_TITLE_MAX ? `${cps.slice(0, ROVO_TITLE_MAX - 1).join('').trimEnd()}…` : clean;
-  const page = shown ? `the page "${shown}"` : 'this page';
-  return `Turn ${page} into Rulebook rules for project ${projectKey} (page ${pageId})`;
+  const fixed = `Turn page ${pageId} into Rulebook rules for project ${projectKey}.`;
+  const shown = rovoTitle(title);
+  return shown ? `${fixed} Page title, for reference only: "${shown}"` : fixed;
 }
 
 /**

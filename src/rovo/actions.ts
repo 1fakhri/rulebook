@@ -131,6 +131,32 @@ export function pageIdOf(input: Input): string {
   if (!PAGE_ID.test(id)) throw new RovoInputError('Give the Confluence page id (the number in the page URL).');
   return id;
 }
+export const PAGE_CONTEXT_MISMATCH =
+  "This chat is open on a different Confluence page than the one asked for. Open that page, then use Rulebook's Turn into rules there.";
+
+/**
+ * The Confluence page Rovo chat is open on, from the platform's payload.context (Forge Rovo action payload:
+ * context.confluence.contentId with resourceType "page"); undefined when there is none (a global page, a space, an
+ * MCP call), it doesn't say it is a page, or it isn't a page id.
+ */
+function contextPageId(input: Input): string | undefined {
+  const c = (input?.context as { confluence?: { contentId?: unknown; resourceType?: unknown } | null } | undefined)?.confluence;
+  if (!c || c.resourceType !== 'page') return undefined; // only a context that says it is a page
+  const id = text(c.contentId);
+  return PAGE_ID.test(id) ? id : undefined;
+}
+
+/**
+ * The page a drafting action works on (task 16p bug 4, review ruling): the page the chat is open on wins. A page id
+ * that differs from it (say, one an agent took from a crafted page title) is refused before anything is read; with no
+ * page id given, the chat's page is used. Without a page context, the given id, as before.
+ */
+export function draftingPageIdOf(input: Input): string {
+  const ctx = contextPageId(input);
+  const given = text(input?.pageId);
+  if (ctx && given && given !== ctx) throw new RovoInputError(PAGE_CONTEXT_MISMATCH);
+  return ctx && !given ? ctx : pageIdOf(input);
+}
 export function projectKeyOf(input: Input): string {
   const key = text(input?.projectKey).toUpperCase();
   if (!PROJECT_KEY.test(key)) throw new RovoInputError('Give the key of the Jira project this policy governs (for example RFS).');
@@ -214,7 +240,7 @@ async function readGuarded<T>(deps: RovoDeps, caller: Caller, run: () => Promise
 
 export async function readPolicyPage(input: Input, context: unknown, deps: RovoDeps): Promise<ReadPolicyPageResult> {
   const caller = rovoCaller(context);
-  const pageId = pageIdOf(input);
+  const pageId = draftingPageIdOf(input);
   const projectKey = projectKeyOf(input);
   return readGuarded(deps, caller, async () => {
     await deps.assertProjectAdmin(caller.accountId, projectKey);
@@ -323,7 +349,7 @@ export function citedNeedsHuman(items: AgentNeedsHuman[], sentences: Sentence[])
 
 export async function saveDraftRules(input: Input, context: unknown, deps: RovoDeps): Promise<SaveDraftRulesResult> {
   const caller = rovoCaller(context);
-  const pageId = pageIdOf(input);
+  const pageId = draftingPageIdOf(input);
   const projectKey = projectKeyOf(input);
   // Cheap refusals first: none of these touch the limiter or the platform.
   const candidates = parseRules(input?.rules);
