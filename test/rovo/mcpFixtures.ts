@@ -34,7 +34,8 @@ export async function userAnswer(env: UserEnv, product: 'jira' | 'confluence', p
   if (env.consent) throw Object.assign(new Error('needs consent'), { name: 'NEEDS_AUTHENTICATION_ERR' });
   if (product === 'confluence') return path === `/wiki/api/v2/pages/${PAGE_ID}` && env.pageVisible ? res({ id: PAGE_ID }) : res({}, 404);
   if (path === '/rest/api/3/issue/PAY-1?fields=id') return res({ id: '1' });
-  const project = { ...ISSUE_FIELDS.project, projectTypeKey: env.projectType };
+  // An empty projectType: the read reports no projectTypeKey at all.
+  const project = { ...ISSUE_FIELDS.project, ...(env.projectType ? { projectTypeKey: env.projectType } : {}) };
   if (path === '/rest/api/3/issue/PAY-1?fields=project') return res({ fields: { project } });
   if (path.startsWith('/rest/api/3/issue/PAY-1?fields=')) {
     const wanted = decodeURIComponent(path.slice(path.indexOf('=') + 1)).split(',');

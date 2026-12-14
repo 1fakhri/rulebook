@@ -516,7 +516,7 @@ describe('checkPolicy', () => {
       expect(out.governedBy).toEqual([expect.objectContaining({
         ruleId: RULE.id, policy: 'Refund policy', citation: `v3 §${SECTION}`, sentence: REFUND.text, transition: 'Pay refund', result: want,
       })]);
-      expect(out.reason).toContain(`Refund policy v3 §${SECTION}`);
+      expect(out.reason).toContain(`"Refund policy" v3 §${SECTION}`);
       expect(out.reason.startsWith(want === 'pass' ? 'Yes.' : 'No.')).toBe(true);
       expect(log).not.toHaveBeenCalled();
     });

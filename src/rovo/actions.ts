@@ -21,9 +21,10 @@ import { HIDDEN_POLICY, checkIssueAgainstRules, type CheckDeps, type Outcome } f
  *   workflow validator that never logs a decision. It is also an MCP tool for outside AI agents (manifest `rovo:mcp`,
  *   Task 16j): every read it makes is as the caller (src/rovo/checkDeps.ts), and its `answer` stands on its own.
  *
- * Limits: read-policy-page and check-policy make many Jira calls as the app, so they run under the `read` limiter
- * (60/user/hour, then 600/install/hour; security review M1(c), L4). Input checks run before the limiter and are never
- * charged. Inside it the first step is a Jira call (the caller's permission check), so every refusal comes after a
+ * Limits: read-policy-page makes many Jira calls (some as the app), so it runs under the `read` limiter (60/user/hour,
+ * then 600/install/hour; security review M1(c), L4). check-policy, also reachable from outside MCP clients, has its own
+ * `check` kind (60/user/hour, then 1,000/install/hour; security re-check Run 8 L3), so it never drains `read`. Input
+ * checks run before the limiter and are never charged. Inside it the first step is a Jira call (the caller's permission check), so every refusal comes after a
  * Jira call and counts; nothing is refunded (REFUSED is only for refusals before any Jira call, and there are none).
  *
  * Identity: a Forge function receives `(payload, context)`. The payload is the action inputs (chosen by the LLM,
@@ -653,13 +654,19 @@ export const UNCONFIRMED_WHY = {
   field: "a field one of its rules checks isn't visible to you on this issue",
   requestType: "you can't see this request's request type, which decides which rules apply",
   internal: "one of its rules couldn't be checked just now",
+  unreadRules: "some of this project's Rulebook rules couldn't be read (ask a Jira admin)",
 } as const;
 export type Unconfirmed = keyof typeof UNCONFIRMED_WHY;
 export const unconfirmedReason = (issueKey: string, why: Unconfirmed) =>
   `Rulebook couldn't confirm whether ${issueKey} would pass with your Jira permissions: ${UNCONFIRMED_WHY[why]}. Jira still checks the move itself when it happens.`;
 
 const SERVICE_DESK = 'service_desk';
-const isServiceDesk = (i: JiraIssue | undefined) => (i?.fields?.project as { projectTypeKey?: unknown } | undefined)?.projectTypeKey === SERVICE_DESK;
+/** The project type the caller's issue read reports, or undefined when it reports none. */
+const projectTypeOf = (i: JiraIssue | undefined): string | undefined => {
+  const t = (i?.fields?.project as { projectTypeKey?: unknown } | undefined)?.projectTypeKey;
+  return typeof t === 'string' && t !== '' ? t : undefined;
+};
+const isServiceDesk = (i: JiraIssue | undefined) => projectTypeOf(i) === SERVICE_DESK;
 /** Whether the caller's issue read carries a request type value in `fieldId`. */
 const hasRequestType = (i: JiraIssue | undefined, fieldId: string | undefined) => {
   const v = fieldId ? (i?.fields?.[fieldId] as { requestType?: { name?: unknown } } | null | undefined) : undefined;
@@ -733,13 +740,16 @@ async function checkPolicyRun(caller: Caller, issueKey: string, deps: RovoDeps):
   const typeScopedOut = listed.rules.some((r) => r.scope.issueTypeOrRequestType && !governed.has(r.id));
   const notChecked = outcomes.filter((o) => o.result === 'not_checked');
   let unconfirmed: Unconfirmed | null = null;
-  if (serviceDesk && seen.jsmNotFound) unconfirmed = 'approvals';
+  // A JSM 404 is "no JSM" only on a project the read says is not a service desk; an unknown type can't rule it out.
+  const projectType = projectTypeOf(seen.issue);
+  if (seen.jsmNotFound && (projectType === undefined || projectType === SERVICE_DESK)) unconfirmed = 'approvals';
   else if (notChecked.length) unconfirmed = notChecked.some((o) => /was not found on this issue/.test(o.reason)) ? 'field' : 'internal';
   else if (serviceDesk && typeScopedOut && !failed && !hasRequestType(seen.issue, seen.requestTypeFieldId)) unconfirmed = 'requestType';
 
   const isShown = (g: GovernedRule) => shown[governedBy.indexOf(g)];
   const refusing = governedBy.filter((g) => g.result === 'block' || g.result === 'indeterminate');
-  const where = (g: GovernedRule) => `${g.policy} ${g.citation}${g.sentence ? ` ("${g.sentence}")` : ''}`;
+  // The title of a viewable policy is quoted (page text), as in the answer; "A Rulebook policy" is our own wording.
+  const where = (g: GovernedRule) => `${isShown(g) ? `"${g.policy}"` : g.policy} ${g.citation}${g.sentence ? ` ("${g.sentence}")` : ''}`;
   const unread = invalidCount ? ` ${invalidCount} rule${invalidCount === 1 ? '' : 's'} of this project couldn't be read; ask a Jira admin.` : '';
   const ask = (g: GovernedRule) => (isShown(g) ? `Would moving ${issueKey} to ${g.transition} be allowed now?` : `Would moving ${issueKey} be allowed now?`);
   const src = (g: GovernedRule) => sources[governedBy.indexOf(g)];
@@ -799,6 +809,12 @@ async function checkPolicyRun(caller: Caller, issueKey: string, deps: RovoDeps):
         ? `${ask(g)} Yes: ${issueKey} meets every Rulebook rule that applies now.`
         : `${ask(g)} Yes: no Rulebook rule applies to ${issueKey} right now.`;
     }
+  }
+  if (wouldPassNow === true && invalidCount) {
+    // A "yes" next to unreadable rules is no answer: what those rules require is unknown (fix round 2).
+    wouldPassNow = null;
+    reason = unconfirmedReason(issueKey, 'unreadRules');
+    return { answer: reason, note: POLICY_QUOTE_NOTE, issueKey, governedBy, lastDecision, wouldPassNow, reason };
   }
   return { answer: answer + unread, note: POLICY_QUOTE_NOTE, issueKey, governedBy, lastDecision, wouldPassNow, reason: reason + unread };
 }

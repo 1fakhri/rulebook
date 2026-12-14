@@ -239,6 +239,38 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
       expect(plain.wouldPassNow).toBe(evaluated(false).result === 'pass');
     });
 
+    it('(a) fix round 2: a JSM 404 on an issue whose project type the read does not report is unconfirmed too', async () => {
+      Object.assign(env, { projectType: '', approvals404: true });
+      const { deps } = await wired();
+      const out = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(out).toMatchObject({ wouldPassNow: null, answer: unconfirmed('approvals') });
+      // the same read without the 404: the answer stands
+      env.approvals404 = false;
+      const ok = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, (await wired()).deps);
+      expect(ok.wouldPassNow).toBe(evaluated(false).result === 'pass');
+    });
+
+    it('fix round 2: a "yes" while some of the project\'s rules could not be read is unconfirmed, not yes', async () => {
+      env.approved = true;
+      expect(evaluated(true).result).toBe('pass');
+      const { deps, repo } = await wired();
+      const real = repo.listActiveRulesForProject.bind(repo);
+      vi.spyOn(repo, 'listActiveRulesForProject').mockImplementation(async (k) => ({
+        ...(await real(k)), invalid: [{ id: 'rule-broken', policyId: POLICY.id, version: 3, projectKey: 'PAY' }],
+      }));
+      const out = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(out).toMatchObject({ wouldPassNow: null, answer: unconfirmed('unreadRules'), reason: unconfirmed('unreadRules') });
+      // a project without readable rules at all: the same
+      const none = await wired([]);
+      vi.spyOn(none.repo, 'listActiveRulesForProject').mockResolvedValue({ rules: [], invalid: [{ id: 'rule-broken', policyId: POLICY.id, version: 3, projectKey: 'PAY' }] });
+      expect((await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, none.deps)).wouldPassNow).toBeNull();
+      // a "no" stands, with the unread note
+      env.approved = false;
+      const no = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(no.wouldPassNow).toBe(false);
+      expect(no.answer).toMatch(/1 rule of this project couldn't be read; ask a Jira admin\.$/);
+    });
+
     it("(b) a rule's condition field missing from the caller's read: null, not \"no rule applies\"", async () => {
       env.hiddenFields = [RULE.conditions[0].fieldId];
       const { deps } = await wired();
