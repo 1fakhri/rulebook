@@ -149,9 +149,11 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
         </div>
       )}
       <div className="rb-table-wrap">
-        <table className="rb-table rb-preview-table">
+        {/* set column widths, the same in every tab (taste-4 ruling 5): nothing floats at 1440 */}
+        <table className={`rb-table rb-preview-table${open ? ' rb-preview-table--open' : ''}`}>
           <colgroup>
             <col className="rb-col-request" />
+            <col className="rb-col-date" />
             <col className="rb-col-amount" />
             <col className="rb-col-plan" />
             {open && <col className="rb-col-approvals" />}
@@ -160,6 +162,7 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
           <thead>
             <tr>
               <th scope="col">Request</th>
+              <th scope="col" className="rb-cell-date">{open ? 'Requested' : 'Date'}</th>
               <th scope="col" className="rb-num-col">Amount</th>
               <th scope="col">{planField ?? 'Details'}</th>
               {open && <th scope="col">Approvals so far</th>}
@@ -187,7 +190,11 @@ function Rows({ rows, host, kind, planField, rules }: { rows: ReplayRowView[]; h
                       {/* the issue-type icon beside the key (taste-3 ruling 2) */}
                       <IssueKey issueKey={r.key} type={r.issueType} />
                     </a>
-                    <span className="rb-meta">{open ? `Requested ${dayText(r.date)}` : dayText(stripDate(r))}</span>
+                    {/* at 390 the card shows the date beside the key; wider, it has its own column */}
+                    <span className="rb-meta rb-date-inline">{open ? `Requested ${dayText(r.date)}` : dayText(stripDate(r))}</span>
+                  </td>
+                  <td className="rb-cell-date" data-label={open ? 'Requested' : 'Date'}>
+                    {open ? dayText(r.date) : dayText(stripDate(r))}
                   </td>
                   <td className="rb-num rb-num-col" data-label="Amount">
                     {r.amount !== undefined ? valueWords(r.amount, r.amountField ?? 'Amount') : <span className="rb-subtlest">–</span>}

@@ -960,6 +960,9 @@ span.rb-stack-075 {
     display: inline;
     margin-top: 0;
   }
+  .rb-table.rb-preview-table .rb-cell-date {
+    display: none;
+  }
   .rb-table.rb-preview-table td.rb-cell-empty {
     display: none;
   }
@@ -1561,8 +1564,13 @@ button.rb-pq-chip:hover {
   table-layout: fixed;
   width: 100%;
 }
+/* taste-4 ruling 5: Request 32%, Date 14%, Amount 14% (right-aligned), Customer plan 16%, the reason the rest; the
+   open tab's extra "Approvals so far" column takes its share from Request and the plan */
 .rb-col-request {
-  width: 22%;
+  width: 32%;
+}
+.rb-col-date {
+  width: 14%;
 }
 .rb-col-amount {
   width: 14%;
@@ -1570,8 +1578,24 @@ button.rb-pq-chip:hover {
 .rb-col-plan {
   width: 16%;
 }
+.rb-preview-table--open .rb-col-request {
+  width: 22%;
+}
+.rb-preview-table--open .rb-col-plan {
+  width: 14%;
+}
 .rb-col-approvals {
-  width: 18%;
+  width: 16%;
+}
+/* the right-aligned amount and the text column after it don't touch (as a table; cards at 390 align their labels) */
+@media (min-width: 768px) {
+  .rb-preview-table th.rb-num-col + th,
+  .rb-preview-table td.rb-num-col + td {
+    padding-left: var(--ds-space-300);
+  }
+}
+.rb-table.rb-preview-table td .rb-date-inline {
+  display: none;
 }
 /* Tabs scroll sideways rather than wrap (C-M9) */
 .rb-tabs-scroll {
