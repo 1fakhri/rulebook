@@ -19,7 +19,7 @@ import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
-import { bylineWatches, newWatchBudget, stagingKey, watchStaging, type WatchBudget } from '../stagingWatch';
+import { bylineWatches, newWatchBudget, perStaging, stagingKey, watchStaging, type WatchBudget } from '../stagingWatch';
 import type { PolicyState, RuleView } from '../types';
 
 const MAX_LINES = 5;
@@ -100,10 +100,10 @@ export function Byline({ host }: { host: Host }) {
   // After the flip it watches on while the flag pass runs (task 16p), on the same budget as the staged watch.
   const staging = state?.staging ?? null;
   const watchKey = bylineWatches(state) ? stagingKey(staging) : '';
-  const budget = useRef<{ version: number; budget: WatchBudget } | null>(null);
+  const budget = useRef<{ id: string; value: WatchBudget } | null>(null);
   useEffect(() => {
     if (!pageId || !bylineWatches(state) || !staging) return;
-    if (budget.current?.version !== staging.version) budget.current = { version: staging.version, budget: newWatchBudget() };
+    budget.current = perStaging(budget.current, staging, () => newWatchBudget());
     return watchStaging(
       staging,
       async () => {
@@ -116,7 +116,7 @@ export function Byline({ host }: { host: Host }) {
         return res.ok;
       },
       undefined,
-      budget.current.budget,
+      budget.current.value,
     );
     // restart only when the watched staging itself changes
     // eslint-disable-next-line react-hooks/exhaustive-deps

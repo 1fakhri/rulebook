@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bylineWatches, STAGING_FAST_MS, STAGING_FAST_POLLS, STAGING_SLOW_MS, STAGING_WATCH_MAX_MS, STAGING_WATCH_MS, STAGING_WATCH_POLLS, stagingDelay, stagingKey,
-  newWatchBudget, watchStaging, watchable, type WatchEnv,
+  newWatchBudget, perStaging, watchStaging, watchable, type WatchEnv,
 } from './stagingWatch';
 import { stagingText } from './stagingCopy';
 import type { StagingView } from './types';
@@ -181,5 +181,38 @@ describe('task 16p bug 1: after the flip, the watch goes on until the flag count
     await vi.advanceTimersByTimeAsync(STAGING_WATCH_MS);
     expect(poll).toHaveBeenCalledTimes(answers.length);
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('review fix 1: a reused version number is a new staging for the watch', () => {
+  it('the budget is kept per staging (version and stagedAt), never per version alone', () => {
+    const first = perStaging(null, STAGED, () => newWatchBudget({ now: () => 1 }));
+    first.value.polls = STAGING_WATCH_POLLS; // that watch spent everything
+    // the same staging after a reload keeps its budget
+    expect(perStaging(first, { ...STAGED, state: 'active', flagging: true }, () => newWatchBudget()).value).toBe(first.value);
+    // v2 unstaged, then v2 staged again later: a fresh budget
+    const again = perStaging(first, { ...STAGED, stagedAt: '2026-12-13T09:30:00.000Z' }, () => newWatchBudget({ now: () => 2 }));
+    expect(again.value).not.toBe(first.value);
+    expect(again.value).toEqual({ started: 2, polls: 0 });
+    expect(stagingKey({ ...STAGED, stagedAt: '2026-12-13T09:30:00.000Z' })).not.toBe(stagingKey(STAGED));
+  });
+
+  it('a re-staged v2 in the same session still flips to Active after the first watch was spent', async () => {
+    vi.useFakeTimers();
+    try {
+      const realEnv = { ...env(), now: () => Date.now() };
+      let kept = perStaging(null, STAGED, () => newWatchBudget(realEnv));
+      watchStaging(STAGED, async () => STAGED, vi.fn(), realEnv, kept.value);
+      await vi.advanceTimersByTimeAsync(STAGING_WATCH_MAX_MS);
+      expect(kept.value.polls).toBe(STAGING_WATCH_POLLS);
+      const RESTAGED: StagingView = { ...STAGED, stagedAt: new Date(Date.now()).toISOString() };
+      kept = perStaging(kept, RESTAGED, () => newWatchBudget(realEnv));
+      const onChange = vi.fn(async () => true);
+      watchStaging(RESTAGED, async () => ({ ...ACTIVE, stagedAt: RESTAGED.stagedAt }), onChange, realEnv, kept.value);
+      await vi.advanceTimersByTimeAsync(atPoll(1));
+      expect(onChange).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

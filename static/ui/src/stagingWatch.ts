@@ -21,9 +21,15 @@ export const STAGING_WATCH_MAX_MS = 30 * 60_000;
 /** The wait before poll number `polls + 1`. */
 export const stagingDelay = (polls: number): number => (polls < STAGING_FAST_POLLS ? STAGING_FAST_MS : STAGING_SLOW_MS);
 
-/** What makes a staging different for the screen: its version, its state, why it can't go live, and a running flag pass. */
+/**
+ * One staging, whatever its state: its version AND when it was staged. A discarded staging gives its number back
+ * (task 16p bug 3), so the version alone can name two stagings in one session.
+ */
+export const watchIdOf = (s: StagingView): string => `${s.version}|${s.stagedAt}`;
+
+/** What makes a staging different for the screen: which staging, its state, why it can't go live, a running flag pass. */
 export const stagingKey = (s: StagingView | null | undefined): string =>
-  s ? `${s.version}|${s.state}|${s.publishedDiffers ?? ''}|${s.expired ? 'expired' : ''}|${s.flagging ? 'flagging' : ''}` : '';
+  s ? `${watchIdOf(s)}|${s.state}|${s.publishedDiffers ?? ''}|${s.expired ? 'expired' : ''}|${s.flagging ? 'flagging' : ''}` : '';
 
 /**
  * Whether a staging is worth watching: staged and not expired (an expired one can never go live), or active while its
@@ -57,6 +63,15 @@ const browserEnv: WatchEnv = {
  */
 export type WatchBudget = { started: number; polls: number };
 export const newWatchBudget = (env: Pick<WatchEnv, 'now'> = browserEnv): WatchBudget => ({ started: env.now(), polls: 0 });
+
+/**
+ * The value kept for one staging across the watch's restarts (its budget, or when its watch began): the same staging
+ * (watchIdOf) keeps `cur`; any other staging, a reused version number included, gets a fresh one (review fix 1).
+ */
+export function perStaging<T>(cur: { id: string; value: T } | null, s: StagingView, make: () => T): { id: string; value: T } {
+  const id = watchIdOf(s);
+  return cur?.id === id ? cur : { id, value: make() };
+}
 
 /**
  * Polls `poll` on the schedule above. The first answer whose staging differs from `from` (stagingKey) ends the polling

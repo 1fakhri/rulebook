@@ -41,7 +41,7 @@ import { coverageLead, versionMeta } from '../editorCopy';
 // A staged change is watched STAGED_WATCH_MS for its publish (the page event can take a few minutes to arrive). Polls
 // slow down after the first 2 minutes (pollSchedule.ts): they share the browse limiter with page loads.
 import { POLL_MS, STAGED_WATCH_MS, pollDue } from '../pollSchedule';
-import { stagingKey as watchedKey, watchable } from '../stagingWatch';
+import { perStaging, stagingKey as watchedKey, watchable } from '../stagingWatch';
 
 type FlagItem = { id: number; title: string; description: string };
 
@@ -179,19 +179,22 @@ export function Editor({ host }: { host: Host }) {
   }, [drafting, pageId, load, safe]);
 
   // While a change is staged, and after it goes live while its flag pass runs (task 16p): the cheap status poll; one
-  // quiet reload when it goes live, the publish differs, or the flag count is final. One watch per version: the
-  // reload restarts this effect, but the schedule and the STAGED_WATCH_MS budget run on from when the watch began.
+  // quiet reload when it goes live, the publish differs, or the flag count is final. One watch per staging (version
+  // and stagedAt: numbers are reused): the reload restarts this effect, but the schedule and the STAGED_WATCH_MS budget
+  // run on from when the watch began. Only for a caller who can edit the page (security S4), and never while the tab
+  // is hidden (review fix S7).
   const staging = state?.staging ?? null;
   const stagingKey = watchedKey(staging);
-  const watchFrom = useRef<{ version: number; at: number } | null>(null);
+  const canWatch = !!state?.canEdit;
+  const watchFrom = useRef<{ id: string; value: number } | null>(null);
   useEffect(() => {
-    if (!pageId || !watchable(staging)) return;
-    if (watchFrom.current?.version !== staging.version) watchFrom.current = { version: staging.version, at: Date.now() };
-    const since = watchFrom.current.at;
+    if (!pageId || !canWatch || !watchable(staging)) return;
+    watchFrom.current = perStaging(watchFrom.current, staging, () => Date.now());
+    const since = watchFrom.current.value;
     let tick = Math.floor((Date.now() - since) / POLL_MS);
     const t = window.setInterval(() => {
       if (Date.now() - since > STAGED_WATCH_MS) return window.clearInterval(t);
-      if (!pollDue(++tick, Date.now() - since)) return;
+      if (!pollDue(++tick, Date.now() - since) || document.hidden) return;
       void safe(api.getDraftStatus(pageId)).then((res) => {
         const next = res.ok ? res.data.staging : undefined;
         if (next === undefined) return;
@@ -201,7 +204,7 @@ export function Editor({ host }: { host: Host }) {
     return () => window.clearInterval(t);
     // restart only when the staging itself changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageId, stagingKey]);
+  }, [pageId, stagingKey, canWatch]);
 
   // One Flag at a time: a new one replaces the last (UI gate 2 C-M4: never "Unstaged v2" over "Staged v2").
   const pushFlag = (title: string, description: string) => setFlags([{ id: ++flagId.current, title, description }]);
