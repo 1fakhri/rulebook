@@ -200,7 +200,8 @@ async function decisionViews(
       ? d.evidence.approvals.slice(0, 20).map((a) => ({
           displayName: a.displayName || 'A Jira user',
           at: a.at,
-          inGroup: a.inGroup,
+          // group membership only with a visible policy: the group is policy content (review fix S6)
+          ...(shown ? { inGroup: a.inGroup } : {}),
           ...(a.requester ? { requester: true as const } : a.inGroup && group ? { group } : {}),
         }))
       : (d.evidence?.approverAccountIds ?? []).slice(0, 20).map((id) => ({ displayName: names[id] ?? 'A Jira user' }));

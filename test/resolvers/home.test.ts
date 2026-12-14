@@ -292,6 +292,25 @@ describe('getIssueGovernance', () => {
     expect(d.reason).toBe('The requester approved, but no valid approval was found.');
   });
 
+  it('fix round 1 S6: on a hidden policy, an approval carries no group membership (the group is policy content)', async () => {
+    const { deps } = await setup({
+      decisions: [
+        decision({
+          policyId: HIDDEN.id, ruleId: R2.id, result: 'block', reason: SECRET_REASON, at: minutesAgo(5),
+          evidence: { fieldValues: {}, approverAccountIds: [], approvals: [
+            { accountId: DANA, displayName: 'Dana Cho', at: minutesAgo(6), inGroup: false },
+            { accountId: CALLER, displayName: 'Fakhri', at: minutesAgo(7), inGroup: true, requester: true },
+          ] },
+        }),
+      ],
+    });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    expect(out.lastCheck!.decisions[0].approvals).toEqual([
+      { displayName: 'Dana Cho', at: minutesAgo(6) },
+      { displayName: 'Fakhri', at: minutesAgo(7), requester: true },
+    ]);
+  });
+
   it('caps history at 20 decisions and offers no request when nothing is blocked', async () => {
     const many = Array.from({ length: 25 }, (_, i) => decision({ at: minutesAgo(10 + i) }));
     const { deps } = await setup({ decisions: many });
@@ -780,7 +799,8 @@ describe('listDecisions (audit)', () => {
     expect(d.cite?.visible).toBe(false);
     expect(d.transitionName).toBeUndefined();
     expect(d.group).toBeUndefined();
-    expect(d.approvals).toEqual([{ displayName: 'Dana Cho', at: daysAgo(1.1), inGroup: true }]);
+    // review fix S6: not even whether the approver is in the (hidden) group
+    expect(d.approvals).toEqual([{ displayName: 'Dana Cho', at: daysAgo(1.1) }]);
     expect(d.fieldValues).toEqual([{ id: 'customfield_amount', name: 'customfield_amount', value: '750' }]);
     expect(JSON.stringify(d)).not.toMatch(/Legal|Approve|Refund amount|Secret/);
   });
