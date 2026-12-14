@@ -276,9 +276,11 @@ export interface Repo {
    * its retired rule rows, only while it never went live and nothing refers to it: page_version 0 (never matched to a
    * publish), no rule of it draft, staged or active, no staging of it staged or active, no decision citing it, no
    * notice for it. The row id pins the row the caller read while it owned it, so a NEW row that took the number is
-   * never deleted. The withdrawn or superseded staging row stays (the audit record). True when it was deleted.
+   * never deleted. The discarded staging `stagingId` (withdrawn or superseded) stays as the audit record, renumbered to
+   * -version so no stale row shares (policy, version) with the version that reuses the number (the staging purge keys
+   * notices by it). No notice exists for it (a guard). True when the version was deleted.
    */
-  reclaimVersion(policyId: string, version: number, versionRowId: string): Promise<boolean>;
+  reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string): Promise<boolean>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
   /**
@@ -414,7 +416,8 @@ export interface Repo {
   purgeLimits(olderThanDays: number): Promise<number>;
   /**
    * Deletes stagings staged more than N days ago together with their notices (the same policy and version): they copy
-   * issue keys and page text (security gate 2 L5). Returns the number of stagings deleted.
+   * issue keys and page text (security gate 2 L5). Notices of a (policy, version) that a newer staging still holds are
+   * never deleted (task 16p: a reused version number). Returns the number of stagings deleted.
    */
   purgeStagings(olderThanDays: number): Promise<number>;
   /** Stores a user's one feedback row. False when that account already has one (nothing is overwritten). */

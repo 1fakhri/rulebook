@@ -973,7 +973,7 @@ describe('task 16p bug 3: a discarded staging frees its version number', () => {
     // v2 goes live; v3 is staged and unstaged: v3 is free, v2 never is.
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
     await t.publish(EDITED);
-    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id)).toBe(false);
+    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id, (await t.repo.latestStaging('pol1'))!.id)).toBe(false);
     expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
     t.site.draft = OTHER_EDIT;
     expect((await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps)).version).toBe(3);
@@ -1021,17 +1021,18 @@ describe('task 16p bug 3: a discarded staging frees its version number', () => {
     expect((await t.repo.listRules('pol1', 'staged')).every((r) => r.version === 2)).toBe(true);
     expect((await t.repo.listRules('pol1', 'staged')).length).toBe(2);
     // A reclaim racing the winner never takes its staged number from it.
-    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id)).toBe(false);
+    expect(await t.repo.reclaimVersion('pol1', 2, (await t.repo.getVersion('pol1', 2))!.id, (await t.repo.latestStaging('pol1'))!.id)).toBe(false);
   });
 
   it('concurrency: a late reclaim of the discarded v2, landing between the new v2 row and its staging, never deletes the new row', async () => {
     const t = await setup();
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
     const discardedRow = (await t.repo.getVersion('pol1', 2))!.id;
+    const discardedStaging = (await t.repo.latestStaging('pol1'))!.id;
     // The first unstage's reclaim is slow: it lands later, below.
     const slow = { ...t.deps, repo: Object.assign(Object.create(t.repo), { reclaimVersion: async () => false }) as MemoryRepo };
     await unstageChange({ pageId: PAGE_ID }, CONTEXT, slow);
-    await t.repo.reclaimVersion('pol1', 2, discardedRow); // a retry frees it
+    await t.repo.reclaimVersion('pol1', 2, discardedRow, discardedStaging); // a retry frees it
     t.site.draft = OTHER_EDIT;
     const b = await t.preview();
     let reclaimed: boolean | undefined;
@@ -1040,7 +1041,7 @@ describe('task 16p bug 3: a discarded staging frees its version number', () => {
       repo: Object.assign(Object.create(t.repo), {
         saveRules: async (...args: Parameters<MemoryRepo['saveRules']>) => {
           // the discarded row's reclaim, and an unpinned guess at the new row, both land right after createVersion
-          reclaimed = (await t.repo.reclaimVersion('pol1', 2, discardedRow)) || (await t.repo.reclaimVersion('pol1', 2, 'some-other-row'));
+          reclaimed = (await t.repo.reclaimVersion('pol1', 2, discardedRow, discardedStaging)) || (await t.repo.reclaimVersion('pol1', 2, 'some-other-row', discardedStaging));
           return t.repo.saveRules(...args);
         },
       }) as MemoryRepo,
@@ -1049,5 +1050,55 @@ describe('task 16p bug 3: a discarded staging frees its version number', () => {
     expect(reclaimed).toBe(false);
     expect(await t.repo.getVersion('pol1', 2)).not.toBeNull();
     expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+});
+
+describe('task 16p bug 3 review: nothing stale shares (policy, version) with the version that reuses the number', () => {
+  it('discard v2, re-stage v2, publish it; the old staging ages out and is purged: v2\'s notices stay, no second comment', async () => {
+    const { STAGING_RETENTION_DAYS } = await import('../../src/store/repo');
+    const day = 86_400_000;
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const old = (await t.repo.latestStaging('pol1'))!;
+    await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    // The discarded staging no longer holds the number (it keeps it as -2 for the record).
+    expect(await t.repo.getStaging(old.id)).toMatchObject({ status: 'withdrawn', version: -old.version });
+
+    t.site.now = new Date(Date.parse(T0) + 10 * day);
+    const again = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(again.version).toBe(old.version);
+    await t.publish(EDITED);
+    const comments = t.site.comments.length;
+    expect(comments).toBe(2);
+    const staleBefore = t.site.now.toISOString();
+    expect(await t.repo.claimNotice('pol1', again.version, 'RFS-1', staleBefore)).toBe(false);
+
+    // The old staging ages out; the new one doesn't.
+    t.site.now = new Date(Date.parse(T0) + (STAGING_RETENTION_DAYS + 1) * day);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ stagings: 1 });
+    expect(await t.repo.getStaging(old.id)).toBeNull();
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', version: again.version });
+    // v2's dedupe is intact: no claim can be taken, and a redelivered publish comments on nobody.
+    expect(await t.repo.claimNotice('pol1', again.version, 'RFS-1', staleBefore)).toBe(false);
+    expect(await t.repo.claimNotice('pol1', again.version, 'RFS-2', staleBefore)).toBe(false);
+    await onPageUpdated(t.event(), t.trigger);
+    expect(t.site.comments).toHaveLength(comments);
+  });
+
+  it('the purge never deletes the notices of a (policy, version) that a newer staging still holds', async () => {
+    const { STAGING_RETENTION_DAYS } = await import('../../src/store/repo');
+    const day = 86_400_000;
+    const t = await setup();
+    // A stale staging that still says v2 (a legacy row, or a reclaim that never renumbered it) beside a live v2.
+    await t.repo.createStaging({
+      id: 'stale', policyId: 'pol1', version: 2, stagedBy: LEAD, stagedAt: T0, basePageVersion: 3, expected: [], openAffected: [],
+      changedRuleIds: [], notPreviewed: [], status: 'withdrawn',
+    });
+    t.site.now = new Date(Date.parse(T0) + 10 * day);
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    await t.publish(EDITED);
+    t.site.now = new Date(Date.parse(T0) + (STAGING_RETENTION_DAYS + 1) * day);
+    expect(await dailyPurge({ repo: t.repo })).toMatchObject({ stagings: 1 });
+    expect(await t.repo.claimNotice('pol1', 2, 'RFS-1', T0)).toBe(false);
   });
 });

@@ -68,7 +68,7 @@ export class MemoryRepo implements Repo {
     const i = this.versions.findIndex((x) => x.policyId === policyId && x.version === version);
     if (i >= 0) this.versions.splice(i, 1);
   }
-  async reclaimVersion(policyId: string, version: number, versionRowId: string) {
+  async reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string) {
     const i = this.versions.findIndex((x) => x.id === versionRowId && x.policyId === policyId && x.version === version && x.pageVersion === 0);
     if (i < 0) return false;
     const mine = this.entriesOf(policyId).filter((x) => x.r.version === version);
@@ -77,6 +77,8 @@ export class MemoryRepo implements Repo {
     if (this.decisions.some((d) => d.policyId === policyId && (d.policyVersion === version || d.ruleVersion === version))) return false;
     if ([...this.notices.keys()].some((k) => k.startsWith(`${policyId}|${version}|`))) return false;
     this.versions.splice(i, 1);
+    const st = this.stagings.find((s) => s.id === stagingId && s.policyId === policyId && s.version === version && (s.status === 'withdrawn' || s.status === 'superseded'));
+    if (st) st.version = -version;
     for (const x of mine) this.rules.delete(x.k);
     return true;
   }
@@ -386,7 +388,9 @@ export class MemoryRepo implements Repo {
   async purgeStagings(days: number) {
     const cut = cutoffIso(this.now(), days);
     const old = this.stagings.filter((x) => x.stagedAt < cut);
+    const held = (st: Staging) => this.stagings.some((x) => x.policyId === st.policyId && x.version === st.version && x.stagedAt >= cut);
     for (const st of old) {
+      if (held(st)) continue; // a newer staging holds this (policy, version): its notices stay
       for (const k of [...this.notices.keys()]) if (k.startsWith(`${st.policyId}|${st.version}|`)) this.notices.delete(k);
     }
     this.stagings = this.stagings.filter((x) => x.stagedAt >= cut);

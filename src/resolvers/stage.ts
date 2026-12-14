@@ -140,7 +140,7 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
     await deps.repo.supersedeStagings(o.policy.id, stagingId);
     // The replaced set never went live: its number is free again (task 16p), its staging row stays on record.
     if (replaced && replacedRow && (await deps.repo.getStaging(replaced.id))?.status === 'superseded') {
-      await freeNumber(deps, o.policy.id, replaced.version, replacedRow.id);
+      await freeNumber(deps, o.policy.id, replaced.version, replacedRow.id, replaced.id);
     }
     return { staged, page, published };
   };
@@ -163,8 +163,8 @@ export async function stageChange(input: Input, context: unknown, deps: StageDep
  * A discarded version gives its number back (task 16p), best-effort: when the reclaim refuses (it went live, a decision
  * cites it) or fails, the number simply stays taken.
  */
-async function freeNumber(deps: StageDeps, policyId: string, version: number, rowId: string) {
-  await deps.repo.reclaimVersion(policyId, version, rowId).catch((e) => console.warn(`stage: version number not freed (${e instanceof Error ? e.name : 'UnknownError'})`));
+async function freeNumber(deps: StageDeps, policyId: string, version: number, rowId: string, stagingId: string) {
+  await deps.repo.reclaimVersion(policyId, version, rowId, stagingId).catch((e) => console.warn(`stage: version number not freed (${e instanceof Error ? e.name : 'UnknownError'})`));
 }
 
 /** Undoes a staging that failed half-way: its own rules retired, its version row deleted. Best-effort. */
@@ -191,6 +191,6 @@ export async function unstageChange(input: Input, context: unknown, deps: StageD
   if (staged.length > 0) await deps.repo.retireStagedRules(o.policy.id);
   const withdrawn = waits ? await deps.repo.withdrawStaging(staging!.id) : false; // false: a publish activated it meanwhile
   // Never live: its number is free again (task 16p). The withdrawn staging stays on record.
-  if (withdrawn && row) await freeNumber(deps, o.policy.id, staging!.version, row.id);
+  if (withdrawn && row) await freeNumber(deps, o.policy.id, staging!.version, row.id, staging!.id);
   return { version: waits ? staging!.version : Math.max(...staged.map((r) => r.version)) };
 }

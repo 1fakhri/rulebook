@@ -240,10 +240,11 @@ describe('task 16p: reclaimVersion (MemoryRepo)', () => {
   it('frees a never-live version: its row and its retired rules go; the live version and the staging row stay', async () => {
     const repo = await discarded();
     expect(await repo.latestVersion('p1')).toBe(2);
-    expect(await repo.reclaimVersion('p1', 2, 'pv2')).toBe(true);
+    expect(await repo.reclaimVersion('p1', 2, 'pv2', 'st2withdrawn')).toBe(true);
     expect(await repo.latestVersion('p1')).toBe(1);
     expect((await repo.listRules('p1')).map((r) => `${r.id}@${r.version}`)).toEqual(['r1@1']);
-    expect(await repo.getStaging('st2withdrawn')).toMatchObject({ status: 'withdrawn', version: 2 });
+    // the staging stays as the record, under -2: nothing stale shares (p1, 2) with a version that reuses the number
+    expect(await repo.getStaging('st2withdrawn')).toMatchObject({ status: 'withdrawn', version: -2 });
   });
 
   it('refuses a version that went live, has live or staged rules, a live staging, a decision or a notice, or another row id', async () => {
@@ -257,10 +258,10 @@ describe('task 16p: reclaimVersion (MemoryRepo)', () => {
     for (const [why, make] of cases) {
       const repo = await discarded();
       await make(repo);
-      expect(await repo.reclaimVersion('p1', 2, 'pv2'), why).toBe(false);
+      expect(await repo.reclaimVersion('p1', 2, 'pv2', 'st2withdrawn'), why).toBe(false);
       expect(await repo.latestVersion('p1'), why).toBe(2);
     }
-    expect(await (await discarded()).reclaimVersion('p1', 2, 'another-row')).toBe(false);
+    expect(await (await discarded()).reclaimVersion('p1', 2, 'another-row', 'st2withdrawn')).toBe(false);
   });
 });
 

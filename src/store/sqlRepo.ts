@@ -234,7 +234,7 @@ export class SqlRepo implements Repo {
    * ONE conditional DELETE of the pinned version row (every guard in the same statement), then its retired rules: see
    * Repo.reclaimVersion. A row that went live, or that a decision or notice cites, is never deleted.
    */
-  async reclaimVersion(policyId: string, version: number, versionRowId: string) {
+  async reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string) {
     const n = await exec(
       `DELETE FROM policy_versions WHERE id = ? AND policy_id = ? AND version = ? AND page_version = 0
          AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.policy_id = ? AND r.version = ? AND r.status <> 'retired')
@@ -244,6 +244,11 @@ export class SqlRepo implements Repo {
       versionRowId, policyId, version, policyId, version, policyId, version, policyId, version, version, policyId, version,
     );
     if (n === 0) return false;
+    // The discarded staging keeps its record under -version: nothing stale shares (policy, version) with a reuse.
+    await exec(
+      "UPDATE stagings SET version = -version WHERE id = ? AND policy_id = ? AND version = ? AND status IN ('withdrawn', 'superseded')",
+      stagingId, policyId, version,
+    );
     await exec("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'", policyId, version);
     return true;
   }
@@ -600,9 +605,14 @@ export class SqlRepo implements Repo {
     const cut = cutoffIso(this.now(), days);
     const old = await q('SELECT policy_id, version FROM stagings WHERE staged_at < ? LIMIT 200', cut);
     if (old.length === 0) return 0;
-    // Notices first: a failure leaves the stagings for the next run, never orphaned notices.
+    // Notices first: a failure leaves the stagings for the next run, never orphaned notices. Never the notices of a
+    // (policy, version) a newer staging still holds (task 16p: a reused version number).
     const where = old.map(() => '(policy_id = ? AND version = ?)').join(' OR ');
-    await exec(`DELETE FROM notices WHERE ${where}`, ...old.flatMap((r) => [r.policy_id, Number(r.version)]));
+    await exec(
+      `DELETE FROM notices WHERE (${where})
+         AND NOT EXISTS (SELECT 1 FROM stagings s WHERE s.policy_id = notices.policy_id AND s.version = notices.version AND s.staged_at >= ?)`,
+      ...old.flatMap((r) => [r.policy_id, Number(r.version)]), cut,
+    );
     return exec(`DELETE FROM stagings WHERE staged_at < ? AND (${where})`, cut, ...old.flatMap((r) => [r.policy_id, Number(r.version)]));
   }
 
