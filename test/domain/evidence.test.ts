@@ -63,3 +63,29 @@ describe('buildEvidence', () => {
     expect(evaluateRule(AMOUNT_RULE, viaFallback).result).toBe('block');
   });
 });
+
+describe('task 16p bug 2: self-approvals are kept aside, never counted', () => {
+  const selfHistory = [
+    h('10001', 'Waiting for approval', '2026-07-10T08:00:00Z', REQUESTER_ID),
+    h('10002', 'Approved', '2026-07-10T09:00:00Z', REQUESTER_ID, 'Rae'),
+  ];
+  const groups = { ...GROUPS, [REQUESTER_ID]: ['Finance'], 'acc-creator': ['Finance'] };
+
+  it('status history: the reporter\'s approval is in `ignored` with its reason, not in `approvals`; the decision is unchanged', () => {
+    const ev = buildEvidence(ISSUE, selfHistory, NO_JSM, groups, GOVERNED);
+    expect(ev.approvals).toEqual([]);
+    expect(ev.ignored).toEqual([
+      { accountId: REQUESTER_ID, displayName: 'Rae', groups: ['Finance'], at: '2026-07-10T09:00:00Z', decision: 'approved', ignored: 'requester' },
+    ]);
+    const without = buildEvidence(ISSUE, [], NO_JSM, groups, GOVERNED);
+    expect(evaluateRule(AMOUNT_RULE, { ...ev, transitionAt: GOVERNED_AT })).toEqual(evaluateRule(AMOUNT_RULE, { ...without, transitionAt: GOVERNED_AT }));
+  });
+
+  it('JSM: the creator\'s approval is kept aside the same way', () => {
+    const jsm = J([{ accountId: 'acc-creator', displayName: 'Cy', decision: 'approved', at: '2026-07-10T09:30:00Z' }]);
+    const ev = buildEvidence(ISSUE, HISTORY_APPROVED, jsm, groups, GOVERNED);
+    expect(ev.approvals).toEqual([]);
+    expect(ev.ignored.map((a) => [a.accountId, a.ignored])).toEqual([['acc-creator', 'requester']]);
+    expect(evaluateRule(AMOUNT_RULE, ev).result).toBe('block');
+  });
+});

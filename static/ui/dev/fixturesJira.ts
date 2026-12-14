@@ -11,6 +11,7 @@ import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, gene
 import { POLICY_SENTENCES } from '../../../src/sample/policy';
 import { TRY_EXAMPLE, policyTitle } from '../../../src/domain/trySentence';
 import { NOT_CHECKED_INTERNAL, notCheckedField } from '../../../src/domain/ruleWords';
+import { REQUESTER_ONLY } from '../../../src/domain/outcome';
 
 /** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
 const LIMIT_COPY = 'Too many tries. Wait a moment and retry.';
@@ -138,6 +139,15 @@ const HIDDEN_PANEL = panel({
   },
   history: [],
   canRequestApproval: false,
+});
+
+/** Shot S16 (task 16p bug 2): the requester approved their own request; listed, marked, never counted. */
+const SELF_APPROVED_PANEL = panel({
+  ...BLOCKED_PANEL,
+  lastCheck: {
+    ...blockedCheck,
+    decisions: [decision({ id: 'd6', at: hoursAgo(0.1), result: 'block', reason: REQUESTER_ONLY, approvals: [{ displayName: 'Sam Okafor', at: hoursAgo(0.2), inGroup: true, requester: true }] })],
+  },
 });
 
 /** The last check couldn't run (round-2 fix 2): why, in plain words, and the one next step. */
@@ -384,6 +394,10 @@ export const JIRA_SCENARIOS: Scenario[] = [
     ...base, view: 'panel', name: 'request-refused', title: 'Request refused (repeat)', note: 'A second request within 10 minutes is refused plainly.',
     extension: issuePanel, responses: { getIssueGovernance: ok(BLOCKED_PANEL), requestApproval: { ok: false, error: 'Approval was already requested on this request in the last 10 minutes.' } },
     after: (root) => click(root, `Request ${G} approval`),
+  },
+  {
+    ...base, view: 'panel', name: 'self-approval', title: 'Blocked: only the requester approved', note: "The requester's own approval is listed as \"requester: doesn't count\" (task 16p).",
+    extension: issuePanel, responses: { getIssueGovernance: ok(SELF_APPROVED_PANEL) },
   },
   {
     ...base, view: 'panel', name: 'hidden-policy', title: 'Policy page not visible', note: "The caller can't view the policy page: no title, no sentence, neutral reason.",

@@ -4,7 +4,13 @@ import type { JsmApprovals } from '../platform/jsm';
 import { iso } from './time';
 
 export type EvidenceApproval = Evidence['approvals'][number] & { late?: boolean };
-export type BuiltEvidence = Omit<Evidence, 'approvals'> & { approvals: EvidenceApproval[] };
+/** An approval that never counts, and why: 'requester', given by the person who raised the request (reporter or creator). */
+export type IgnoredApproval = EvidenceApproval & { ignored: 'requester' };
+/**
+ * `approvals` is what the evaluator may count. `ignored` holds the approvals it never counts (task 16p): they are
+ * evidence for people (the issue panel, the decision log), never input to a decision.
+ */
+export type BuiltEvidence = Omit<Evidence, 'approvals'> & { approvals: EvidenceApproval[]; ignored: IgnoredApproval[] };
 
 /**
  * Deviation from the brief: the Jira changelog records status changes, not transition ids, so the governed
@@ -102,14 +108,18 @@ export function buildEvidence(
       : fallbackApprovals(history, groupsByUser, governed.toStatusId);
 
   const tAt = Date.parse(transitionAt);
-  const marked = base
+  const timed = base
     .filter((a) => a.at !== '')
-    .filter((a) => !(a.accountId !== '' && (a.accountId === reporter || a.accountId === creator)))
     .map((a) => (Number.isNaN(tAt) || Date.parse(a.at) <= tAt ? a : { ...a, late: true }));
+  // The requester's own approvals never reach the evaluator; they are kept aside, with the reason, as evidence.
+  const own = (a: EvidenceApproval) => a.accountId !== '' && (a.accountId === reporter || a.accountId === creator);
+  const marked = timed.filter((a) => !own(a));
+  const ignored: IgnoredApproval[] = timed.filter(own).map((a) => ({ ...a, ignored: 'requester' }));
 
   return {
     fields: issue.fields,
     approvals: marked,
+    ignored,
     requesterAccountId: reporter || creator,
     transitionAt,
   };

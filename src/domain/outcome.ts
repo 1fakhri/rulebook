@@ -9,7 +9,7 @@ import { NOT_CHECKED_INTERNAL, NOT_CHECKED_INVALID, NOT_CHECKED_PLATFORM, notChe
 export type OutcomeInput = {
   result: 'pass' | 'block' | 'not_applicable' | 'indeterminate' | 'not_checked' | 'override';
   reason?: string | null;
-  evidence?: { approvals?: { inGroup?: boolean }[]; [k: string]: unknown } | null;
+  evidence?: { approvals?: { inGroup?: boolean; requester?: boolean }[]; [k: string]: unknown } | null;
 };
 export type OutcomeRule = { requirement: { group: string; minCount: number } };
 
@@ -22,6 +22,9 @@ function requirementIn(reason: string): OutcomeRule | undefined {
   const m = /(?:^|, )(\d+) (.+?) approvals? before /.exec(reason);
   return m ? { requirement: { minCount: Number(m[1]), group: m[2] } } : undefined;
 }
+
+/** A blocked check whose only approval was the requester's own (task 16p): it is listed, and this says why it didn't count. */
+export const REQUESTER_ONLY = 'The requester approved, but no valid approval was found.';
 
 export function outcomeClause(d: OutcomeInput, rule?: OutcomeRule): string {
   const reason = (d.reason ?? '').trim();
@@ -50,10 +53,12 @@ export function outcomeClause(d: OutcomeInput, rule?: OutcomeRule): string {
   const { group, minCount } = req.requirement;
   const recorded = d.evidence?.approvals;
   const parsed = /only (\d+) valid approval/.exec(reason);
-  const valid = recorded ? recorded.filter((a) => a.inGroup).length : parsed ? Number(parsed[1]) : d.result === 'pass' ? minCount : 0;
+  // The requester's own approval is listed in the evidence (task 16p) but never valid.
+  const valid = recorded ? recorded.filter((a) => a.inGroup && !a.requester).length : parsed ? Number(parsed[1]) : d.result === 'pass' ? minCount : 0;
+  const ownApproval = !!recorded?.some((a) => a.requester);
   if (d.result === 'pass') return minCount === 1 ? `${group} approval found.` : `${Math.max(valid, minCount)} ${group} approvals found.`;
-  if (valid === 0) return `No ${group} approval found.`;
-  return `Only ${valid} of ${minCount} ${group} approvals found.`;
+  if (valid === 0) return ownApproval ? REQUESTER_ONLY : `No ${group} approval found.`;
+  return `Only ${valid} of ${minCount} ${group} approvals found${ownApproval ? "; the requester's own doesn't count" : ''}.`;
 }
 
 /** Why Rulebook couldn't check a transition it let through, by the decision's outcome clause (null: not said, e.g. a hidden policy). */

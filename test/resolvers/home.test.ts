@@ -276,6 +276,22 @@ describe('getIssueGovernance', () => {
     expect(out.canRequestApproval).toBe(false);
   });
 
+  it("task 16p: the requester's own approval is listed and marked, never shown as the group's", async () => {
+    const reason = 'When Amount is over $500, 1 Finance approval before Pay refund is required, but no valid approval was found.';
+    const { deps } = await setup({
+      decisions: [
+        decision({
+          result: 'block', reason, at: minutesAgo(5),
+          evidence: { fieldValues: {}, approverAccountIds: [], approvals: [{ accountId: CALLER, displayName: 'Fakhri', at: minutesAgo(6), inGroup: true, requester: true }] },
+        }),
+      ],
+    });
+    const out = await getIssueGovernance({ issueKey: 'PAY-1' }, CONTEXT, deps);
+    const d = out.lastCheck!.decisions[0];
+    expect(d.approvals).toEqual([{ displayName: 'Fakhri', at: minutesAgo(6), inGroup: true, requester: true }]);
+    expect(d.reason).toBe('The requester approved, but no valid approval was found.');
+  });
+
   it('caps history at 20 decisions and offers no request when nothing is blocked', async () => {
     const many = Array.from({ length: 25 }, (_, i) => decision({ at: minutesAgo(10 + i) }));
     const { deps } = await setup({ decisions: many });

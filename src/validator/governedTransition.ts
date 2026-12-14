@@ -264,20 +264,27 @@ export type CheckResult = {
   approvals: EvidenceApprovalSummary[];
 };
 
-/** An approval as the decision evidence keeps it: who (name), when, and their groups (only for the per-rule check). */
-export type EvidenceApprovalSummary = { accountId: string; displayName: string; at: string; groups: string[] };
+/**
+ * An approval as the decision evidence keeps it: who (name), when, and their groups (only for the per-rule check).
+ * `requester`: the requester's own approval, listed so people see it, never counted (task 16p).
+ */
+export type EvidenceApprovalSummary = { accountId: string; displayName: string; at: string; groups: string[]; requester?: true };
 
-/** Latest decision per approver at or before the transition; approvals only (what the evaluator can count). */
-function latestApprovals(approvals: BuiltEvidence['approvals']): EvidenceApprovalSummary[] {
+/**
+ * Latest decision per approver at or before the transition; approvals only: the ones the evaluator can count, then
+ * the requester's own (marked; the evaluator never sees them).
+ */
+function latestApprovals(ev: BuiltEvidence): EvidenceApprovalSummary[] {
+  const own = new Set(ev.ignored.map((a) => a.accountId));
   const latest = new Map<string, BuiltEvidence['approvals'][number]>();
-  for (const a of approvals) {
+  for (const a of [...ev.approvals, ...ev.ignored]) {
     if (a.late || !a.accountId) continue;
     const cur = latest.get(a.accountId);
     if (!cur || Date.parse(a.at) >= Date.parse(cur.at)) latest.set(a.accountId, a);
   }
   return [...latest.values()]
     .filter((a) => a.decision === 'approved')
-    .map((a) => ({ accountId: a.accountId, displayName: a.displayName, at: a.at, groups: a.groups }));
+    .map((a) => ({ accountId: a.accountId, displayName: a.displayName, at: a.at, groups: a.groups, ...(own.has(a.accountId) ? { requester: true as const } : {}) }));
 }
 
 /** The approvals for one rule's decision row: whether each approver is in the rule's group (no other group names). */
@@ -288,6 +295,7 @@ export function approvalsFor(rule: Rule | undefined, list: EvidenceApprovalSumma
     displayName: a.displayName.slice(0, 200),
     at: a.at,
     inGroup: wanted !== undefined && a.groups.some((g) => g.toLowerCase() === wanted),
+    ...(a.requester ? { requester: true } : {}),
   }));
 }
 
@@ -436,7 +444,7 @@ export async function checkIssueAgainstRules(
   const approverAccountIds = evidence
     ? [...new Set(evidence.approvals.filter((a) => a.decision === 'approved' && !a.late).map((a) => a.accountId))]
     : [];
-  const approvals = evidence ? latestApprovals(evidence.approvals) : [];
+  const approvals = evidence ? latestApprovals(evidence) : [];
   return { outcomes: [...outcomes, ...inScope.map((r) => results.get(r)!)], evaluated: true, approverAccountIds, approvals };
 }
 

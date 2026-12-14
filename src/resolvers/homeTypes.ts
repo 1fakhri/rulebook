@@ -39,6 +39,8 @@ export type ApprovalView = {
   group?: string;
   /** Whether the approver is in the rule's group (unknown on older decisions). */
   inGroup?: boolean;
+  /** The requester's own approval (task 16p): listed as "requester: doesn't count", never counted, no group shown. */
+  requester?: true;
 };
 
 /** A field value used by a decision: `name` is the field id when the policy page is hidden. */

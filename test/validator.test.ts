@@ -647,3 +647,50 @@ describe('validator on the governed transition', () => {
     expect((await decisions())[0]).toMatchObject({ result: 'pass' });
   });
 });
+
+describe('task 16p bug 2: the requester\'s own approval is listed, marked, and never counts', () => {
+  /** Shot S16: the requester (in Finance) raised the request, approved it through the workflow's Approve, then tried Pay refund. */
+  const SELF = issue({ reporter: { accountId: REQUESTER, displayName: 'Rae' }, creator: { accountId: REQUESTER } });
+  const inFinance = async (id: string) => (id === REQUESTER || id === DANA ? ['Finance'] : []);
+  const selfHistory = [
+    { to: '10001', toName: 'Requested', at: '2026-07-10T08:00:00.000Z', accountId: REQUESTER, displayName: 'Rae' },
+    { to: '10002', toName: 'Approved', at: '2026-07-10T09:00:00.000Z', accountId: REQUESTER, displayName: 'Rae' },
+  ];
+
+  for (const path of ['status history', 'JSM approvals'] as const) {
+    it(`${path}: refused exactly as before, and the decision lists the self-approval as the requester's`, async () => {
+      const viaJsm = path === 'JSM approvals';
+      const jsm: JsmApprovals = viaJsm
+        ? { present: true, entries: [{ accountId: REQUESTER, displayName: 'Rae', decision: 'approved', at: '2026-07-10T09:00:00.000Z' }] }
+        : none;
+      const { deps, decisions } = await setup({
+        issue: SELF, jsm, deps: { getUserGroups: inFinance, getTransitionsHistory: async () => (viaJsm ? [] : selfHistory) },
+      });
+      const out = await validateTransition(payload(), deps);
+      // The decision itself: the same refusal and the same stored reason as with no approval at all.
+      expect(out).toEqual({ result: false, errorMessage: blockMessage(RULE) });
+      const [d] = await decisions();
+      expect(d.result).toBe('block');
+      expect(d.reason).toBe(evaluateRule(RULE, { fields: SELF.fields, approvals: [], requesterAccountId: REQUESTER, transitionAt: NOW }).reason);
+      expect(d.reason).toMatch(/but no valid approval was found\.$/);
+      expect(d.evidence.approverAccountIds).toEqual([]);
+      // The evidence: the requester's approval, in Finance, marked as the requester's.
+      expect(d.evidence.approvals).toEqual([{ accountId: REQUESTER, displayName: 'Rae', at: '2026-07-10T09:00:00.000Z', inGroup: true, requester: true }]);
+    });
+  }
+
+  it('a valid approval beside the self-approval still passes, and both are listed', async () => {
+    const jsm: JsmApprovals = { present: true, entries: [
+      { accountId: REQUESTER, displayName: 'Rae', decision: 'approved', at: '2026-07-10T09:00:00.000Z' },
+      { accountId: DANA, displayName: 'Dana', decision: 'approved', at: '2026-07-10T09:30:00.000Z' },
+    ] };
+    const { deps, decisions } = await setup({ issue: SELF, jsm, deps: { getUserGroups: inFinance } });
+    expect(await validateTransition(payload(), deps)).toEqual({ result: true });
+    const [d] = await decisions();
+    expect(d.evidence.approverAccountIds).toEqual([DANA]);
+    expect(d.evidence.approvals).toEqual([
+      { accountId: DANA, displayName: 'Dana', at: '2026-07-10T09:30:00.000Z', inGroup: true },
+      { accountId: REQUESTER, displayName: 'Rae', at: '2026-07-10T09:00:00.000Z', inGroup: true, requester: true },
+    ]);
+  });
+});

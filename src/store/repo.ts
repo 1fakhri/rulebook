@@ -46,8 +46,9 @@ export type DecisionEvidence = {
   /**
    * The approvals Rulebook saw (each approver's latest decision at or before the transition, approvals only): name and
    * time as Jira reported them, and whether the approver is in the rule's group. Absent on rows logged before Task 11.
+   * `requester`: the requester's own approval, listed but never counted (task 16p).
    */
-  approvals?: { accountId: string; displayName: string; at: string; inGroup: boolean }[];
+  approvals?: { accountId: string; displayName: string; at: string; inGroup: boolean; requester?: boolean }[];
 };
 
 /** Caps on stored decision evidence (security gate 2 L5): scalars in code points, lists and maps in entries. */
@@ -82,6 +83,7 @@ export function capEvidence(ev: DecisionEvidence | undefined): DecisionEvidence 
       ? {
           approvals: ev.approvals.slice(0, EVIDENCE_LIST_ITEMS).map((a) => ({
             accountId: capText(String(a.accountId)), displayName: capText(String(a.displayName)), at: capText(String(a.at)), inGroup: a.inGroup === true,
+            ...(a.requester === true ? { requester: true } : {}),
           })),
         }
       : {}),

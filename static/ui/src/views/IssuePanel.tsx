@@ -20,6 +20,7 @@ import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, notCheckedNext, pl
 import { DecisionOutcome } from '../components/NotCheckedNext';
 import { openConfluencePage, type Host } from '../host';
 import { PageGlyph, PersonAvatar } from '../components/NativeObjects';
+import { ApprovalMark } from '../components/ApprovalMark';
 import type { CheckView, DecisionView, GovernedRuleView, IssueGovernance } from '../types';
 
 /**
@@ -118,8 +119,8 @@ function Evidence({ d }: { d: DecisionView }) {
             {d.approvals.map((a, i) => (
               <li key={i}>
                 <span className="rb-strong">{a.displayName}</span>
-                {/* "not in Finance" is the reason the approval didn't count: body size, danger text (UI gate 2 J-M9) */}
-                {a.group ? <span className="rb-meta-inline">{` · ${a.group}`}</span> : a.inGroup === false && d.group ? <span className="rb-not-in">{` · not in ${d.group}`}</span> : null}
+                {/* "not in Finance" or "requester: doesn't count" is why the approval didn't count (UI gate 2 J-M9, task 16p) */}
+                <ApprovalMark a={a} group={d.group} />
                 <span className="rb-meta-inline">{a.at ? ` · ${dateTime(a.at)}` : ''}</span>
               </li>
             ))}
