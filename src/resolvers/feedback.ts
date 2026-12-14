@@ -1,6 +1,7 @@
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type FeedbackAnswer, type Repo } from '../store/repo';
+import { storeWarmingRefusal } from '../store/warming';
 import type { Result } from './editorTypes';
 import type { FeedbackPromptView, FeedbackSavedView } from './feedbackTypes';
 
@@ -17,6 +18,8 @@ import type { FeedbackPromptView, FeedbackSavedView } from './feedbackTypes';
 export type FeedbackDeps = {
   repo: Repo;
   prepare?: () => Promise<void>;
+  /** Whether the schema has been ready for this installation (storeEverReady in production; src/store/warming.ts). */
+  storeReady?: () => boolean;
   guarded<T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>): Promise<GuardResult<T>>;
   now(): Date;
 };
@@ -76,11 +79,15 @@ export function feedbackResolver<T>(
   depsFactory: () => FeedbackDeps,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
+    let deps: FeedbackDeps | undefined;
     try {
-      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, depsFactory()) };
+      deps = depsFactory();
+      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, deps) };
     } catch (e) {
       if (isConsentError(e)) throw e;
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
+      const warming = storeWarmingRefusal(e, deps?.storeReady, 'feedback resolver');
+      if (warming) return warming;
       console.error(`feedback resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: FEEDBACK_GENERIC };
     }

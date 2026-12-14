@@ -11,6 +11,7 @@ import {
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError, REFUSED, charged } from '../security/limits';
 import { PlatformError } from '../platform/http';
+import { storeWarmingRefusal } from '../store/warming';
 import type { PageStorage } from '../platform/confluence';
 import { StoreError, stagingExpired, versionExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
@@ -544,9 +545,11 @@ export function editorResolver<T, D extends EditorDeps = EditorDeps>(
   depsFactory: (context?: unknown) => D,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
+    let deps: D | undefined;
     try {
       // The factory gets the platform context too: the image filter pins the installation's own site (S16k-1).
-      const data = await fn((req?.payload ?? {}) as Input, req?.context, depsFactory(req?.context));
+      deps = depsFactory(req?.context);
+      const data = await fn((req?.payload ?? {}) as Input, req?.context, deps);
       return { ok: true, data };
     } catch (e) {
       if (isConsentError(e)) throw e;
@@ -556,6 +559,9 @@ export function editorResolver<T, D extends EditorDeps = EditorDeps>(
       if (e instanceof EditorInputError && e.code) return { ok: false, error: e.message, code: e.code };
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
       if (e instanceof StoreError && e.code === 'RULE_CAP') return { ok: false, error: e.message };
+      // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
+      const warming = storeWarmingRefusal(e, deps?.storeReady, 'editor resolver');
+      if (warming) return warming;
       console.error(`editor resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: EDITOR_GENERIC };
     }

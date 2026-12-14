@@ -1,7 +1,8 @@
 import type { WorkflowTransition } from '../domain/enforcement';
 import { sql } from '@forge/sql';
 import { RuleSchema, type Rule } from '../domain/rules';
-import { createSchemaSetup } from './schema';
+import { getAppContext } from '@forge/api';
+import { createSchemaSetup, type SchemaSetup } from './schema';
 import {
   DEFAULT_REPLAY_RETENTION_DAYS, MAX_POLICIES_LISTED, capEvidence, MAX_POLICIES_QUERY, StoreError, assertRuleCap, cutoffIso, newId, normalizeLimit, ruleKey,
   rawProjectKey, warnUnreadableProject,
@@ -15,7 +16,22 @@ import {
  * src/store/schema.ts). A failure clears the memo so the next call retries. The install and upgrade lifecycle trigger
  * (index.appLifecycle) runs it as well, right after install; this lazy path still self-heals if that didn't run.
  */
-export const ensureSchema: () => Promise<void> = createSchemaSetup(sql);
+export const ensureSchema: SchemaSetup = createSchemaSetup(sql, { scope: installationOf });
+
+/** The installation this invocation is for ('' outside Forge): ensureSchema's memo is kept per installation (Task 16n). */
+function installationOf(): string {
+  try {
+    return getAppContext().installationAri?.toString() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Whether the schema has been ready at least once for this installation (in this container). Until it has, a
+ * ForgeSQLError means the brand-new database is still being provisioned (src/store/warming.ts, Task 16n).
+ */
+export const storeEverReady = (): boolean => ensureSchema.everReady();
 
 type Row = Record<string, any>;
 

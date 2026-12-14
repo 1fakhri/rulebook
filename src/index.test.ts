@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const defined = vi.hoisted(() => new Map<string, (req: unknown) => unknown>());
-const env = vi.hoisted(() => ({ sqlUp: false, admin: false, sqlQueries: 0, ddl: 0, permissionUrls: [] as string[] }));
+const env = vi.hoisted(() => ({ sqlUp: false, sqlErrorName: '', admin: false, sqlQueries: 0, ddl: 0, permissionUrls: [] as string[] }));
 vi.mock('@forge/resolver', () => ({
   default: class {
     define(name: string, fn: (req: unknown) => unknown) {
@@ -29,7 +29,7 @@ vi.mock('@forge/sql', () => ({
   sql: {
     // Schema setup (src/store/schema.ts) runs DDL: it fails while the store is down.
     executeDDL: async () => {
-      if (!env.sqlUp) throw new Error('sql unavailable');
+      if (!env.sqlUp) throw Object.assign(new Error('sql unavailable'), env.sqlErrorName ? { name: env.sqlErrorName } : {});
       env.ddl++;
       return { rows: [] };
     },
@@ -57,6 +57,40 @@ describe('index wiring', () => {
     expect(env.ddl).toBeGreaterThan(0);
     errors.mockRestore();
     env.sqlUp = false;
+    vi.resetModules();
+  });
+
+  it('appLifecycle logs a ForgeSQLError right after install as info (the database is still provisioning, Task 16n)', async () => {
+    vi.resetModules();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const infos = vi.spyOn(console, 'info').mockImplementation(() => {});
+    Object.assign(env, { sqlUp: false, sqlErrorName: 'ForgeSQLError', ddl: 0 });
+    const { appLifecycle } = await import('./index');
+    await expect(appLifecycle({ eventType: 'avi:forge:installed:app' })).resolves.toBeUndefined();
+    expect(errors).not.toHaveBeenCalled();
+    expect(infos).toHaveBeenCalledWith('lifecycle: store not ready yet (ForgeSQLError); the first page load sets the schema up');
+    errors.mockRestore();
+    infos.mockRestore();
+    Object.assign(env, { sqlUp: false, sqlErrorName: '' });
+    vi.resetModules();
+  });
+
+  it('the home and sample resolvers answer STORE_WARMING while the new database is provisioning (Task 16n)', async () => {
+    vi.resetModules();
+    defined.clear();
+    const infos = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    Object.assign(env, { sqlUp: false, sqlErrorName: 'ForgeSQLError' });
+    await import('./index');
+    for (const name of ['listPolicies', 'sampleStatus', 'getPolicyState', 'feedbackPrompt']) {
+      const out = await defined.get(name)!({ payload: { pageId: '123' }, context: { accountId: 'acc-1' } });
+      expect(out).toMatchObject({ ok: false, code: 'STORE_WARMING' });
+    }
+    expect(errors).not.toHaveBeenCalled();
+    expect(infos).toHaveBeenCalledTimes(4);
+    errors.mockRestore();
+    infos.mockRestore();
+    Object.assign(env, { sqlUp: false, sqlErrorName: '' });
     vi.resetModules();
   });
 

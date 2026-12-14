@@ -83,6 +83,8 @@ export type RovoDeps = {
   repo: Repo;
   /** ensureSchema in production. */
   prepare?: () => Promise<void>;
+  /** Whether the schema has been ready for this installation (storeEverReady in production; src/store/warming.ts). */
+  storeReady?: () => boolean;
   guarded<T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>): Promise<GuardResult<T>>;
   assertCanEditPage(accountId: string, pageId: string): Promise<void>;
   assertProjectAdmin(accountId: string, projectKey: string): Promise<void>;

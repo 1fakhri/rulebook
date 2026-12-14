@@ -138,7 +138,7 @@ export type RulePatch = {
 
 export type FieldError = { path: string; message: string };
 /** Refusals the UI acts on, by code (the message is for people and may change). */
-export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED' | 'PREVIEW_NOT_DONE' | 'PREVIEW_AGAIN';
+export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED' | 'PREVIEW_NOT_DONE' | 'PREVIEW_AGAIN' | 'STORE_WARMING';
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode };
 
 /**

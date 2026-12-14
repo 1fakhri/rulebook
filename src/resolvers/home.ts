@@ -9,6 +9,7 @@ import {
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { adminProjects, enforcementOf } from './enforcement';
 import { LimitError, REFUSED, charged } from '../security/limits';
+import { storeWarmingRefusal } from '../store/warming';
 import {
   MAX_DECISIONS_LIMIT, MAX_POLICIES_LISTED, cutoffIso, windowStartIso, type DecisionResult, type Policy, type PolicyVersion, type StoredDecision, type StoredRule,
 } from '../store/repo';
@@ -710,12 +711,17 @@ export function homeResolver<T>(
   depsFactory: (context?: unknown) => HomeDeps,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
+    let deps: HomeDeps | undefined;
     try {
       // The factory gets the platform context too: the image filter pins the installation's own site (S16k-1).
-      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, depsFactory(req?.context)) };
+      deps = depsFactory(req?.context);
+      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, deps) };
     } catch (e) {
       if (isConsentError(e)) throw e;
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
+      // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
+      const warming = storeWarmingRefusal(e, deps?.storeReady, 'home resolver');
+      if (warming) return warming;
       console.error(`home resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: HOME_GENERIC };
     }

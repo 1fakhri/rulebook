@@ -4,6 +4,7 @@ import { PlatformError, type As, type Method, type Product, type RawRes, type Ro
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LIMITS, LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type Repo, type SampleSetup } from '../store/repo';
+import { storeWarmingRefusal, type StoreWarmingCode } from '../store/warming';
 import {
   PLANS, SAMPLE_GROUP, SAMPLE_LABEL, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample, type SampleCounts, type SampleRequest, type Step,
 } from './data';
@@ -54,6 +55,8 @@ export type Http = Pick<RawRes, 'ok' | 'status' | 'text'>;
 export type SampleDeps = {
   repo: Repo;
   prepare?: () => Promise<void>;
+  /** Whether the schema has been ready for this installation (storeEverReady in production; src/store/warming.ts). */
+  storeReady?: () => boolean;
   guarded: <T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>) => Promise<GuardResult<T>>;
   assertSiteAdmin(accountId: string): Promise<void>;
   call(as: As, product: Product, method: Method, path: Route, body?: unknown): Promise<Http>;
@@ -1157,7 +1160,7 @@ export async function setupSample(context: unknown, deps: SampleDeps, maxSteps =
   return { projectKey: v.projectKey, pageId: s?.pageId ?? '', requests: (s?.details as SampleDetails).issueKeys.length };
 }
 
-export type SampleResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type SampleResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: StoreWarmingCode };
 
 /** `(req) => SampleResult<T>`: refusals keep their plain message; anything else becomes the generic one. */
 export function sampleResolver<T>(
@@ -1165,11 +1168,16 @@ export function sampleResolver<T>(
   depsFactory: () => SampleDeps,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<SampleResult<T>> {
   return async (req) => {
+    let deps: SampleDeps | undefined;
     try {
-      return { ok: true, data: await fn(req?.payload ?? {}, req?.context, depsFactory()) };
+      deps = depsFactory();
+      return { ok: true, data: await fn(req?.payload ?? {}, req?.context, deps) };
     } catch (e) {
       if (isConsentError(e)) throw e;
       if (e instanceof AuthzError || e instanceof LimitError || e instanceof SampleError) return { ok: false, error: e.message };
+      // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
+      const warming = storeWarmingRefusal(e, deps?.storeReady, 'sample resolver');
+      if (warming) return warming;
       console.error(`sample resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: SAMPLE_GENERIC };
     }

@@ -26,7 +26,15 @@ export type SchemaOptions = {
   /** The pause before a failed statement is tried again. */
   retryDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * The installation the call is for (Task 16n). A warm Forge container can serve several installations, each with its
+   * own database, so the memo and the "ever ready" flag are kept per installation. Default: one shared scope.
+   */
+  scope?: () => string;
 };
+
+/** `ensureSchema`, plus whether the schema has been ready at least once for the current installation in this container. */
+export type SchemaSetup = (() => Promise<void>) & { everReady(): boolean };
 
 export const SCHEMA_RETRY_DELAY_MS = 300;
 /** @forge/sql's own bookkeeping table and queries (out/migration.js), word for word. */
@@ -55,8 +63,11 @@ export function isAlreadyApplied(e: unknown, depth = 0): boolean {
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** `ensureSchema` for one client: memoised while in flight and once settled; a failure clears it for the next call. */
-export function createSchemaSetup(client: SchemaClient, opts: SchemaOptions = {}): () => Promise<void> {
+/**
+ * `ensureSchema` for one client: memoised (per installation) while in flight and once settled; a failure clears it for
+ * the next call. `everReady()` stays true once a run has succeeded for that installation (src/store/warming.ts).
+ */
+export function createSchemaSetup(client: SchemaClient, opts: SchemaOptions = {}): SchemaSetup {
   const migrations = opts.migrations ?? MIGRATIONS;
   const delay = opts.retryDelayMs ?? SCHEMA_RETRY_DELAY_MS;
   const sleep = opts.sleep ?? wait;
@@ -106,14 +117,32 @@ export function createSchemaSetup(client: SchemaClient, opts: SchemaOptions = {}
     }
   };
 
-  let ready: Promise<void> | null = null;
-  return () => {
-    if (!ready) {
-      ready = run().catch((e) => {
-        ready = null;
-        throw e;
-      });
+  const scopeOf = () => {
+    try {
+      return opts.scope?.() ?? '';
+    } catch {
+      return '';
     }
-    return ready;
   };
+  const states = new Map<string, { ready: Promise<void> | null; everReady: boolean }>();
+  const setup = (() => {
+    const key = scopeOf();
+    let st = states.get(key);
+    if (!st) states.set(key, (st = { ready: null, everReady: false }));
+    const s = st;
+    if (!s.ready) {
+      s.ready = run().then(
+        () => {
+          s.everReady = true;
+        },
+        (e) => {
+          s.ready = null;
+          throw e;
+        },
+      );
+    }
+    return s.ready;
+  }) as SchemaSetup;
+  setup.everReady = () => states.get(scopeOf())?.everReady ?? false;
+  return setup;
 }
