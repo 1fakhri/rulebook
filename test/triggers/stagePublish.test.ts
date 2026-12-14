@@ -5,7 +5,7 @@ import { splitSentences } from '../../src/domain/sentences';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { PageStorage } from '../../src/platform/confluence';
 import type { StoredReplayResult } from '../../src/queue/replayConsumer';
-import { editorResolver, fallbackCandidates, getDraftStatus, getPolicyState, nextVersionOf } from '../../src/resolvers/editor';
+import { approveRules, editorResolver, fallbackCandidates, getDraftStatus, getPolicyState, nextVersionOf } from '../../src/resolvers/editor';
 import { PREVIEW_EXPIRED, getReplay, startReplay, type ReplayDeps } from '../../src/resolvers/replay';
 import type { ReplayRowView } from '../../src/resolvers/replayTypes';
 import { STAGE_ALREADY, STAGE_NOT_DONE, STAGE_RACED, STAGE_RULES_CHANGED, UNSTAGE_NOTHING, stageChange, unstageChange, type StageDeps } from '../../src/resolvers/stage';
@@ -21,7 +21,7 @@ import { summarize } from '../../src/domain/replay';
 import { openAffectedOf } from '../../static/ui/src/previewModel';
 import { stageCard, stagedFlag, stagedMessage } from '../../static/ui/src/stageCopy';
 import { stagingText } from '../../static/ui/src/stagingCopy';
-import { sentencesWithEdit } from '../../static/ui/src/draftDiff';
+import { policyTextTitle, sentencesWithEdit } from '../../static/ui/src/draftDiff';
 import { wordDiff } from '../../static/ui/src/textDiff';
 
 /**
@@ -1166,13 +1166,46 @@ describe('task 16q: the editor quote reads a waiting edit forwards (in force str
     // the root cause: the server's diff runs from the staged version (old side) to the published page (new side)
     const raw = state.sentences.find((x) => x.diff === 'changed')!;
     expect(raw).toMatchObject({ text: OLD, before: NEW });
-    const { main, parts } = quotedMain(state);
+    const { q, main, parts } = quotedMain(state);
+    expect(policyTextTitle(state, q)).toBe('Policy text · staged edit');
     expect(main).toMatchObject({ text: NEW, before: OLD, change: 'staged' });
     expect(parts).toEqual(wordDiff(OLD, NEW));
     expect(parts.filter((p) => p.kind === 'del').map((p) => p.text).join('')).toContain('$500');
     expect(parts.filter((p) => p.kind === 'ins').map((p) => p.text).join('')).toContain('$300');
     expect(state.rules.staged.length).toBeGreaterThan(0);
     expect(state.rules.staged.every((r) => r.cites.every((c) => !c.changed))).toBe(true);
+  });
+
+  it('fix round 1: a later version approved in the editor (staged rules, no live staging row) reads forwards too', async () => {
+    const t = await setup();
+    // v2 drafted with $300 while the published page still says $500 (v1 in force); its draft rules approved in the editor
+    const sentences = splitSentences(EDITED);
+    await t.repo.saveVersion({ id: 'v2', policyId: 'pol1', version: 2, pageVersion: 3, sentences, publishedAt: T0, source: 'fallback' });
+    const cat = { ...CAT, sentences: new Map(sentences.map((x) => [x.id, x])) };
+    const rules = fallbackCandidates(sentences, cat, 'RFS').candidates.map((c, i) => buildRule(c, i + 1, cat, { policyId: 'pol1', version: 2, projectKey: 'RFS', id: `v2-${i + 1}` }).rule!);
+    await t.repo.saveRules(rules, { createdBy: LEAD });
+    const approved = await approveRules({ pageId: PAGE_ID, projectKey: 'RFS', ruleIds: rules.map((r) => r.id) }, CONTEXT, t.deps);
+    expect(approved).toMatchObject({ activatesOnPublish: true });
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect((await t.repo.latestStaging('pol1'))?.status ?? null).not.toBe('staged');
+
+    const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(state.stagedChange).toBe(true);
+    const { q, main, parts } = quotedMain(state);
+    expect(main).toMatchObject({ text: NEW, before: OLD, change: 'staged' });
+    expect(parts).toEqual(wordDiff(OLD, NEW));
+    expect(policyTextTitle(state, q)).toBe('Policy text · staged edit');
+    expect(state.rules.staged.every((r) => r.cites.every((c) => !c.changed))).toBe(true);
+
+    // the page published with other text ($350): the page is the newer text, read as it is
+    await t.publish(OTHER_EDIT);
+    const differs = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(differs.stagedChange).toBeUndefined();
+    const d = quotedMain(differs);
+    expect(d.main).toMatchObject({ before: NEW, diff: 'changed' });
+    expect(d.main.text).toContain('$350');
+    expect(d.main.change).toBeUndefined();
+    expect(policyTextTitle(differs, d.q)).toBe(`Policy text · page edit ${differs.pageVersion}`);
   });
 
   it('an unstaged page draft: $500 struck -> $300 underlined, from the page draft', async () => {
@@ -1183,6 +1216,7 @@ describe('task 16q: the editor quote reads a waiting edit forwards (in force str
     const { main, parts } = quotedMain(state);
     expect(main).toMatchObject({ text: NEW, before: OLD, change: 'draft' });
     expect(parts).toEqual(wordDiff(OLD, NEW));
+    expect(policyTextTitle(state, sentencesWithEdit(state))).toBe('Policy text · page draft');
   });
 
   it('published with the staged text (equal): no diff; published with other text: the page change reads as before', async () => {
@@ -1204,5 +1238,6 @@ describe('task 16q: the editor quote reads a waiting edit forwards (in force str
     const { q, parts } = quotedMain(live);
     expect(parts).toEqual([]);
     expect(q.every((x) => x.diff === 'same' && x.before === undefined && x.change === undefined)).toBe(true);
+    expect(policyTextTitle(live, q)).toBe(`Policy text · page edit ${live.pageVersion}`);
   });
 });

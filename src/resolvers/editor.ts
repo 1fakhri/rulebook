@@ -2,7 +2,7 @@ import { codeForParserReason, needsHumanItem, sentenceRole, shownNeedsHuman, spl
 import { parseSentence } from '../domain/parseFallback';
 import { enforcementOf } from './enforcement';
 import { MAX_RULE_BYTES, type Rule } from '../domain/rules';
-import { PolicyTooLargeError, matchSentences, splitSentences, type Sentence } from '../domain/sentences';
+import { PolicyTooLargeError, matchSentences, sameText, splitSentences, type Sentence } from '../domain/sentences';
 import { NORMATIVE, buildRule, candidateOf, quote, type BuildProblem, type Catalogs as BuildCatalogs } from '../rules/builder';
 import {
   PageTooLongError, PolicyLinkError, RovoInputError, assertLink, draftFromPage, pageIdOf, projectKeyOf, readPage,
@@ -273,13 +273,28 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     ]);
     return { fields, transitions, issueTypes, groups };
   };
-  const [pageDraft, catalogs, latestStaging] = await Promise.all([draftRead(), catalogRead(), deps.repo.latestStaging(policy.id)]);
+  // The text in force, when a later version's rules are staged (for `stagedChange` below).
+  const inForceRead = async (): Promise<Sentence[] | null> => {
+    if (!(staged.length > 0 && activeVersion !== null && activeVersion !== latest)) return null;
+    return asSentences((await deps.repo.getVersion(policy.id, activeVersion))?.sentences ?? []);
+  };
+  const [pageDraft, catalogs, latestStaging, inForce] = await Promise.all([
+    draftRead(), catalogRead(), deps.repo.latestStaging(policy.id), inForceRead(),
+  ]);
   console.log(`policy state: ${Date.now() - startedAt} ms${draftMs ? ` (page draft ${draftMs} ms)` : ''}`);
-  // Task 16q: the latest version is a "Stage change" waiting for the page to be published with its text. The sentence
-  // diff above runs from it to the published page, which for a staged change is the older text: `stagedChange` tells
-  // the UI to read it the other way round (the page, in force, struck; the staged text underlined). A staged rule's
-  // sentence differing from the page is then the change itself, not the page changing under it.
-  const stagedChange = latestStaging?.status === 'staged' && latestStaging.version === latest && latestStaging.publishedDiffers === undefined;
+  // Task 16q: the latest version's rules are staged, waiting for the page to be published with its text (a "Stage
+  // change", or a later version approved in the editor: fix round 1, with no live staging row), and the published page
+  // still holds the text in force. The sentence diff above runs from the staged version to that page, which is then the
+  // OLDER text: `stagedChange` tells the UI to read it the other way round (in force struck, staged underlined). Not
+  // when the page was published with other text (publishedDiffers, or a page that is neither): the page is the newer
+  // text then, and the diff reads as it is. A staged rule's sentence differing from the page is the change itself.
+  const rowDiffers = latestStaging?.status === 'staged' && latestStaging.version === latest && latestStaging.publishedDiffers !== undefined;
+  const stagedChange = staged.length > 0 && !rowDiffers && (
+    inForce
+      ? inForce.length > 0 && sameText(sentences, inForce)
+      // nothing in force to compare with: only a live staging row says the page still waits for the staged text
+      : activeVersion === null && latestStaging?.status === 'staged' && latestStaging.version === latest
+  );
   if (stagedChange) rules.staged = rules.staged.map((r) => ({ ...r, cites: r.cites.map((c) => ({ ...c, changed: false })) }));
 
   return {

@@ -31,5 +31,14 @@ export function sentencesWithEdit(s: Pick<PolicyState, 'sentences' | 'draftSente
   return s.sentences.map((x, i) => (draft[i] !== x.text && x.diff === 'same' ? { ...x, text: draft[i], diff: 'changed', before: x.text, change: 'draft' } : x));
 }
 
+/**
+ * The Policy text column's title (Task 16q fix round 1): says which text the quote shows, "staged edit" or "page draft"
+ * while it marks one of those edits, else the published page's edit number.
+ */
+export function policyTextTitle(s: Pick<PolicyState, 'pageVersion' | 'stagedChange'>, quoted: QuotedSentence[]): string {
+  const shown = s.stagedChange ? 'staged edit' : quoted.some((x) => x.change === 'draft') ? 'page draft' : `page edit ${s.pageVersion}`;
+  return `Policy text · ${shown}`;
+}
+
 /** "Not drafted: write this rule in Rovo or by hand" for a sentence with no rule (UI gate 2 C-m: never "nothing Jira can check"). */
 export const NOT_DRAFTED = 'Not drafted: write this rule in Rovo or by hand';

@@ -33,7 +33,7 @@ import {
   DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
 } from '../prefs';
 import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
-import { sentencesWithEdit, type QuotedSentence } from '../draftDiff';
+import { policyTextTitle, sentencesWithEdit, type QuotedSentence } from '../draftDiff';
 import { useMediaQuery } from '../useMediaQuery';
 import { stagedFlag, stagedMessage } from '../stageCopy';
 import { coverageLead, versionMeta } from '../editorCopy';
@@ -770,7 +770,7 @@ export function Editor({ host }: { host: Host }) {
       <div className="rb-panes">
         {!narrow && (
           <aside className="rb-pane-left" aria-label="Policy text">
-            <h2 className="rb-section-title">Policy text · page edit {s.pageVersion}</h2>
+            <h2 className="rb-section-title">{policyTextTitle(s, quoted)}</h2>
             {sentenceList(quoted, true)}
           </aside>
         )}
@@ -853,7 +853,7 @@ export function Editor({ host }: { host: Host }) {
           {main}
           {narrow && ruleCount === 0 && (
             <section className="rb-stack-100" aria-label="Policy text">
-              <h2 className="rb-section-title">Policy text · page edit {s.pageVersion}</h2>
+              <h2 className="rb-section-title">{policyTextTitle(s, quoted)}</h2>
               {sentenceList(quoted, false)}
             </section>
           )}
