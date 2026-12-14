@@ -9,9 +9,13 @@ import { plural } from '../format';
  *   doesn't hold the top of the rules pane for good.
  * Items are page-sourced strings: rendered as React text only, never as HTML.
  */
-export function NeedsHuman({ items, onEditPage, collapsed }: { items: string[]; onEditPage?: () => void; collapsed: boolean }) {
+export function NeedsHuman({ items, onEditPage, collapsed, coverage }: {
+  items: string[]; onEditPage?: () => void; collapsed: boolean;
+  /** "2 of 8 sentences mapped": the coverage figure leads the collapsed line (taste-4 ruling 3). */
+  coverage?: string;
+}) {
   const [open, setOpen] = useState(false);
-  if (items.length === 0) return null;
+  if (items.length === 0) return collapsed && coverage ? <p className="rb-needs-line">{coverage}</p> : null;
   const count = plural(items.length, 'sentence');
   const list = (
     <ul className="rb-needs-human-list">
@@ -25,6 +29,7 @@ export function NeedsHuman({ items, onEditPage, collapsed }: { items: string[]; 
       <p className="rb-needs-line">
         <span className="rb-needs-dot" aria-hidden="true" />
         <span>
+          {coverage ? `${coverage} · ` : ''}
           {count} {items.length === 1 ? 'needs' : 'need'} a human: Jira can't check {items.length === 1 ? 'it' : 'them'}.{' '}
         </span>
         <button type="button" className="rb-linkish" aria-expanded={false} onClick={() => setOpen(true)}>

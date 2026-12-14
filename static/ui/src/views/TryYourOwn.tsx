@@ -4,7 +4,7 @@ import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message'
 import Select from '@atlaskit/select';
 import TextArea from '@atlaskit/textarea';
 import { router } from '@forge/bridge';
-import { TRY_EXAMPLE, TRY_TIP, plainSentence, policyTitle } from '../../../../src/domain/trySentence';
+import { TRY_EXAMPLE, TRY_TIP, plainSentence } from '../../../../src/domain/trySentence';
 import { api, consentSafe } from '../api';
 import { LoadError } from '../components/LoadError';
 import { NeedsAccess } from '../components/NeedsAccess';
@@ -426,8 +426,8 @@ function RuleResult(props: {
       <div className="rb-card-head">
         <span className="rb-row rb-row--tight">
           <span className="rb-strong">Draft rule</span>
-          {/* the fact the view's subtitle carried, now the status line (taste-1 ruling 2) */}
-          <span className="rb-meta-inline">for {project.name} ({project.key}), read against its own fields, groups and transitions</span>
+          {/* the project is in its picker above, so it isn't repeated here (taste-4 ruling 3) */}
+          <span className="rb-meta-inline">read against the project's own fields, groups and transitions</span>
         </span>
       </div>
       {/* the quote is the sentence as written; words Rulebook adds are an insertion, as the page will carry them (UI gate 2 J-M7) */}
@@ -452,16 +452,10 @@ function RuleResult(props: {
       />
 
       <section className="rb-try-apply rb-stack-150" aria-labelledby={`${spaceLabelId}-title`}>
-        <div className="rb-stack-050">
-          <h2 className="rb-section-title" id={`${spaceLabelId}-title`}>
-            Put it on a policy page
-          </h2>
-          {/* nothing to create in: the message below says so instead (UI gate 2 J-m8) */}
-          {/* the facts as a status line, not an explanation (taste-1 ruling 2) */}
-          {!(spaces.state === 'ready' && spaces.data.spaces.length === 0 && created.state !== 'done') && <p className="rb-meta">
-            New page “{policyTitle(project.name)}” · linked to {project.key} · the rule saved as a draft to approve in the editor
-          </p>}
-        </div>
+        {/* no explanation under the title: "Create policy page" says it (taste-4 ruling 3) */}
+        <h2 className="rb-section-title" id={`${spaceLabelId}-title`}>
+          Put it on a policy page
+        </h2>
 
         {created.state === 'done' ? (
           <div className="rb-stack-150">

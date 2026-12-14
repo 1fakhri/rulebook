@@ -13,10 +13,11 @@ const norm = (s = '') => s.toLowerCase().replace(/\s+/g, ' ').trim().replace(/\.
 
 const KIND: Record<ReplaySentenceView['kind'], string> = { changed: 'Changed', added: 'Added', removed: 'Removed', moved: 'Moved' };
 
-function previewNote(s: ReplaySentenceView): { text: string; tone?: 'warning' | 'subtle' } {
+/** What the preview made of a sentence; none when it was simply previewed (the diff and the results say it: taste-4 ruling 3). */
+function previewNote(s: ReplaySentenceView): { text: string; tone?: 'warning' | 'subtle' } | null {
   switch (s.preview) {
     case 'previewed':
-      return { text: 'Previewed as a rule change', tone: 'subtle' };
+      return null;
     case 'kept':
       return { text: 'Its rules stay as they are' };
     case 'dropped':
@@ -64,8 +65,7 @@ export function sentenceDiffItems(sentences: ReplaySentenceView[], page: Pick<Se
       noChip: n === null,
       struck: s.kind === 'removed' && n !== null,
       text: textOf(s),
-      note: `${KIND[s.kind]} · ${note.text}`,
-      noteTone: note.tone,
+      ...(note ? { note: `${KIND[s.kind]} · ${note.text}`, noteTone: note.tone } : {}),
     };
   });
 }

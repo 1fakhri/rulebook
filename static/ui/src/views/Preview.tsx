@@ -434,9 +434,10 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           <Heading size="medium" as="h1">
             {s.title}
           </Heading>
+          {/* one meta line (taste-4 ruling 3); the diff's heading no longer repeats the version in force */}
           <p className="rb-meta">
-            {activeVersion ? `Compared with v${activeVersion} in force since ${shortDate(s.policy?.activeSince)}` : 'No rules in force yet: compared with no rules'}
-            {s.policy?.projectKey ? ` · Project ${s.policy.projectKey}` : ''}
+            {activeVersion ? `Compared with v${activeVersion}, in force since ${shortDate(s.policy?.activeSince)}` : 'Compared with no rules: none in force yet'}
+            {s.policy?.projectKey ? ` · ${s.policy.projectKey}` : ''}
           </p>
         </div>
       </header>
@@ -487,11 +488,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           ))}
         </div>
       </div>
-      {windowStart && windowEnd && (
-        <p className="rb-meta">
-          {dayText(windowStart)} to {dayText(windowEnd)} · past requests judged as they were when paid
-        </p>
-      )}
+      {/* the dates are on the strip's axis (taste-4 ruling 3) */}
+      {windowStart && windowEnd && <p className="rb-meta">Past requests judged as they were when paid</p>}
     </div>
   );
 
@@ -544,7 +542,7 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
   const diffBlock = start && !errorState && !live && (
     <section className="rb-stack-100" aria-labelledby="rb-diff-title">
       <h2 className="rb-section-title" id="rb-diff-title">
-        {`${diffLabel} against ${activeVersion ? `v${activeVersion} in force` : 'no rules'}`}
+        {diffLabel}
       </h2>
       {start.sentences.length ? (
         <SentenceDiff sentences={start.sentences} page={s.sentences} label={diffLabel} />
@@ -772,7 +770,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
     const failed = result.failed;
     const failedKeys = failed.flatMap((f) => f.keys);
     const openCount = openAffectedOf(result);
-    const passing = groups.unchanged.filter((r) => outcomeOf(r) === 'unchanged').length;
     const tabs: { key: TabKind; title: string; rows: ReplayRowView[] }[] = [
       { key: 'blocked', title: 'Newly blocked', rows: groups.newlyBlocked },
       { key: 'open', title: 'Open requests', rows: groups.openAffected },
@@ -846,9 +843,6 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
             {tabs.map((t) => (
               <TabPanel key={t.key}>
                 <div className="rb-tab-body rb-stack-100">
-                  {t.key === 'unchanged' && t.rows.length > 0 && (
-                    <p className="rb-meta">{`${passing.toLocaleString('en-US')} still ${passing === 1 ? 'passes' : 'pass'} · ${(t.rows.length - passing).toLocaleString('en-US')} already blocked`}</p>
-                  )}
                   <Rows rows={t.rows} host={host} kind={t.key} planField={planField} rules={result.rules ?? []} />
                 </div>
               </TabPanel>

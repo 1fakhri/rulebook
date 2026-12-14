@@ -32,6 +32,7 @@ import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePa
 import { sentencesWithEdit } from '../draftDiff';
 import { useMediaQuery } from '../useMediaQuery';
 import { stagedFlag, stagedMessage } from '../stageCopy';
+import { coverageLead, versionMeta } from '../editorCopy';
 
 // A staged change is watched STAGED_WATCH_MS for its publish (the page event can take a few minutes to arrive). Polls
 // slow down after the first 2 minutes (pollSchedule.ts): they share the browse limiter with page loads.
@@ -71,19 +72,6 @@ const ruleSentenceIds = (rule: RuleView, sentences: SentenceView[]) =>
  * approved · Project RFS". When drafts wait for approval it says when approved rules go live: that fact was the approve
  * bar's caption (taste-1 ruling 2: a caption that is the only place of a fact becomes the status line's text).
  */
-function versionMeta(s: PolicyState, awaitingApproval: boolean): string {
-  const p = s.policy;
-  if (!p) return 'Not turned into rules yet';
-  const parts: string[] = [];
-  if (p.activeVersion) parts.push(`v${p.activeVersion} in force since ${shortDate(p.activeSince)}`);
-  if (p.latestVersion && p.latestVersion !== p.activeVersion) {
-    const live = !awaitingApproval ? '' : p.activeVersion ? ', live on the next page publish once approved' : ', live as soon as approved';
-    parts.push(`v${p.latestVersion} drafted ${shortDate(p.draftedAt)}${live}`);
-  } else if (awaitingApproval) parts.push('more rules go live as soon as approved');
-  if (p.projectKey) parts.push(`Project ${p.projectKey}`);
-  return parts.join(' · ');
-}
-
 export function Editor({ host }: { host: Host }) {
   const pageId = host.pageId;
   const narrow = useMediaQuery('(max-width: 767px)');
@@ -685,13 +673,9 @@ export function Editor({ host }: { host: Host }) {
             {s.title}
           </Heading>
           <div className="rb-row">
-            <p className="rb-meta">{versionMeta(s, editable && drafts.length > 0)}</p>
+            <p className="rb-meta">{versionMeta(s.policy, editable && drafts.length > 0)}</p>
             {s.policy?.source === 'fallback' && <Lozenge>Drafted without Rovo</Lozenge>}
           </div>
-          <p className="rb-meta">
-            {activeVersion && s.coverage.version && s.coverage.version !== activeVersion ? `v${s.coverage.version}: ` : ''}
-            {s.coverage.text}
-          </p>
           {/* a waiting change is said once, by its SectionMessage below (UI gate 2 C-M7); live or won't-go-live shows here */}
           {s.staging && s.staging.state === 'active' && <StagingStatus staging={s.staging} inRulebook />}
         </div>
@@ -719,7 +703,7 @@ export function Editor({ host }: { host: Host }) {
               appearance={stagedNow.publishedDiffers !== undefined || stagedNow.expired ? 'warning' : 'information'}
               title={stagedNow.expired
                 ? `v${stagedNow.version} expired before it went live`
-                : stagedNow.publishedDiffers !== undefined ? `v${stagedNow.version} didn't go live` : stagedMessage(stagedNow, activeVersion).title}
+                : stagedNow.publishedDiffers !== undefined ? `v${stagedNow.version} didn't go live` : stagedMessage(stagedNow).title}
               actions={s.canEdit
                 ? [
                   ...(stagedNow.publishedDiffers !== undefined || stagedNow.expired
@@ -730,11 +714,12 @@ export function Editor({ host }: { host: Host }) {
                 : undefined}
             >
               <p className="rb-p">
+                {/* one short sentence (taste-4 ruling 3): the action says what to do next */}
                 {stagedNow.expired
-                  ? `v${stagedNow.version} was staged more than 14 days ago, so it won't go live on publish${activeVersion ? `; v${activeVersion} stays in force` : ''}. Preview again to stage the current text.`
+                  ? `v${stagedNow.version} was staged more than 14 days ago, so it won't go live on publish.`
                   : stagedNow.publishedDiffers !== undefined
-                  ? `Page edit ${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} won't go live${activeVersion ? ` and v${activeVersion} stays in force` : ''}. Preview again, then stage the text you mean to publish.`
-                  : stagedMessage(stagedNow, activeVersion).body}
+                  ? `Page edit ${stagedNow.publishedDiffers} was published with different text, so v${stagedNow.version} won't go live.`
+                  : stagedMessage(stagedNow).body}
               </p>
             </SectionMessage>
           )}
@@ -775,7 +760,7 @@ export function Editor({ host }: { host: Host }) {
             </SectionMessage>
           )}
           {mode === 'rules' && (
-            <NeedsHuman items={s.needsHuman} collapsed={ruleCount > 0} onEditPage={s.canEdit ? () => void openPage(pageId, true) : undefined} />
+            <NeedsHuman items={s.needsHuman} collapsed={ruleCount > 0} coverage={ruleCount > 0 ? coverageLead(s.coverage, activeVersion) : undefined} onEditPage={s.canEdit ? () => void openPage(pageId, true) : undefined} />
           )}
           {main}
           {narrow && ruleCount === 0 && (

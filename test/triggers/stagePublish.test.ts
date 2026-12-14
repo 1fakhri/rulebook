@@ -457,7 +457,7 @@ describe('UI gate 2 C-B1a: one source for "open requests affected" and the targe
     const flag = stagedFlag(result);
     // 3. The editor's staged message and the byline's line, from the state after staging.
     const staged = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
-    const message = stagedMessage(staged, before.policy!.activeVersion);
+    const message = stagedMessage(staged);
     const byline = stagingText(staged);
     // 4. Publish the previewed text; the flagging runs; the active line.
     await t.publish(EDITED);

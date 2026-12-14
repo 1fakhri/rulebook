@@ -31,15 +31,10 @@ export function stagedFlag(r: StageResult) {
   };
 }
 
-/** The editor's staged SectionMessage (a change waiting for publish). */
-export function stagedMessage(s: StagingView, activeVersion: number | null) {
+/** The editor's staged SectionMessage (a change waiting for publish): one short sentence (taste-4 ruling 3). */
+export function stagedMessage(s: StagingView) {
   return {
     title: `v${s.version} is staged`,
-    body:
-      `It goes live when the page is published with the text you previewed${activeVersion ? `; until then v${activeVersion} stays in force` : ''}.` +
-      (s.openAffected ? ` Rulebook then comments on the ${plural(s.openAffected, 'open request')} the preview flagged.` : '') +
-      (s.notPreviewed
-        ? ` ${plural(s.notPreviewed, 'sentence')} ${s.notPreviewed === 1 ? "wasn't" : "weren't"} previewed; ${s.notPreviewed === 1 ? 'it is' : 'they are'} under Needs a human.`
-        : ''),
+    body: `It goes live when the page is published with the previewed text${s.openAffected ? `, and Rulebook comments on the ${plural(s.openAffected, 'open request')} it flags` : ''}.`,
   };
 }
