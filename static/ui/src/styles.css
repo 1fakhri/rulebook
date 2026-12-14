@@ -1109,7 +1109,7 @@ button.rb-pq-chip:hover {
   font-weight: var(--ds-font-weight-semibold);
 }
 /* Amounts and numbers in prose: the body font, medium weight, tabular figures; never monospace (taste-1 ruling 6).
-   font.code stays only on the editor's token dropdowns (.rb-tok-pill--num). */
+   The editor's token values read the same way, bold (taste-3 ruling 6). */
 .rb-rs-token--num {
   font-weight: var(--ds-font-weight-medium);
   font-variant-numeric: tabular-nums;
@@ -1145,67 +1145,89 @@ button.rb-pq-chip:hover {
   outline-offset: 2px;
 }
 
-/* Editable words: auto-width pills that are the words themselves */
+/* Editable words (taste-3 ruling 6): at rest a value reads as bold inline text, the word itself. The dropdown
+   affordance (a neutral box and the chevron) shows on hover, on keyboard focus and while open. The box is a spread
+   shadow, so it never moves a word; only the chevron takes room while it shows. */
 .rb-tok {
   position: relative;
   display: inline-block;
   white-space: nowrap;
 }
 .rb-tok-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-025);
   max-width: 100%;
   font: inherit;
   line-height: 1.5rem;
-  font-weight: var(--ds-font-weight-semibold);
+  font-weight: var(--ds-font-weight-bold);
   color: var(--ds-text);
-  background: var(--ds-background-neutral);
+  background: transparent;
   border: 0;
   border-radius: var(--ds-radius-small);
-  padding: 0 var(--ds-space-025) 0 var(--ds-space-075);
+  padding: 0;
   cursor: pointer;
   vertical-align: baseline;
 }
+.rb-tok-pill:hover,
+.rb-tok-pill:focus-visible,
+.rb-tok-pill[aria-expanded='true'] {
+  z-index: 1;
+  background: var(--ds-background-neutral);
+  box-shadow: 0 0 0 var(--ds-space-025) var(--ds-background-neutral);
+}
 .rb-tok-pill:hover {
   background: var(--ds-background-neutral-hovered);
+  box-shadow: 0 0 0 var(--ds-space-025) var(--ds-background-neutral-hovered);
 }
 .rb-tok-pill:active {
   background: var(--ds-background-neutral-pressed);
+  box-shadow: 0 0 0 var(--ds-space-025) var(--ds-background-neutral-pressed);
 }
 .rb-tok-pill[aria-expanded='true'] {
   background: var(--ds-background-selected);
+  box-shadow: 0 0 0 var(--ds-space-025) var(--ds-background-selected);
   color: var(--ds-text-selected);
 }
 .rb-tok-pill:focus-visible {
   outline: 2px solid var(--ds-border-focused);
-  outline-offset: 1px;
+  outline-offset: 3px;
 }
+/* an invalid value stays marked at rest: the error must never hide */
 .rb-tok-pill.is-invalid {
-  background: var(--ds-background-danger);
+  color: var(--ds-text-danger);
   box-shadow: inset 0 -2px 0 var(--ds-border-danger);
+}
+.rb-tok-pill.is-invalid:hover,
+.rb-tok-pill.is-invalid:focus-visible {
+  background: var(--ds-background-danger);
+  box-shadow: 0 0 0 var(--ds-space-025) var(--ds-background-danger), inset 0 -2px 0 var(--ds-border-danger);
 }
 .rb-tok-pill:disabled {
   cursor: not-allowed;
   color: var(--ds-text-disabled);
+  background: transparent;
+  box-shadow: none;
 }
+/* numbers: the body font with tabular figures, like amounts in prose (taste-1 ruling 6) */
 .rb-tok-pill--num .rb-tok-text {
-  font-family: var(--ds-font-family-code);
-  font-size: 0.9375em;
+  font-variant-numeric: tabular-nums;
 }
 .rb-tok-text {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The chevron is the affordance: quiet at rest, full on hover and focus */
+/* The chevron: hidden at rest, in the box beside the word when the affordance shows (it never covers the next word) */
 .rb-tok-chev {
-  display: inline-flex;
-  color: var(--ds-icon-subtlest);
+  display: none;
+  align-items: center;
+  margin-left: var(--ds-space-025);
+  color: var(--ds-icon);
 }
 .rb-tok-pill:hover .rb-tok-chev,
 .rb-tok-pill:focus-visible .rb-tok-chev,
 .rb-tok-pill[aria-expanded='true'] .rb-tok-chev {
-  color: var(--ds-icon);
+  display: inline-flex;
 }
 
 .rb-pop {
