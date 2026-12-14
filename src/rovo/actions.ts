@@ -147,15 +147,28 @@ function contextPageId(input: Input): string | undefined {
 }
 
 /**
- * The page a drafting action works on (task 16p bug 4, review ruling): the page the chat is open on wins. A page id
- * that differs from it (say, one an agent took from a crafted page title) is refused before anything is read; with no
- * page id given, the chat's page is used. Without a page context, the given id, as before.
+ * The page a drafting action works on (task 16p bug 4, review ruling): the page id is always required (as before), and
+ * one that differs from the page the chat is open on (say, one an agent took from a crafted page title) is refused
+ * before anything is read. Without a page context, the given id, as before.
  */
 export function draftingPageIdOf(input: Input): string {
+  const pageId = pageIdOf(input);
   const ctx = contextPageId(input);
-  const given = text(input?.pageId);
-  if (ctx && given && given !== ctx) throw new RovoInputError(PAGE_CONTEXT_MISMATCH);
-  return ctx && !given ? ctx : pageIdOf(input);
+  if (ctx && pageId !== ctx) throw new RovoInputError(PAGE_CONTEXT_MISMATCH);
+  return pageId;
+}
+
+const KNOWN_RESOURCE_TYPES = new Set(['page', 'blogpost', 'space', 'global', 'whiteboard', 'database', 'folder']);
+/**
+ * The shape of the platform's page context, no values (review fix S3): whether contentId and resourceType are there,
+ * and resourceType only when it is a known value. Logged once per container, to confirm the field names live.
+ */
+export function contextShape(payloadContext: unknown): string {
+  const c = (payloadContext as { confluence?: Record<string, unknown> | null } | null | undefined)?.confluence;
+  if (!c || typeof c !== 'object') return 'confluence=false';
+  const rt = c.resourceType;
+  const type = rt === undefined ? 'absent' : typeof rt === 'string' && KNOWN_RESOURCE_TYPES.has(rt) ? rt : 'other';
+  return `confluence=true contentId=${c.contentId !== undefined && c.contentId !== null} resourceType=${type}`;
 }
 export function projectKeyOf(input: Input): string {
   const key = text(input?.projectKey).toUpperCase();
@@ -869,7 +882,7 @@ export function rovoAction<T>(
       // Key names only (no values): confirms where the platform puts the invoking user.
       console.log(
         `rovo action context keys=[${Object.keys(c ?? {}).join(',')}] principal=${Boolean(c?.principal?.accountId)} ` +
-        `payload.context keys=[${Object.keys(p.context ?? {}).join(',')}]`,
+        `payload.context keys=[${Object.keys(p.context ?? {}).join(',')}] ${contextShape(p.context)}`,
       );
     }
     // Where the call came from, for the logs only (Task 16j): a Rovo chat call carries the agent's id; an MCP call is

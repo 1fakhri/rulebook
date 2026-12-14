@@ -139,16 +139,16 @@ export async function setEditorView(pageId: string, viewName?: string): Promise<
 export const ROVO_TITLE_MAX = 80;
 
 /**
- * A page title as the Rovo prompt quotes it (task 16p bug 4, review ruling): page text, so nothing in it may pass for a
- * machine value. One line; no quotes, parentheses, brackets or braces; "page" or "project" followed by a number or a key
- * removed; at most ROVO_TITLE_MAX code points.
+ * A page title as the Rovo prompt quotes it (task 16p bug 4, review fix S1): page text, so nothing in it may pass for a
+ * machine value or close the quote. NFKC first (fullwidth forms become plain), format and default-ignorable
+ * characters removed (zero-width, bidi controls, soft hyphen), then only letters, digits, spaces and & , . : / - kept;
+ * one line, at most ROVO_TITLE_MAX code points. Words are never removed: the ids lead the prompt in a fixed form.
  */
 export function rovoTitle(title?: string): string {
   const cleaned = (title ?? '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f\s]+/g, ' ')
-    .replace(/["'“”‘’«»`()[\]{}<>]/g, ' ')
-    .replace(/\b(?:page|project)\b\W*[A-Za-z0-9_-]*/gi, ' ')
+    .normalize('NFKC')
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+    .replace(/[^\p{L}\p{N} &,.:/-]+/gu, ' ')
     .replace(/ {2,}/g, ' ')
     .trim();
   const cps = [...cleaned];

@@ -9,7 +9,7 @@ import type { JiraIssue } from '../../src/platform/jira';
 import type { JsmApprovals } from '../../src/platform/jsm';
 import {
   CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, hiddenReason, MAX_NEEDS_HUMAN, POLICY_QUOTE_NOTE, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
-  PAGE_CONTEXT_MISMATCH, checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
+  PAGE_CONTEXT_MISMATCH, checkPolicy, contextShape, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
 } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
 import { LIMITS, LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/limits';
@@ -780,10 +780,18 @@ describe('task 16p bug 4 (review ruling): the page the chat is open on wins over
     expect(authzCalls).toEqual([]);
   });
 
-  it('the same page reads as before; with no page id given, the chat\'s page is used', async () => {
+  it('the same page reads as before; a page id is always required, page context or not (review minor 4)', async () => {
     const { deps } = setup();
     expect(await readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY', ...onPage(PAGE_ID) }, CONTEXT, deps)).toMatchObject({ pageId: PAGE_ID });
-    expect(await readPolicyPage({ projectKey: 'PAY', ...onPage(PAGE_ID) }, CONTEXT, deps)).toMatchObject({ pageId: PAGE_ID });
+    await expect(readPolicyPage({ projectKey: 'PAY', ...onPage(PAGE_ID) }, CONTEXT, deps)).rejects.toThrow(RovoInputError);
+  });
+
+  it('review fix S3: the logged context shape carries no values, and resourceType only when known', () => {
+    expect(contextShape(undefined)).toBe('confluence=false');
+    expect(contextShape({ confluence: { contentId: '8585510', resourceType: 'page', url: 'https://x' } })).toBe('confluence=true contentId=true resourceType=page');
+    expect(contextShape({ confluence: { resourceType: 'secret-value-8585510' } })).toBe('confluence=true contentId=false resourceType=other');
+    expect(contextShape({ confluence: {} })).toBe('confluence=true contentId=false resourceType=absent');
+    expect(contextShape({ confluence: { contentId: '8585510', resourceType: 'page' } })).not.toContain('8585510');
   });
 
   it('no page context (a global page, another resource type, a malformed id): the given page id stands', async () => {

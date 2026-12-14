@@ -376,7 +376,8 @@ export function Editor({ host }: { host: Host }) {
     if (!chosenProject) return;
     setBusy('rovo');
     setActionError(null);
-    const opened = await openRovo(pageId, chosenProject, s.title);
+    // no title from here (review fix S2): the editor is a global page, so Rovo has no page context to check it against
+    const opened = await openRovo(pageId, chosenProject);
     setBusy(null);
     if (opened === 'opened') {
       const fromVersion = s.policy?.latestVersion ?? 0;
