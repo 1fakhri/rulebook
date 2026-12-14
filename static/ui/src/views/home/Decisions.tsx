@@ -5,16 +5,16 @@ import Select from '@atlaskit/select';
 import { api, consentSafe, type DecisionFilterInput } from '../../api';
 import { LoadError } from '../../components/LoadError';
 import { RuleSentence } from '../../components/RuleSentence';
-import { RESULT_CATEGORIES, decisionRules, resultCounts, shortDate, type DecisionRule } from '../../format';
-import { SkeletonLine } from '../../components/Skeleton';
+import { RESULT_CATEGORIES, decisionRules, type DecisionRule } from '../../format';
+import { StatRow, StatRowSkeleton } from '../../components/StatRow';
+import { decisionStats, type Range } from '../../homeStats';
 import type { DecisionResultView, DecisionView, PolicyRow } from '../../types';
 import { TableSkeleton } from './TableSkeleton';
 import { DecisionTable } from '../../components/DecisionTable';
 
 type Option<T extends string> = { label: string; value: T };
-type Range = 'any' | '1d' | '7d' | '30d' | '90d';
 
-/** The filter's categories are the lozenges' and the headline's (UI gate 2 J-M10). */
+/** The filter's categories are the lozenges' and the summary's (UI gate 2 J-M10). */
 const RESULT_OPTIONS: Option<DecisionResultView | 'all'>[] = [
   { label: 'All results', value: 'all' },
   ...RESULT_CATEGORIES.map((c) => ({ label: c.label, value: c.result })),
@@ -72,34 +72,6 @@ function RuleLines({ rules, focused }: { rules: DecisionRule[]; focused: string 
       ))}
     </ul>
     </section>
-  );
-}
-
-/** The headline's period: the date filter's words when one is set, else "since <oldest loaded>" (UI gate 2 J-m3). */
-const RANGE_WORDS: Record<Exclude<Range, 'any'>, string> = { '1d': 'in the last 24 hours', '7d': 'in the last 7 days', '30d': 'in the last 30 days', '90d': 'in the last 90 days' };
-
-/**
- * "Newest 12 decisions you can view, since Dec 11: 3 blocked · 8 passed · 1 refused, not checked." Each count keeps its
- * words together and the lines are balanced, so no category is left alone on the last line (taste-3 ruling 7).
- */
-function Headline({ rows, more, range }: { rows: DecisionView[]; more: boolean; range: Range }) {
-  const period = range !== 'any' ? `, ${RANGE_WORDS[range]}` : rows.length ? `, since ${shortDate(rows[rows.length - 1].at)}` : '';
-  const counts = resultCounts(rows.map((d) => d.result));
-  return (
-    <p className="rb-headline rb-headline--balanced">
-      {more ? 'Newest ' : ''}
-      <strong className="rb-figure">{rows.length}</strong> {rows.length === 1 ? 'decision' : 'decisions'} you can view
-      {period}:{' '}
-      {counts.map((c, i) => (
-        <span key={c.result}>
-          {i > 0 ? ' · ' : ''}
-          <span className="rb-nowrap">
-            <strong className="rb-figure">{c.count}</strong> {c.word}
-          </span>
-        </span>
-      ))}
-      .
-    </p>
   );
 }
 
@@ -190,13 +162,11 @@ export function Decisions({ policies, preset, onConsent, onOpenPolicies }: {
 
   return (
     <div className="rb-stack-200">
-      {/* the headline row stays in place while loading and when a filter finds nothing, so the filters don't jump */}
+      {/* the summary row stays in place while loading and when a filter finds nothing, so the filters don't jump */}
       {error || none ? null : rows === null ? (
-        <div className="rb-headline-skel" aria-hidden="true">
-          <SkeletonLine width={420} height={14} subtle />
-        </div>
+        <StatRowSkeleton items={3} />
       ) : (
-        <Headline rows={rows} more={!!cursor} range={filter.range} />
+        <StatRow stats={decisionStats(rows, !!cursor, filter.range)} label="Decisions summary" />
       )}
       <div className="rb-filters" role="group" aria-label="Filter decisions">
         <div className="rb-filter">

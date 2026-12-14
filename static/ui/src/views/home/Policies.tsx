@@ -20,6 +20,9 @@ import type { DecisionView, PolicyList, PolicyRow, PolicyRules, SampleStatusResu
 import { router } from '@forge/bridge';
 import { sampleNames } from '../../sampleCopy';
 import { PageGlyph } from '../../components/NativeObjects';
+import { StatRow } from '../../components/StatRow';
+import { policyStats } from '../../homeStats';
+
 
 type RulesState = { loading: true } | { error: string } | { data: PolicyRules };
 
@@ -176,14 +179,8 @@ export function Policies({ host, list, sample, onSeeNotChecked, onSeeDecisions, 
   const decided = list.policies.reduce((n, p) => n + p.decisions30d, 0);
   return (
     <div className="rb-stack-200">
-      <div className="rb-spread rb-spread--wrap">
-        <p className="rb-headline">
-          <strong className="rb-figure">{inForce}</strong> of <strong className="rb-figure">{list.policies.length}</strong>{' '}
-          {list.policies.length === 1 ? 'policy is' : 'policies are'} in force with{' '}
-          <strong className="rb-figure">{rulesInForce}</strong> {rulesInForce === 1 ? 'rule' : 'rules'}, and{' '}
-          <strong className="rb-figure">{decided.toLocaleString('en-US')}</strong> {decided === 1 ? 'decision' : 'decisions'} across the site in the
-          last 30 days.
-        </p>
+      <div className="rb-spread rb-spread--wrap rb-spread--stats">
+        <StatRow stats={policyStats(list.policies.length, inForce, rulesInForce, decided)} label="Policies summary" />
         <AddPolicy />
       </div>
       {list.notChecked30d > 0 && (

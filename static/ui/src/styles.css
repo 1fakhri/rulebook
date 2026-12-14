@@ -662,13 +662,16 @@ span.rb-stack-075 {
   gap: var(--ds-space-200);
   padding: var(--ds-space-100) 0 var(--ds-space-300);
 }
-.rb-example-headline {
-  font: var(--ds-font-heading-small);
+/* the first run's focal point: the preview's own headline treatment (taste-5 ruling 2) */
+.rb-headline.rb-example-headline {
+  font: var(--ds-font-heading-medium);
   font-weight: var(--ds-font-weight-regular);
-  max-width: 60ch;
+  max-width: 72ch;
+  text-wrap: pretty;
 }
 .rb-example-headline .rb-figure {
-  font-weight: var(--ds-font-weight-bold);
+  font: var(--ds-font-heading-large);
+  font-variant-numeric: tabular-nums;
 }
 .rb-steps {
   margin: 0;
@@ -1396,6 +1399,47 @@ button.rb-pq-chip:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* Summary figures as an inline stat row (taste-5 ruling 2): a number in font.heading.medium over a font.body.small
+   label, set apart by spacing only. No cards, borders or backgrounds */
+.rb-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--ds-space-500);
+  row-gap: var(--ds-space-200);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rb-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-025);
+  min-width: 0;
+}
+.rb-stat-value {
+  font: var(--ds-font-heading-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text);
+}
+.rb-stat-label {
+  font: var(--ds-font-body-small);
+  color: var(--ds-text-subtle);
+  max-width: 46ch;
+}
+.rb-stat--skel {
+  gap: var(--ds-space-100);
+  padding-top: var(--ds-space-050);
+}
+.rb-spread--stats {
+  align-items: flex-start;
+}
+@media (max-width: 599px) {
+  .rb-stats {
+    column-gap: var(--ds-space-300);
+  }
+}
+
 /* Needs a human, collapsed to one line once drafts exist */
 /* one line of running text (it wraps as text at 390, the dot and "Show it" staying with their words) */
 .rb-needs-line {
@@ -1539,12 +1583,15 @@ button.rb-pq-chip:hover {
 }
 .rb-preview-headline {
   max-width: 72ch;
+  text-wrap: pretty;
   /* the wow sentence: font.heading.medium, inline, figures bold (UI gate 2 C-B2) */
   font: var(--ds-font-heading-medium);
   font-weight: var(--ds-font-weight-regular);
 }
+/* taste-5 ruling 2: the sentence stays (the wow moment); its numbers are font.heading.large, so the eye lands on them */
 .rb-preview-headline .rb-figure {
-  font-weight: var(--ds-font-weight-bold);
+  font: var(--ds-font-heading-large);
+  font-variant-numeric: tabular-nums;
 }
 /* The rule and the reason the rows share, said once above the table */
 .rb-tab-lead {
@@ -2240,11 +2287,6 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-cite-line .rb-pq-chip {
   margin-top: 0;
 }
-.rb-headline-skel {
-  min-height: 24px;
-  display: flex;
-  align-items: center;
-}
 /* 390: a compact three-line row: key, result and chip; the reason; who and when */
 @media (max-width: 599px) {
   .rb-table.rb-dec-table tbody tr {
@@ -2605,11 +2647,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
   color: var(--ds-text-subtlest);
 }
 
-/* ---- Decisions (taste-3 ruling 7): a balanced summary (no orphaned category) and the rules under their own heading */
-.rb-headline--balanced {
-  max-width: 120ch;
-  text-wrap: balance;
-}
+/* ---- Decisions (taste-3 ruling 7): the rules under their own heading */
 .rb-dec-rules-block {
   margin-bottom: var(--ds-space-100);
 }
