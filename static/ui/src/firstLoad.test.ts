@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  FIRST_LOAD_BACKOFF_MS, STORE_WARMING, WARMING_BODY, WARMING_TITLE, abortableWait, firstLoadError, firstLoadWithBackoff, retriesFirstLoad,
+  FIRST_LOAD_BACKOFF_MS, FirstLoadLatch, STORE_WARMING, WARMING_BODY, WARMING_TITLE, abortableWait, firstLoadError, firstLoadWithBackoff, retriesFirstLoad,
   retryKindOf, retryKindOfAll, type RetryKind,
 } from './firstLoad';
 import { NEEDS_ACCESS_COPY } from './consent';
@@ -159,8 +159,35 @@ describe('what is worth retrying', () => {
     expect(firstLoadError([ok('a'), fail(PERMISSION)])).toBe(PERMISSION);
   });
 
-  it('when the minute is up and the store still isn\'t ready, the error says so calmly and offers Try again', () => {
+  it('STORE_WARMING outside a first load (an action, or after the minute) shows the ordinary try-again copy (fix round 1, minor 3)', () => {
     const c = errorCopy(STORE_WARMING_MESSAGE, 'your policies', 'Confluence');
-    expect(c).toEqual({ title: "Your policies didn't load", body: 'Rulebook is still being set up on this site. Try again in a moment.', retry: true });
+    expect(c).toEqual({ title: "Your policies didn't load", body: "Confluence didn't answer in time. Try again in a moment.", retry: true });
+    expect(STORE_WARMING_MESSAGE).not.toMatch(/setting up/i);
+  });
+});
+
+describe('the first-load latch (fix round 1, minor 1)', () => {
+  it('says "first" once; a settled first load stays used', () => {
+    const l = new FirstLoadLatch();
+    expect(l.take()).toBe(true);
+    l.settle();
+    l.release(); // the effect cleanup after a settled load changes nothing
+    expect(l.take()).toBe(false);
+  });
+
+  it('an unmount mid-wait gives the latch back synchronously, in the cleanup: the remount\'s load is the first again', () => {
+    const l = new FirstLoadLatch();
+    expect(l.take()).toBe(true); // the first load starts, and waits
+    l.release(); // cleanup, before the aborted load has resumed
+    expect(l.take()).toBe(true); // the remount's load
+  });
+
+  it('Try again after a settled first load, and its own cleanup, never becomes a first load', () => {
+    const l = new FirstLoadLatch();
+    l.take();
+    l.settle();
+    expect(l.take()).toBe(false); // Try again
+    l.release();
+    expect(l.take()).toBe(false);
   });
 });

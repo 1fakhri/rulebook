@@ -37,8 +37,8 @@ import { request } from './platform/http';
 import { sampleResolver, sampleStart, sampleStatus, sampleStep, type SampleDeps } from './sample/setup';
 import { assertCanEditPage, assertCanViewIssue, assertProjectAdmin, assertSiteAdmin, callerFrom, isSiteAdmin } from './security/authz';
 import { guarded } from './security/limits';
-import { SqlRepo, ensureSchema, storeEverReady } from './store/sqlRepo';
-import { isStoreWarming, sqlErrorTag } from './store/warming';
+import { SqlRepo, ensureSchema, storeWarming } from './store/sqlRepo';
+import { sqlErrorTag } from './store/warming';
 import { validateTransition, type ValidatorPayload, type ValidatorResult } from './validator/governedTransition';
 
 const resolver = new Resolver();
@@ -96,7 +96,7 @@ export const validate = async (payload: ValidatorPayload): Promise<ValidatorResu
 const rovoDeps = (): RovoDeps => ({
   repo: new SqlRepo(),
   prepare: ensureSchema,
-  storeReady: storeEverReady,
+  storeWarming,
   guarded,
   assertCanEditPage,
   assertProjectAdmin,
@@ -190,7 +190,7 @@ resolver.define('listCreatableSpaces', editorResolver(listCreatableSpaces, tryDe
 resolver.define('createPolicyFromSentence', editorResolver(createPolicyFromSentence, tryDeps));
 
 /** The impact preview's one-question feedback prompt (src/resolvers/feedback.ts): once per user, limited. */
-const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, storeReady: storeEverReady, guarded, now: () => new Date() });
+const feedbackDeps = (): FeedbackDeps => ({ repo: new SqlRepo(), prepare: ensureSchema, storeWarming, guarded, now: () => new Date() });
 resolver.define('feedbackPrompt', feedbackResolver(feedbackPrompt, feedbackDeps));
 resolver.define('saveFeedback', feedbackResolver(saveFeedback, feedbackDeps));
 
@@ -216,7 +216,7 @@ resolver.define('listDecisions', homeResolver(listDecisions, homeDeps));
 const sampleDeps = (): SampleDeps => ({
   repo: new SqlRepo(),
   prepare: ensureSchema,
-  storeReady: storeEverReady,
+  storeWarming,
   guarded,
   assertSiteAdmin,
   call: request,
@@ -327,7 +327,7 @@ export const appLifecycle = async (_event?: unknown): Promise<void> => {
   } catch (e) {
     // Right after install the database itself may still be provisioning (Task 16n): not an error, the resolvers'
     // own setup finishes it once the store answers.
-    if (isStoreWarming(e, storeEverReady())) console.info(`lifecycle: store not ready yet (${sqlErrorTag(e)}); the first page load sets the schema up`);
+    if (storeWarming(e)) console.info(`lifecycle: store not ready yet (${sqlErrorTag(e)}); the first page load sets the schema up`);
     else console.error(`lifecycle schema setup failed (${e instanceof Error ? e.name : 'UnknownError'})`);
   }
 };

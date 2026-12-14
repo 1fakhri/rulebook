@@ -4,7 +4,7 @@ import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
 import { ProductHeader } from '../components/Brand';
 import { LoadError } from '../components/LoadError';
-import { firstLoadWithBackoff, retryKindOfAll } from '../firstLoad';
+import { FirstLoadLatch, firstLoadWithBackoff, retryKindOfAll } from '../firstLoad';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { SkeletonLine } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
@@ -75,34 +75,35 @@ export function Home({ host }: { host: Host }) {
    * Only the page's first load retries by itself, with backoff for about a minute (firstLoad.ts): right after install
    * the database may still be provisioning (Task 16n). "Try again" never retries by itself.
    */
-  const firstLoad = useRef(true);
+  const [latch] = useState(() => new FirstLoadLatch());
   const load = useCallback(async (signal?: AbortSignal) => {
     setError(null);
     setNeedsAccess(false);
     setList(null);
     setWarming(false);
     const both = () => Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
-    const first = firstLoad.current;
-    firstLoad.current = false;
+    const first = latch.take();
     // retried when either call says the store is being set up or failed with the generic error (Task 16g, 16n)
     const [policies, status] = first
       ? await firstLoadWithBackoff(both, retryKindOfAll, { signal, onWaiting: (kind) => setWarming(kind === 'warming') })
       : await both();
-    if (signal?.aborted) {
-      if (first) firstLoad.current = true; // unmounted mid-wait: the next mount's load is still the first
-      return;
-    }
+    // unmounted mid-wait: the cleanup already gave the latch back
+    if (signal?.aborted) return;
+    if (first) latch.settle();
     setWarming(false);
     if (status.ok) setSample(status.data);
     if (policies.ok) setList(policies.data);
     else setError(policies.error);
-  }, [safe, focusRuleId]);
+  }, [safe, focusRuleId, latch]);
 
   useEffect(() => {
     const stop = new AbortController();
     void load(stop.signal);
-    return () => stop.abort();
-  }, [load]);
+    return () => {
+      stop.abort();
+      latch.release(); // synchronously: a remount's load is the first again (fix round 1, minor 1)
+    };
+  }, [load, latch]);
 
   const current = NAV.find((n) => n.id === view)!;
   // First run only on an empty site: no policy at all (viewable or not) and no sample. Otherwise the nav stays, so a

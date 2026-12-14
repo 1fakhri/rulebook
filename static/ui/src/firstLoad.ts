@@ -93,3 +93,32 @@ export async function firstLoadWithBackoff<T>(load: () => Promise<T>, kindOf: (r
   }
   return answer;
 }
+
+/**
+ * A view's "is this its first load?" latch (fix round 1, minor 1). `take()` says yes once. An effect cleanup calls
+ * `release()`: when the first load hasn't settled yet (the view unmounted mid-wait, or the effect re-ran), the latch is
+ * given back at once, synchronously, so the next mount's load is the first again and gets the backoff. The load calls
+ * `settle()` when it finished without being aborted.
+ */
+export class FirstLoadLatch {
+  private used = false;
+  private pending = false;
+
+  take(): boolean {
+    if (this.used) return false;
+    this.used = true;
+    this.pending = true;
+    return true;
+  }
+
+  settle(): void {
+    this.pending = false;
+  }
+
+  release(): void {
+    if (!this.pending) return;
+    this.pending = false;
+    this.used = false;
+  }
+}
+

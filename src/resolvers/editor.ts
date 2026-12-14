@@ -560,7 +560,7 @@ export function editorResolver<T, D extends EditorDeps = EditorDeps>(
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
       if (e instanceof StoreError && e.code === 'RULE_CAP') return { ok: false, error: e.message };
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
-      const warming = storeWarmingRefusal(e, deps?.storeReady, 'editor resolver');
+      const warming = storeWarmingRefusal(e, deps?.storeWarming, 'editor resolver');
       if (warming) return warming;
       console.error(`editor resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: EDITOR_GENERIC };

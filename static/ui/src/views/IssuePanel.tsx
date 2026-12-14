@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
 import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
@@ -15,7 +15,7 @@ import { QuoteToRule } from '../components/QuoteToRule';
 import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
-import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
+import { FirstLoadLatch, firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural, policyCiteLabel } from '../format';
 import { openConfluencePage, type Host } from '../host';
 import { PageGlyph, PersonAvatar } from '../components/NativeObjects';
@@ -248,7 +248,7 @@ export function IssuePanel({ host }: { host: Host }) {
   /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
   const [warming, setWarming] = useState(false);
   /** Only the panel's first load retries by itself, with backoff for about a minute (firstLoad.ts); "Try again" doesn't. */
-  const firstLoad = useRef(true);
+  const [latch] = useState(() => new FirstLoadLatch());
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!issueKey) return;
     setError(null);
@@ -256,23 +256,24 @@ export function IssuePanel({ host }: { host: Host }) {
     setData(null);
     setWarming(false);
     const once = () => safe(api.getIssueGovernance(issueKey));
-    const first = firstLoad.current;
-    firstLoad.current = false;
+    const first = latch.take();
     const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
-    if (signal?.aborted) {
-      if (first) firstLoad.current = true;
-      return;
-    }
+    // unmounted mid-wait: the cleanup already gave the latch back
+    if (signal?.aborted) return;
+    if (first) latch.settle();
     setWarming(false);
     if (res.ok) setData(res.data);
     else setError(res.error);
-  }, [issueKey, safe]);
+  }, [issueKey, safe, latch]);
 
   useEffect(() => {
     const stop = new AbortController();
     void load(stop.signal);
-    return () => stop.abort();
-  }, [load]);
+    return () => {
+      stop.abort();
+      latch.release(); // synchronously: a remount's load is the first again (fix round 1, minor 1)
+    };
+  }, [load, latch]);
 
   if (!issueKey) {
     return (

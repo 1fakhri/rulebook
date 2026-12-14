@@ -27,11 +27,14 @@ function installationOf(): string {
   }
 }
 
-/**
- * Whether the schema has been ready at least once for this installation (in this container). Until it has, a
- * ForgeSQLError means the brand-new database is still being provisioned (src/store/warming.ts, Task 16n).
- */
+/** Whether the schema has been ready at least once for this installation (in this container; Task 16n). */
 export const storeEverReady = (): boolean => ensureSchema.everReady();
+
+/**
+ * Whether `e` means this installation's brand-new database is still being provisioned: a provisioning-type failure,
+ * before the schema was ever ready, within 90 s of the first such failure (SchemaSetup.warming, src/store/warming.ts).
+ */
+export const storeWarming = (e: unknown): boolean => ensureSchema.warming(e);
 
 type Row = Record<string, any>;
 

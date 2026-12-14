@@ -18,8 +18,8 @@ import type { FeedbackPromptView, FeedbackSavedView } from './feedbackTypes';
 export type FeedbackDeps = {
   repo: Repo;
   prepare?: () => Promise<void>;
-  /** Whether the schema has been ready for this installation (storeEverReady in production; src/store/warming.ts). */
-  storeReady?: () => boolean;
+  /** Whether a failure means the brand-new database is still provisioning (storeWarming in production; src/store/warming.ts). */
+  storeWarming?: (e: unknown) => boolean;
   guarded<T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>): Promise<GuardResult<T>>;
   now(): Date;
 };
@@ -86,7 +86,7 @@ export function feedbackResolver<T>(
     } catch (e) {
       if (isConsentError(e)) throw e;
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
-      const warming = storeWarmingRefusal(e, deps?.storeReady, 'feedback resolver');
+      const warming = storeWarmingRefusal(e, deps?.storeWarming, 'feedback resolver');
       if (warming) return warming;
       console.error(`feedback resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: FEEDBACK_GENERIC };

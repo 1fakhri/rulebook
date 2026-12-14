@@ -720,7 +720,7 @@ export function homeResolver<T>(
       if (isConsentError(e)) throw e;
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
-      const warming = storeWarmingRefusal(e, deps?.storeReady, 'home resolver');
+      const warming = storeWarmingRefusal(e, deps?.storeWarming, 'home resolver');
       if (warming) return warming;
       console.error(`home resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: HOME_GENERIC };

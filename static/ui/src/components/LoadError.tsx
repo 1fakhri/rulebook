@@ -3,8 +3,6 @@ import SectionMessage, { SectionMessageAction } from '@atlaskit/section-message'
 /** The resolvers' refusal and fallback texts (src/security/authz.ts AUTHZ_MESSAGE, *_GENERIC in src/resolvers). */
 const PERMISSION = "You don't have permission for this.";
 const GENERIC = /couldn't do that right now/i;
-/** src/store/warming.ts STORE_WARMING_MESSAGE: still being set up after the first load's minute of retries (Task 16n). */
-const WARMING = /^setting up rulebook on this site/i;
 
 export type ErrorCopy = { title: string; body: string; retry: boolean };
 
@@ -18,9 +16,6 @@ export function errorCopy(error: string, what: string, where: string): ErrorCopy
   const What = what.charAt(0).toUpperCase() + what.slice(1);
   if (error.trim() === PERMISSION) {
     return { title: `You can't view ${what}`, body: `Rulebook shows ${what} only to people who can view it in ${where}. Ask its owner for access.`, retry: false };
-  }
-  if (WARMING.test(error.trim())) {
-    return { title: `${What} didn't load`, body: 'Rulebook is still being set up on this site. Try again in a moment.', retry: true };
   }
   if (GENERIC.test(error)) {
     return { title: `${What} didn't load`, body: `${where} didn't answer in time. Try again in a moment.`, retry: true };

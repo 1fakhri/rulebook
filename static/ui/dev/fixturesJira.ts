@@ -18,7 +18,7 @@ const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 /** Task 16n: what the first-run resolvers answer while a brand-new database is provisioned (src/store/warming.ts). */
-const WARMING = { ok: false as const, error: 'Setting up Rulebook on this site… This takes up to a minute after install.', code: 'STORE_WARMING' as const };
+const WARMING = { ok: false as const, error: "Rulebook couldn't do that right now. Try again in a moment.", code: 'STORE_WARMING' as const };
 
 // The sample's own names and sentences (UI gate 2 J-m6; taste-3 ruling 1): Refunds, Finance, and the page's $500 and
 // $5,000 sentences at their real numbers (after the page description; the sample notice closes the page).

@@ -1,4 +1,5 @@
 import { MIGRATIONS } from './migrations';
+import { WARMING_WINDOW_MS, isStoreWarming } from './warming';
 
 /**
  * Schema setup that is safe when several runners start on a brand-new database at once (Task 16d).
@@ -31,10 +32,20 @@ export type SchemaOptions = {
    * own database, so the memo and the "ever ready" flag are kept per installation. Default: one shared scope.
    */
   scope?: () => string;
+  /** The clock for the warming window (fix round 1). */
+  now?: () => number;
 };
 
 /** `ensureSchema`, plus whether the schema has been ready at least once for the current installation in this container. */
-export type SchemaSetup = (() => Promise<void>) & { everReady(): boolean };
+export type SchemaSetup = (() => Promise<void>) & {
+  everReady(): boolean;
+  /**
+   * Whether `e` means the current installation's brand-new database is still being provisioned (src/store/warming.ts):
+   * a provisioning-type failure, before the schema has ever been ready, and within WARMING_WINDOW_MS of the first time
+   * this said yes for the installation. After the window, or once ready, it says no for good: an ordinary failure.
+   */
+  warming(e: unknown): boolean;
+};
 
 export const SCHEMA_RETRY_DELAY_MS = 300;
 /** @forge/sql's own bookkeeping table and queries (out/migration.js), word for word. */
@@ -124,7 +135,8 @@ export function createSchemaSetup(client: SchemaClient, opts: SchemaOptions = {}
       return '';
     }
   };
-  const states = new Map<string, { ready: Promise<void> | null; everReady: boolean }>();
+  const now = opts.now ?? Date.now;
+  const states = new Map<string, { ready: Promise<void> | null; everReady: boolean; warmingSince?: number }>();
   const setup = (() => {
     const key = scopeOf();
     let st = states.get(key);
@@ -144,5 +156,14 @@ export function createSchemaSetup(client: SchemaClient, opts: SchemaOptions = {}
     return s.ready;
   }) as SchemaSetup;
   setup.everReady = () => states.get(scopeOf())?.everReady ?? false;
+  setup.warming = (e) => {
+    const key = scopeOf();
+    let st = states.get(key);
+    if (!st) states.set(key, (st = { ready: null, everReady: false }));
+    if (!isStoreWarming(e, st.everReady)) return false;
+    const t = now();
+    st.warmingSince ??= t;
+    return t - st.warmingSince <= WARMING_WINDOW_MS;
+  };
   return setup;
 }

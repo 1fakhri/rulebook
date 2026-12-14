@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import { Lozenge } from '../components/Lozenge';
@@ -14,7 +14,7 @@ import { sentencesWithEdit } from '../draftDiff';
 import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { LinesSkeleton } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
-import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
+import { FirstLoadLatch, firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
@@ -67,7 +67,7 @@ export function Byline({ host }: { host: Host }) {
   const [warming, setWarming] = useState(false);
 
   /** Only the popup's first load retries by itself, with backoff for about a minute (firstLoad.ts); "Try again" doesn't. */
-  const firstLoad = useRef(true);
+  const [latch] = useState(() => new FirstLoadLatch());
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!pageId) return;
     setError(null);
@@ -75,23 +75,24 @@ export function Byline({ host }: { host: Host }) {
     setNeedsAccess(false);
     setWarming(false);
     const once = () => safe(api.getPolicyState(pageId));
-    const first = firstLoad.current;
-    firstLoad.current = false;
+    const first = latch.take();
     const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
-    if (signal?.aborted) {
-      if (first) firstLoad.current = true;
-      return;
-    }
+    // unmounted mid-wait: the cleanup already gave the latch back
+    if (signal?.aborted) return;
+    if (first) latch.settle();
     setWarming(false);
     if (res.ok) setState(res.data);
     else setError(res.error);
-  }, [pageId, safe]);
+  }, [pageId, safe, latch]);
 
   useEffect(() => {
     const stop = new AbortController();
     void load(stop.signal);
-    return () => stop.abort();
-  }, [load]);
+    return () => {
+      stop.abort();
+      latch.release(); // synchronously: a remount's load is the first again (fix round 1, minor 1)
+    };
+  }, [load, latch]);
 
   // While a change is staged (judge fix 8), for a caller who can edit the page (security S4): the cheap status poll
   // (10 s, then 30 s; paused while the tab is hidden; stagingWatch.ts); when the staging changes (published: Active; or

@@ -20,7 +20,7 @@ import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
-import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
+import { FirstLoadLatch, firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { StagingStatus } from '../components/StagingStatus';
 import { Enforcement } from '../components/Enforcement';
 import { enforcementSummary, runsText } from '../enforcementCopy';
@@ -123,7 +123,7 @@ export function Editor({ host }: { host: Host }) {
   /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
   const [warming, setWarming] = useState(false);
   /** Only the page's first load retries by itself, with backoff for about a minute (firstLoad.ts); reloads don't. */
-  const firstLoad = useRef(true);
+  const [latch] = useState(() => new FirstLoadLatch());
   const load = useCallback(
     async (quiet = false, signal?: AbortSignal) => {
       if (!pageId) return;
@@ -134,25 +134,26 @@ export function Editor({ host }: { host: Host }) {
         setWarming(false);
       }
       const once = () => safe(api.getPolicyState(pageId));
-      const first = firstLoad.current && !quiet;
-      if (first) firstLoad.current = false;
+      const first = !quiet && latch.take();
       const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
-      if (signal?.aborted) {
-        if (first) firstLoad.current = true;
-        return;
-      }
+      // unmounted mid-wait: the cleanup already gave the latch back
+      if (signal?.aborted) return;
+      if (first) latch.settle();
       if (first) setWarming(false);
       if (res.ok) apply(res.data);
       else if (!quiet) setError(res.error);
     },
-    [pageId, apply, safe],
+    [pageId, apply, safe, latch],
   );
 
   useEffect(() => {
     const stop = new AbortController();
     void load(false, stop.signal);
-    return () => stop.abort();
-  }, [load]);
+    return () => {
+      stop.abort();
+      latch.release(); // synchronously: a remount's load is the first again (fix round 1, minor 1)
+    };
+  }, [load, latch]);
 
   // While Rovo drafts: a cheap status poll (latest version only); one full load when a newer version lands.
   useEffect(() => {

@@ -55,8 +55,8 @@ export type Http = Pick<RawRes, 'ok' | 'status' | 'text'>;
 export type SampleDeps = {
   repo: Repo;
   prepare?: () => Promise<void>;
-  /** Whether the schema has been ready for this installation (storeEverReady in production; src/store/warming.ts). */
-  storeReady?: () => boolean;
+  /** Whether a failure means the brand-new database is still provisioning (storeWarming in production; src/store/warming.ts). */
+  storeWarming?: (e: unknown) => boolean;
   guarded: <T>(key: LimitKey, kind: LimitKind, run: () => Promise<GuardResult<T>>) => Promise<GuardResult<T>>;
   assertSiteAdmin(accountId: string): Promise<void>;
   call(as: As, product: Product, method: Method, path: Route, body?: unknown): Promise<Http>;
@@ -1176,7 +1176,7 @@ export function sampleResolver<T>(
       if (isConsentError(e)) throw e;
       if (e instanceof AuthzError || e instanceof LimitError || e instanceof SampleError) return { ok: false, error: e.message };
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
-      const warming = storeWarmingRefusal(e, deps?.storeReady, 'sample resolver');
+      const warming = storeWarmingRefusal(e, deps?.storeWarming, 'sample resolver');
       if (warming) return warming;
       console.error(`sample resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
       return { ok: false, error: SAMPLE_GENERIC };

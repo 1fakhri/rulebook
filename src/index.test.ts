@@ -29,7 +29,10 @@ vi.mock('@forge/sql', () => ({
   sql: {
     // Schema setup (src/store/schema.ts) runs DDL: it fails while the store is down.
     executeDDL: async () => {
-      if (!env.sqlUp) throw Object.assign(new Error('sql unavailable'), env.sqlErrorName ? { name: env.sqlErrorName } : {});
+      // with sqlErrorName: what @forge/sql throws while a new database is provisioned (a 503 without a Forge error body)
+      if (!env.sqlUp) {
+        throw Object.assign(new Error('sql unavailable'), env.sqlErrorName ? { name: env.sqlErrorName, code: 'UNKNOWN_ERROR', responseDetails: { status: 503 } } : {});
+      }
       env.ddl++;
       return { rows: [] };
     },
@@ -68,7 +71,7 @@ describe('index wiring', () => {
     const { appLifecycle } = await import('./index');
     await expect(appLifecycle({ eventType: 'avi:forge:installed:app' })).resolves.toBeUndefined();
     expect(errors).not.toHaveBeenCalled();
-    expect(infos).toHaveBeenCalledWith('lifecycle: store not ready yet (ForgeSQLError); the first page load sets the schema up');
+    expect(infos).toHaveBeenCalledWith('lifecycle: store not ready yet (ForgeSQLError UNKNOWN_ERROR 503); the first page load sets the schema up');
     errors.mockRestore();
     infos.mockRestore();
     Object.assign(env, { sqlUp: false, sqlErrorName: '' });
