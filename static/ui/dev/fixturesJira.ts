@@ -9,7 +9,7 @@ import type {
 import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fixtures';
 import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample } from '../../../src/sample/data';
 import { POLICY_SENTENCES } from '../../../src/sample/policy';
-import { policyTitle } from '../../../src/domain/trySentence';
+import { TRY_EXAMPLE, policyTitle } from '../../../src/domain/trySentence';
 
 /** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
 const LIMIT_COPY = 'Too many tries. Wait a moment and retry.';
@@ -504,7 +504,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
     after: (root) => click(root, 'See Decisions'),
   },
   {
-    ...base, view: 'home', name: 'try-your-own', title: 'Try your own: empty (first-run hint)', note: 'No sentence yet: the example sentence to click; the only project is preselected.',
+    ...base, view: 'home', name: 'try-your-own', title: 'Try your own: empty (first-run hint)', note: 'No sentence yet: Sentences to try beside the box; the only project is preselected.',
     extension: home(), responses: tryResponses(), after: openTry,
   },
   {
@@ -516,7 +516,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
     extension: home(), responses: tryResponses(),
     after: async (root) => {
       await openTry(root);
-      await click(root, 'Use this example');
+      await click(root, TRY_EXAMPLE);
       await wait(200);
     },
   },
@@ -588,7 +588,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
     extension: home(), responses: tryResponses(), rovo: 'unavailable',
     after: async (root) => {
       await openTry(root);
-      await click(root, 'Use this example');
+      await click(root, TRY_EXAMPLE);
       await wait(150);
       await click(root, 'Draft with Rovo');
       await wait(300);

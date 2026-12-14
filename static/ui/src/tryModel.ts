@@ -1,4 +1,4 @@
-import { MAX_TRY_CHARS, tryLength, tryTooLongMessage } from '../../../src/domain/trySentence';
+import { MAX_TRY_CHARS, TRY_EXAMPLE, tryLength, tryTooLongMessage } from '../../../src/domain/trySentence';
 
 /**
  * Try your own: the live character counter. Over the limit the text is kept as typed (never cut), the counter turns
@@ -32,6 +32,32 @@ export function namedTransition(text: string, transitions: { id: string; name: s
   const hits = transitions.filter((x) => t.includes(` before ${x.name.toLowerCase()}`));
   const ids = [...new Set(hits.map((h) => h.id))];
   return ids.length === 1 ? ids[0] : null;
+}
+
+/**
+ * "Sentences to try" (taste-4 ruling 7): one-click examples, the sample's own domain first, then other domains. Each
+ * is one Rulebook's strict reader drafts (an amount threshold, one approval clause, a known request noun), so it works
+ * on any project with an Amount field. `steps` are the transition names that fit it; the step is picked only when the
+ * project has one of those names, otherwise it is left for the person (and the page then carries the one they pick).
+ */
+export type TrySentence = { text: string; steps: string[] };
+export const TRY_SENTENCES: TrySentence[] = [
+  { text: TRY_EXAMPLE, steps: ['Pay refund'] },
+  { text: 'Invoices over $5,000 require two Finance approvals.', steps: ['Pay invoice', 'Pay vendor'] },
+  { text: 'Expense claims over $250 require Finance approval.', steps: ['Reimburse', 'Pay expense', 'Approve expense'] },
+  { text: 'Payments over $10,000 require two Finance approvals.', steps: ['Send payment', 'Release payment'] },
+];
+
+/** The transition to pick for an example: the one it names, else the first of its steps the project has; else null. */
+export function exampleTransition(ex: TrySentence, transitions: { id: string; name: string }[]): string | null {
+  const named = namedTransition(ex.text, transitions);
+  if (named) return named;
+  const norm = (x: string) => x.trim().toLowerCase().replace(/\s+/g, ' ');
+  for (const step of ex.steps) {
+    const ids = [...new Set(transitions.filter((t) => norm(t.name) === norm(step)).map((t) => t.id))];
+    if (ids.length === 1) return ids[0];
+  }
+  return null;
 }
 
 /**

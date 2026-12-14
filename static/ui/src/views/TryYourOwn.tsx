@@ -12,7 +12,7 @@ import { Enforcement } from '../components/Enforcement';
 import { QuoteToRule } from '../components/QuoteToRule';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { openEditorFromJira, openRovoSentence, type Host } from '../host';
-import { addedStep, canDraft, counterState, draftHint, namedTransition, needsHumanText, tryErrorCopy } from '../tryModel';
+import { TRY_SENTENCES, addedStep, canDraft, counterState, draftHint, exampleTransition, namedTransition, needsHumanText, tryErrorCopy, type TrySentence } from '../tryModel';
 import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
 
 /**
@@ -62,6 +62,8 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
   const [transitions, setTransitions] = useState<Load<TryTransitions> | null>(null);
   const [transitionId, setTransitionId] = useState<string | null>(null);
   const [pickedByHand, setPickedByHand] = useState(false);
+  /** The example last clicked in ("Sentences to try"), while the box still holds its text. */
+  const [example, setExample] = useState<TrySentence | null>(null);
   const [result, setResult] = useState<Result>({ state: 'idle' });
   const [rovoNote, setRovoNote] = useState<RovoNote>(null);
   /** Rovo isn't on this site: Draft with Rovo stays off for this visit, with the reason beside it (UI gate 2 J-M6). */
@@ -110,12 +112,18 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
 
   // Until a transition is picked by hand, follow the one the sentence names ("... before Pay refund").
   const transitionList = useMemo(() => (transitions?.state === 'ready' ? transitions.data.transitions : []), [transitions]);
+  const fromExample = !!example && example.text === text;
   useEffect(() => {
     if (pickedByHand || transitionList.length === 0) return;
+    // a clicked example: only a transition whose name fits it, otherwise none, left for the person (taste-4 ruling 7)
+    if (fromExample && example) {
+      setTransitionId(exampleTransition(example, transitionList));
+      return;
+    }
     // one governed transition: it is the one (UI gate 2 J-M4)
     const named = transitionList.length === 1 ? transitionList[0].id : namedTransition(text, transitionList);
     if (named) setTransitionId(named);
-  }, [text, transitionList, pickedByHand]);
+  }, [text, transitionList, pickedByHand, example, fromExample]);
 
   // Any change to the inputs makes the shown result stale.
   useEffect(() => {
@@ -144,11 +152,14 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
       setRovoNote('unavailable');
     } else setRovoNote(note);
   };
-  const useExample = () => {
-    setText(TRY_EXAMPLE);
-    // the example names its step ("before Pay refund"): let it pick the transition again
-    setPickedByHand(false);
+  /** One click fills the box; a transition the project has by the example's name replaces the current one, and one
+   * picked by hand otherwise stays (left for the person). */
+  const useSentence = (ex: TrySentence) => {
+    setText(ex.text);
+    setExample(ex);
+    if (!pickedByHand || (transitionList.length > 0 && exampleTransition(ex, transitionList))) setPickedByHand(false);
   };
+  const useExample = () => useSentence(TRY_SENTENCES[0]);
   const hint = draftHint(text, projectKey, transitionId);
   const drafting = result.state === 'loading';
   const drafted = result.state === 'done' || result.state === 'error';
@@ -189,146 +200,154 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
   const project = projects.data.find((p) => p.key === projectKey);
 
   return (
-    <div className="rb-try rb-stack-300">
-      {back}
-      <section className="rb-stack-150" aria-labelledby={`${ids.text}-label`}>
-        <div className="rb-try-field">
-          <label className="rb-label" id={`${ids.text}-label`} htmlFor={ids.text}>
-            Policy sentence
-          </label>
-          {/* grows with the text up to about 6 lines (UI gate 2 J-m10) */}
-          <TextArea
-            id={ids.text}
-            value={text}
-            minimumRows={3}
-            maxHeight="152px"
-            resize="smart"
-            isInvalid={counter.over}
-            isRequired
-            placeholder="Paste one sentence, as your policy says it"
-            aria-describedby={counter.error ? `${ids.hint} ${ids.count}` : ids.count}
-            onChange={(e) => setText(e.currentTarget.value)}
-          />
-          <div className="rb-try-under">
-            {/* no helper under the field (UI gate 2 J-M4); the drafted rule's status line says what it was read against */}
-            {counter.error ? (
-              <p className="rb-field-error" id={ids.hint}>
-                {counter.error}
-              </p>
-            ) : (
-              <span />
-            )}
-            <span className={`rb-try-count${counter.over ? ' is-over' : ''}`} id={ids.count}>
-              <span className="rb-visually-hidden">Characters: </span>
-              {counter.label}
-            </span>
-            <span className="rb-visually-hidden" aria-live="polite">
-              {counter.announce}
-            </span>
-          </div>
-        </div>
-
-        {text.trim() === '' && (
-          <div className="rb-try-example">
-            <p className="rb-meta">No sentence to hand? Start from this one, then change the amount, group or step.</p>
-            <button type="button" className="rb-try-example-btn" onClick={useExample}>
-              Use this example: “{TRY_EXAMPLE}”
-            </button>
-          </div>
-        )}
-
-        <div className="rb-try-pickers">
-          <div className="rb-try-picker">
-            <label className="rb-label" htmlFor={ids.project}>
-              Jira project
+    <div className="rb-try-layout">
+      <div className="rb-try rb-stack-300">
+        {back}
+        <section className="rb-stack-150" aria-labelledby={`${ids.text}-label`}>
+          <div className="rb-try-field">
+            <label className="rb-label" id={`${ids.text}-label`} htmlFor={ids.text}>
+              Policy sentence
             </label>
-            <Select<Option>
-              inputId={ids.project}
-              options={projectOptions}
-              value={projectOptions.find((o) => o.value === projectKey) ?? null}
-              placeholder="Choose a project"
-              onChange={(o) => setProjectKey(o?.value ?? null)}
+            {/* grows with the text up to about 6 lines (UI gate 2 J-m10) */}
+            <TextArea
+              id={ids.text}
+              value={text}
+              minimumRows={3}
+              maxHeight="152px"
+              resize="smart"
+              isInvalid={counter.over}
+              isRequired
+              placeholder="Paste one sentence, as your policy says it"
+              aria-describedby={counter.error ? `${ids.hint} ${ids.count}` : ids.count}
+              onChange={(e) => setText(e.currentTarget.value)}
             />
+            <div className="rb-try-under">
+              {/* no helper under the field (UI gate 2 J-M4); the drafted rule's status line says what it was read against */}
+              {counter.error ? (
+                <p className="rb-field-error" id={ids.hint}>
+                  {counter.error}
+                </p>
+              ) : (
+                <span />
+              )}
+              <span className={`rb-try-count${counter.over ? ' is-over' : ''}`} id={ids.count}>
+                <span className="rb-visually-hidden">Characters: </span>
+                {counter.label}
+              </span>
+              <span className="rb-visually-hidden" aria-live="polite">
+                {counter.announce}
+              </span>
+            </div>
           </div>
-          <div className="rb-try-picker">
-            <label className="rb-label" htmlFor={ids.transition}>
-              Transition it applies to
-            </label>
-            {transitions?.state === 'loading' ? (
-              <div role="status" aria-label="Loading the project's transitions">
-                <SkeletonLine width="100%" height={40} subtle />
-              </div>
-            ) : (
+
+          <div className="rb-try-pickers">
+            <div className="rb-try-picker">
+              <label className="rb-label" htmlFor={ids.project}>
+                Jira project
+              </label>
               <Select<Option>
-                inputId={ids.transition}
-                options={transitionOptions}
-                isDisabled={!projectKey || transitions?.state !== 'ready'}
-                value={transitionOptions.find((o) => o.value === transitionId) ?? null}
-                placeholder={projectKey ? 'Choose a transition' : 'Choose a project first'}
-                noOptionsMessage={() => 'This project has no workflow transitions Rulebook can check'}
-                onChange={(o) => {
-                  setPickedByHand(true);
-                  setTransitionId(o?.value ?? null);
-                }}
+                inputId={ids.project}
+                options={projectOptions}
+                value={projectOptions.find((o) => o.value === projectKey) ?? null}
+                placeholder="Choose a project"
+                onChange={(o) => setProjectKey(o?.value ?? null)}
               />
-            )}
-            {transitions?.state === 'error' && (
-              <p className="rb-field-error">{transitions.error}</p>
-            )}
+            </div>
+            <div className="rb-try-picker">
+              <label className="rb-label" htmlFor={ids.transition}>
+                Transition it applies to
+              </label>
+              {transitions?.state === 'loading' ? (
+                <div role="status" aria-label="Loading the project's transitions">
+                  <SkeletonLine width="100%" height={40} subtle />
+                </div>
+              ) : (
+                <Select<Option>
+                  inputId={ids.transition}
+                  options={transitionOptions}
+                  isDisabled={!projectKey || transitions?.state !== 'ready'}
+                  value={transitionOptions.find((o) => o.value === transitionId) ?? null}
+                  placeholder={projectKey ? 'Choose a transition' : 'Choose a project first'}
+                  noOptionsMessage={() => 'This project has no workflow transitions Rulebook can check'}
+                  onChange={(o) => {
+                    setPickedByHand(true);
+                    setTransitionId(o?.value ?? null);
+                  }}
+                />
+              )}
+              {transitions?.state === 'error' && (
+                <p className="rb-field-error">{transitions.error}</p>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="rb-row">
-          {/* once a draft is shown, Create policy page is the one primary (UI gate 2 J-M5) */}
-          <Button
-            appearance={drafted ? 'default' : 'primary'}
-            isDisabled={!ready || drafting}
-            isLoading={drafting}
-            onClick={() => void draft()}
-          >
-            {drafted ? 'Redraft' : 'Draft rule'}
-          </Button>
-          <Button isDisabled={text.trim() === '' || counter.over || !projectKey || drafting || rovoOff} onClick={() => void draftWithRovo()}>
-            Draft with Rovo
-          </Button>
-          {hint ? <span className="rb-meta-inline">{hint}</span> : rovoOff ? <span className="rb-meta-inline">Rovo isn't available on this site.</span> : null}
-          <span className="rb-visually-hidden" aria-live="polite">
-            {drafting ? 'Drafting…' : ''}
-          </span>
-        </div>
-      </section>
+          <div className="rb-row">
+            {/* once a draft is shown, Create policy page is the one primary (UI gate 2 J-M5) */}
+            <Button
+              appearance={drafted ? 'default' : 'primary'}
+              isDisabled={!ready || drafting}
+              isLoading={drafting}
+              onClick={() => void draft()}
+            >
+              {drafted ? 'Redraft' : 'Draft rule'}
+            </Button>
+            <Button isDisabled={text.trim() === '' || counter.over || !projectKey || drafting || rovoOff} onClick={() => void draftWithRovo()}>
+              Draft with Rovo
+            </Button>
+            {hint ? <span className="rb-meta-inline">{hint}</span> : rovoOff ? <span className="rb-meta-inline">Rovo isn't available on this site.</span> : null}
+            <span className="rb-visually-hidden" aria-live="polite">
+              {drafting ? 'Drafting…' : ''}
+            </span>
+          </div>
+        </section>
 
-      {rovoNote === 'opened' && (
-        <SectionMessage appearance="information" title="Rovo opened with your sentence">
-          <p className="rb-p">Rovo explains in chat the rule it would make. To keep a rule, draft it here and create the policy page.</p>
-        </SectionMessage>
-      )}
-      {rovoNote === 'unavailable' && (
-        <SectionMessage appearance="information" title="Rovo isn't available here, so Rulebook drafted without it">
-          <p className="rb-p">Below is Rulebook's own strict reading of the sentence. It drafts only what it can check exactly.</p>
-        </SectionMessage>
-      )}
-
-      <div aria-live="polite" className="rb-try-result">
-        {result.state === 'loading' && <CardSkeleton label="Drafting the rule" />}
-        {result.state === 'error' && <TryError error={result.error} projectKey={projectKey} onRetry={() => void draft()} />}
-        {result.state === 'done' && result.draft.rule && project && transitionId && (
-          <RuleResult
-            host={host}
-            draft={result.draft}
-            text={text}
-            project={project}
-            transitionId={transitionId}
-            safe={safe}
-            spaceLabelId={ids.space}
-            spacesCache={spacesCache.current}
-            createdPages={createdPages.current}
-          />
+        {rovoNote === 'opened' && (
+          <SectionMessage appearance="information" title="Rovo opened with your sentence">
+            <p className="rb-p">Rovo explains in chat the rule it would make. To keep a rule, draft it here and create the policy page.</p>
+          </SectionMessage>
         )}
-        {result.state === 'done' && result.draft.needsHuman !== undefined && (
-          <NeedsHumanResult reason={result.draft.needsHuman} onUseExample={useExample} />
+        {rovoNote === 'unavailable' && (
+          <SectionMessage appearance="information" title="Rovo isn't available here, so Rulebook drafted without it">
+            <p className="rb-p">Below is Rulebook's own strict reading of the sentence. It drafts only what it can check exactly.</p>
+          </SectionMessage>
         )}
+
+        <div aria-live="polite" className="rb-try-result">
+          {result.state === 'loading' && <CardSkeleton label="Drafting the rule" />}
+          {result.state === 'error' && <TryError error={result.error} projectKey={projectKey} onRetry={() => void draft()} />}
+          {result.state === 'done' && result.draft.rule && project && transitionId && (
+            <RuleResult
+              host={host}
+              draft={result.draft}
+              text={text}
+              project={project}
+              transitionId={transitionId}
+              safe={safe}
+              spaceLabelId={ids.space}
+              spacesCache={spacesCache.current}
+              createdPages={createdPages.current}
+            />
+          )}
+          {result.state === 'done' && result.draft.needsHuman !== undefined && (
+            <NeedsHumanResult reason={result.draft.needsHuman} onUseExample={useExample} />
+          )}
+        </div>
       </div>
+      {/* fills the page with a way in (taste-4 ruling 7): one click puts a sentence in the box */}
+      <aside className="rb-try-aside" aria-labelledby={`${ids.text}-examples`}>
+        <h2 className="rb-section-title" id={`${ids.text}-examples`}>
+          Sentences to try
+        </h2>
+        <ul className="rb-plain-list rb-try-examples">
+          {TRY_SENTENCES.map((ex) => (
+            <li key={ex.text}>
+              <button type="button" className="rb-try-example-btn" aria-pressed={text === ex.text} onClick={() => useSentence(ex)}>
+                {ex.text}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </aside>
     </div>
   );
 }

@@ -2014,12 +2014,44 @@ html[data-color-mode='dark'] .rb-activity-legend {
   color: var(--ds-text-danger);
   font-weight: var(--ds-font-weight-semibold);
 }
-.rb-try-example {
+/* Try your own fills its page (taste-4 ruling 7): the form, and "Sentences to try" beside it; stacked below 1024 */
+.rb-try-layout {
   display: grid;
-  gap: var(--ds-space-075);
+  grid-template-columns: minmax(0, 760px) minmax(240px, 320px);
+  gap: var(--ds-space-500);
+  align-items: start;
+}
+.rb-try-aside {
+  border-left: 1px solid var(--ds-border);
+  padding-left: var(--ds-space-300);
+}
+.rb-try-aside .rb-section-title {
+  margin: 0 0 var(--ds-space-150);
+}
+.rb-try-examples {
+  display: grid;
+  gap: var(--ds-space-050);
+}
+/* the sentence text lines up with the heading; the button's padding sits in the gutter */
+.rb-try-examples .rb-try-example-btn {
+  margin-inline-start: calc(-1 * var(--ds-space-150));
+  width: calc(100% + var(--ds-space-150));
+}
+@media (max-width: 1023px) {
+  .rb-try-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ds-space-300);
+  }
+  .rb-try-aside {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--ds-border);
+    padding-top: var(--ds-space-200);
+  }
 }
 .rb-try-example-btn {
-  justify-self: start;
+  display: block;
+  width: 100%;
   max-width: 100%;
   text-align: left;
   font: var(--ds-font-body);
@@ -2037,6 +2069,14 @@ html[data-color-mode='dark'] .rb-activity-legend {
 }
 .rb-try-example-btn:active {
   background: var(--ds-background-neutral-subtle-pressed);
+}
+/* the sentence in the box: ADS selected, filled (not an outline) */
+.rb-try-example-btn[aria-pressed='true'] {
+  background: var(--ds-background-selected);
+  color: var(--ds-text-selected);
+}
+.rb-try-example-btn[aria-pressed='true']:hover {
+  background: var(--ds-background-selected-hovered);
 }
 .rb-try-example-btn:focus-visible {
   outline: 2px solid var(--ds-border-focused);
