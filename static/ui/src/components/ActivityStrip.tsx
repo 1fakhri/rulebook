@@ -4,7 +4,8 @@ import type { ActivityCounts, PolicyActivity } from '../types';
 /**
  * The Policies home's per-policy decision strip (taste-2 ruling 5): a small version of the preview strip over the last
  * 30 days, one stacked mark per day, coloured from the validated outcome palette (blocked red, passed neutral, not
- * checked orange; styles.css .rb-act--*). The marks are decorative (aria-hidden); the figure beside them is the text
+ * checked the warning lozenge's yellow, taste-5 ruling 4; styles.css .rb-act--*). Besides colour, each kind keeps its
+ * place in the stack (blocked at the base, then not checked, then passed). The marks are decorative (aria-hidden); the figure beside them is the text
  * summary ("3 blocked · 12 passed"), and each day's title says its counts on hover. No checks: "No checks yet".
  */
 

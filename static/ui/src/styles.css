@@ -1698,13 +1698,18 @@ span.rb-stack-050 {
 }
 
 /* The outcome strip: the validated data palette (design direction; the only raw colours in the UI).
- * Light on surface, dark on #1D2125; the neutral is a base (color.icon.subtle), not a category. */
+ * Light on surface, dark on #1D2125; the neutral is a base (color.icon.subtle), not a category.
+ * Not checked (taste-5 ruling 4): one status colour per meaning, so the Policies strip's not-checked mark is the warning
+ * lozenge's yellow, not the preview's orange. Light #b38600 is ADS chart.yellow.bold; dark #c29502 sits just under ADS's
+ * dark chart.yellow.bold, which is above the dark lightness band. Validated with dataviz validate_palette.js against
+ * blocked: light ALL PASS (deutan ΔE 14.7, normal 20.4, >= 3:1), dark ALL PASS on #1F1F21 and #1D2125 (13.6, 21.2). */
 .rb-strip,
 .rb-activity,
 .rb-activity-legend {
   --rb-o-blocked: #ae2e24;
   --rb-o-newly: #e56910;
   --rb-o-allowed: #1d7afc;
+  --rb-o-not-checked: #b38600;
   --rb-o-neutral: var(--ds-icon-subtle);
 }
 html[data-color-mode='dark'] .rb-strip,
@@ -1713,6 +1718,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
   --rb-o-blocked: #c9372c;
   --rb-o-newly: #d98a1f;
   --rb-o-allowed: #4688ec;
+  --rb-o-not-checked: #c29502;
 }
 .rb-strip-plot {
   position: relative;
@@ -1912,7 +1918,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
   fill: var(--rb-o-neutral);
 }
 .rb-act--not-checked {
-  fill: var(--rb-o-newly);
+  fill: var(--rb-o-not-checked);
 }
 .rb-activity-figure {
   font: var(--ds-font-body-small);
