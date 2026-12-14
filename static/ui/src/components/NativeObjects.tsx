@@ -1,27 +1,17 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useState } from 'react';
 import Avatar, { AvatarContent } from '@atlaskit/avatar';
-import type { NewCoreIconProps } from '@atlaskit/icon/types';
-import { glyphOf, initialsOf, type GlyphKey } from '../nativeObjectsModel';
-import BugIcon from '@atlaskit/icon/core/bug';
-import EpicIcon from '@atlaskit/icon/core/epic';
+import { initialsOf } from '../nativeObjectsModel';
 import PageIcon from '@atlaskit/icon/core/page';
-import StoryIcon from '@atlaskit/icon/core/story';
-import SubtasksIcon from '@atlaskit/icon/core/subtasks';
-import TaskIcon from '@atlaskit/icon/core/task';
-import WorkItemIcon from '@atlaskit/icon/core/work-item';
 
 /**
  * Native Jira and Confluence objects (taste-3 ruling 2): an issue key with its issue-type icon, a person with an ADS
  * Avatar, a page link with the ADS page icon. Images come only from Atlassian hosts the server already vetted
- * (platform/jira.ts safeImageUrl), which Forge's Custom UI CSP allows; when one doesn't load, the ADS glyph or the
- * person's initials stand in, so nothing ever shows a broken image.
+ * (platform/jira.ts safeImageUrl), which Forge's Custom UI CSP allows. When an issue-type icon doesn't load, the key
+ * stands alone (taste-5 ruling 6: ADS's task glyphs are a tick in a box and read as checkboxes); when a picture
+ * doesn't load, the person's initials stand in. Nothing ever shows a broken image.
  */
 
 export type IssueType = { name: string; iconUrl?: string };
-
-const ICONS: Record<GlyphKey, ComponentType<NewCoreIconProps>> = {
-  bug: BugIcon, story: StoryIcon, epic: EpicIcon, subtask: SubtasksIcon, task: TaskIcon, 'work-item': WorkItemIcon,
-};
 
 /** A loaded image once it has loaded; a failure (CSP, auth, 404) switches to the fallback for good. */
 function useImage(src?: string): 'loading' | 'ok' | 'failed' {
@@ -45,21 +35,15 @@ function useImage(src?: string): 'loading' | 'ok' | 'failed' {
 }
 
 /**
- * 16 px: Jira's own issue-type icon when it loads, else the plain ADS object glyph for the type, with no tile or tint
- * (taste-4 ruling 2). Decorative (the key says it).
+ * 16 px: Jira's own issue-type icon once it loads; while it loads, an empty 16 px place so the key doesn't shift; with
+ * no icon, or one that fails, nothing (taste-5 ruling 6). Decorative (the key says it; the type is read as hidden text).
  */
 export function IssueTypeIcon({ type }: { type?: IssueType }) {
   const img = useImage(type?.iconUrl);
   const label = type?.name ?? '';
-  if (type?.iconUrl && img === 'ok') {
-    return <img className="rb-issuetype" src={type.iconUrl} width={16} height={16} alt="" title={label || undefined} />;
-  }
-  const Glyph = ICONS[glyphOf(type?.name)];
-  return (
-    <span className="rb-issuetype rb-issuetype--glyph" title={label || undefined} aria-hidden="true">
-      <Glyph label="" color="currentColor" size="medium" />
-    </span>
-  );
+  if (!type?.iconUrl || img === 'failed') return null;
+  if (img === 'loading') return <span className="rb-issuetype" aria-hidden="true" />;
+  return <img className="rb-issuetype" src={type.iconUrl} width={16} height={16} alt="" title={label || undefined} />;
 }
 
 /** "[icon] RFS-142": the key keeps its own text; the type is read out once as hidden text ("Task RFS-142"). */

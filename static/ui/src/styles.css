@@ -2607,9 +2607,6 @@ html[data-color-mode='dark'] .rb-activity-legend {
   border-radius: var(--ds-radius-small);
 }
 /* the fallback glyph: plain, the subtle icon colour, never the link's blue (taste-4 ruling 2) */
-.rb-issuetype--glyph {
-  color: var(--ds-icon-subtle);
-}
 .rb-person {
   display: inline-flex;
   align-items: center;
