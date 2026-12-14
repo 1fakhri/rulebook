@@ -28,9 +28,10 @@ export function outcomeClause(d: OutcomeInput, rule?: OutcomeRule): string {
   if (/^Not checked:/.test(reason)) return reason;
   if (d.result === 'not_checked') {
     if (/rule data is invalid/i.test(reason)) return NOT_CHECKED_INVALID;
-    // the validator's field-only pass: "Field Amount was not found on this issue." (named only with the rule at hand)
+    // the validator's field-only pass: "Field Amount was not found on this issue." The field is named only with the
+    // rule at hand (a caller who can view its policy); without it the row reads as the internal-error clause.
     const field = /^Field (.+) was not found on this issue\.?$/.exec(reason);
-    if (field) return notCheckedField(field[1]);
+    if (field && rule) return notCheckedField(field[1]);
     return NOT_CHECKED_INTERNAL;
   }
   if (d.result === 'indeterminate') {
@@ -70,7 +71,17 @@ export function notCheckedKind(clause: string): NotCheckedKind | null {
  * action. Shown on the Decisions rows, the Policies home's Recent decisions and the issue panel's last decision.
  */
 export const NOT_CHECKED_NEXT: Record<NotCheckedKind, { category: string; action: string }> = {
-  internal: { category: 'Internal error', action: "Rulebook couldn't run this check. Try the move again; if it repeats, see Settings → Health." },
-  field: { category: 'Missing field', action: "The rule's field isn't on this request. Check the rule in the editor." },
-  invalid: { category: 'Invalid rule', action: "The rule's saved data is invalid. Check the rule in the editor." },
+  // a not-checked transition was let through: the move already happened, so the action is never "try again"
+  internal: {
+    category: 'Internal error',
+    action: "Rulebook couldn't run this check, so the move went through unchecked. Review this request by hand; if it keeps happening, a Jira admin can see Settings → Health.",
+  },
+  field: {
+    category: 'Missing field',
+    action: "The rule's field isn't on this request, so the move went through unchecked. Check the rule in the editor, or ask the policy owner.",
+  },
+  invalid: {
+    category: 'Invalid rule',
+    action: "The rule's saved data is invalid, so the move went through unchecked. Check the rule in the editor, or ask the policy owner.",
+  },
 };

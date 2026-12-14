@@ -395,7 +395,7 @@ export const JIRA_SCENARIOS: Scenario[] = [
     after: (root) => click(root, 'History'),
   },
   {
-    ...base, view: 'panel', name: 'not-checked-internal', title: 'Last check not run (internal error)', note: 'Not checked: "Internal error." with the one next step (try the move again; Settings → Health).',
+    ...base, view: 'panel', name: 'not-checked-internal', title: 'Last check not run (internal error)', note: 'Not checked: "Internal error." with the one next step (review the request by hand; Settings → Health).',
     extension: issuePanel, responses: { getIssueGovernance: ok(notCheckedPanel(NOT_CHECKED_INTERNAL, false)) },
   },
   {

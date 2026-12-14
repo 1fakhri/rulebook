@@ -20,11 +20,20 @@ const row = (over: Partial<DecisionView>): DecisionView => ({
 const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/'/g, '&#x27;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 describe('the not-checked next step', () => {
-  it('the copy: one category and one action per kind', () => {
+  it('the copy: one category and one action per kind, true to a move that already went through', () => {
     expect(NOT_CHECKED_NEXT.internal).toEqual({
-      category: 'Internal error', action: "Rulebook couldn't run this check. Try the move again; if it repeats, see Settings → Health.",
+      category: 'Internal error',
+      action: "Rulebook couldn't run this check, so the move went through unchecked. Review this request by hand; if it keeps happening, a Jira admin can see Settings → Health.",
     });
-    expect(NOT_CHECKED_NEXT.field).toEqual({ category: 'Missing field', action: "The rule's field isn't on this request. Check the rule in the editor." });
+    expect(NOT_CHECKED_NEXT.field).toEqual({
+      category: 'Missing field',
+      action: "The rule's field isn't on this request, so the move went through unchecked. Check the rule in the editor, or ask the policy owner.",
+    });
+    // let through means moved: no kind ever asks to try the move again
+    for (const { action } of Object.values(NOT_CHECKED_NEXT)) {
+      expect(action).toContain('the move went through unchecked');
+      expect(action).not.toMatch(/try the move|try again/i);
+    }
   });
 
   it("each kind the validator stores reaches its next step through the server's outcome clause", () => {
@@ -35,11 +44,16 @@ describe('the not-checked next step', () => {
       ['Field Amount was not found on this issue.', 'field'],
       [NOT_CHECKED_INVALID, 'invalid'],
     ];
+    // the server passes the rule only to a caller who can view its policy: that is when a field is named
+    const rule = { requirement: { group: 'Finance', minCount: 1 } };
     for (const [stored, kind] of cases) {
-      const reason = outcomeClause({ result: 'not_checked', reason: stored });
+      const reason = outcomeClause({ result: 'not_checked', reason: stored }, rule);
       expect(notCheckedNext({ result: 'not_checked', reason }), stored).toEqual(NOT_CHECKED_NEXT[kind]);
     }
-    expect(outcomeClause({ result: 'not_checked', reason: 'Field Amount was not found on this issue.' })).toBe(notCheckedField('Amount'));
+    const stored = 'Field Amount was not found on this issue.';
+    expect(outcomeClause({ result: 'not_checked', reason: stored }, rule)).toBe(notCheckedField('Amount'));
+    // without the rule the field isn't named
+    expect(outcomeClause({ result: 'not_checked', reason: stored })).toBe(NOT_CHECKED_INTERNAL);
   });
 
   it('only a let-through decision gets one: refused, blocked, passed and hidden-policy rows keep their reason', () => {

@@ -840,6 +840,17 @@ describe('decision wording (one rule sentence + an outcome clause)', () => {
     expect(notCheckedKind(hidden.reason)).toBeNull();
   });
 
+  it('a missing-field row with no rule or policy never names the field (no rule at hand: the internal-error clause)', async () => {
+    const field = R1.conditions[0].fieldName;
+    const { deps } = await setup({
+      decisions: [decision({ at: daysAgo(1), result: 'not_checked', reason: `Field ${field} was not found on this issue.`, policyId: undefined, ruleId: undefined, ruleVersion: undefined })],
+    });
+    const [d] = (await listDecisions({}, CONTEXT, deps)).decisions;
+    expect(d.reason).toBe(NOT_CHECKED_INTERNAL);
+    expect(d.reason).not.toContain(field);
+    expect(notCheckedKind(d.reason)).toBe('internal');
+  });
+
   it('an old raw error reason never reaches the view', async () => {
     const { deps } = await setup({ decisions: [decision({ at: daysAgo(1), result: 'not_checked', reason: "Couldn't check: TypeError." })] });
     const [d] = (await listDecisions({}, CONTEXT, deps)).decisions;
