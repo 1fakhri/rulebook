@@ -1102,3 +1102,45 @@ describe('task 16p bug 3 review: nothing stale shares (policy, version) with the
     expect(await t.repo.claimNotice('pol1', 2, 'RFS-1', T0)).toBe(false);
   });
 });
+
+describe('fix round 1 S4: a publish never stamps a version row it did not read the text of', () => {
+  it('a publish trigger racing a reused number: v2 is discarded and re-staged with other text mid-trigger; nothing activates', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps); // v2 = EDITED (row A)
+    t.site.draft = OTHER_EDIT;
+    const otherPreview = await t.preview();
+    let calls = 0;
+    let rowB = '';
+    const racing = {
+      ...t.trigger,
+      repo: Object.assign(Object.create(t.repo), {
+        getVersion: async (policyId: string, version: number) => {
+          // the stamp's read: just before it, v2 is unstaged (row A freed) and re-staged as v2 with OTHER text (row B)
+          if (++calls === 2) {
+            await unstageChange({ pageId: PAGE_ID }, CONTEXT, t.deps);
+            expect((await stageChange({ replayId: otherPreview }, CONTEXT, t.deps)).version).toBe(2);
+            rowB = (await t.repo.getVersion('pol1', 2))!.id;
+          }
+          return t.repo.getVersion(policyId, version);
+        },
+      }) as MemoryRepo,
+    };
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    expect(await onPageUpdated(t.event(), racing)).toEqual({ kind: 'nothing-staged' });
+    // Row B is untouched and still waits for ITS text; v1 stays in force.
+    expect(await t.repo.getVersion('pol1', 2)).toMatchObject({ id: rowB, pageVersion: 0 });
+    expect(await t.versions()).toEqual({ active: [1], staged: [2] });
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'activated', version: 2 });
+  });
+
+  it('stampVersion is a compare-and-set on the row id and the page version read', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const row = (await t.repo.getVersion('pol1', 2))!;
+    expect(await t.repo.stampVersion('pol1', 2, 'another-row', 0, 4)).toBe(false);
+    expect(await t.repo.stampVersion('pol1', 2, row.id, 3, 4)).toBe(false); // not the value read
+    expect(await t.repo.stampVersion('pol1', 2, row.id, 0, 4)).toBe(true);
+    expect(await t.repo.getVersion('pol1', 2)).toMatchObject({ id: row.id, pageVersion: 4 });
+    expect(await t.repo.stampVersion('pol1', 2, row.id, 0, 5)).toBe(false); // already stamped by someone else
+  });
+});

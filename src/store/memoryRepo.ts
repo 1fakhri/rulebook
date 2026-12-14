@@ -69,17 +69,28 @@ export class MemoryRepo implements Repo {
     if (i >= 0) this.versions.splice(i, 1);
   }
   async reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string) {
-    const i = this.versions.findIndex((x) => x.id === versionRowId && x.policyId === policyId && x.version === version && x.pageVersion === 0);
-    if (i < 0) return false;
-    const mine = this.entriesOf(policyId).filter((x) => x.r.version === version);
-    if (mine.some((x) => x.r.status !== 'retired')) return false;
-    if (this.stagings.some((s) => s.policyId === policyId && s.version === version && (s.status === 'staged' || s.status === 'active'))) return false;
-    if (this.decisions.some((d) => d.policyId === policyId && (d.policyVersion === version || d.ruleVersion === version))) return false;
-    if ([...this.notices.keys()].some((k) => k.startsWith(`${policyId}|${version}|`))) return false;
-    this.versions.splice(i, 1);
+    // Mirrors SqlRepo: the staging renumbered first, then the guarded delete; put back when the delete refuses.
     const st = this.stagings.find((s) => s.id === stagingId && s.policyId === policyId && s.version === version && (s.status === 'withdrawn' || s.status === 'superseded'));
     if (st) st.version = -version;
+    const refuse = () => {
+      if (st && st.version === -version) st.version = version;
+      return false;
+    };
+    const i = this.versions.findIndex((x) => x.id === versionRowId && x.policyId === policyId && x.version === version && x.pageVersion === 0);
+    if (i < 0) return refuse();
+    const mine = this.entriesOf(policyId).filter((x) => x.r.version === version);
+    if (mine.some((x) => x.r.status !== 'retired')) return refuse();
+    if (this.stagings.some((s) => s.policyId === policyId && s.version === version && (s.status === 'staged' || s.status === 'active'))) return refuse();
+    if (this.decisions.some((d) => d.policyId === policyId && (d.policyVersion === version || d.ruleVersion === version))) return refuse();
+    if ([...this.notices.keys()].some((k) => k.startsWith(`${policyId}|${version}|`))) return refuse();
+    this.versions.splice(i, 1);
     for (const x of mine) this.rules.delete(x.k);
+    return true;
+  }
+  async stampVersion(policyId: string, version: number, versionRowId: string, fromPageVersion: number, toPageVersion: number) {
+    const v = this.versions.find((x) => x.id === versionRowId && x.policyId === policyId && x.version === version && x.pageVersion === fromPageVersion);
+    if (!v) return false;
+    v.pageVersion = toPageVersion;
     return true;
   }
   async latestVersion(policyId: string) {

@@ -200,8 +200,13 @@ export async function settlePublished(policy: Policy, page: PublishedPage, deps:
   }
 
   // Exact match: the version now belongs to this published page version, then staged -> active in one statement.
+  // Only the row whose OWN text is the published text, stamped by a compare-and-set on its id and the page version
+  // read (review fix S4): a number reused meanwhile (discarded, then staged again with other text) is never stamped.
   const v = await repo.getVersion(policy.id, w.version);
-  if (v && v.pageVersion !== page.version) await repo.saveVersion({ ...v, pageVersion: page.version });
+  if (!v || !sameText(page.sentences, textKey(asSentences(v.sentences)))) return { kind: 'nothing-staged' };
+  if (v.pageVersion !== page.version && !(await repo.stampVersion(policy.id, w.version, v.id, v.pageVersion, page.version))) {
+    return { kind: 'nothing-staged' };
+  }
   let counts = none;
   try {
     counts = await repo.activateStaged(policy.id, page.version, undefined); // keeps the approver stamped at staging

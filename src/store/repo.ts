@@ -281,6 +281,12 @@ export interface Repo {
    * notices by it). No notice exists for it (a guard). True when the version was deleted.
    */
   reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string): Promise<boolean>;
+  /**
+   * Stamps the published page version on the version row `versionRowId`, only while it still has `fromPageVersion`
+   * (the value the caller read): a compare-and-set, so a publish never stamps a row it didn't read, such as a NEW row
+   * that reused the number (review fix S4). True when it was stamped.
+   */
+  stampVersion(policyId: string, version: number, versionRowId: string, fromPageVersion: number, toPageVersion: number): Promise<boolean>;
   saveRules(rules: Rule[], meta?: RuleMeta): Promise<void>;
   listRules(policyId: string, status?: RuleStatus): Promise<StoredRule[]>;
   /**

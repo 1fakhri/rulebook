@@ -370,8 +370,11 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     const repo = new SqlRepo();
     affected = 0;
     expect(await repo.reclaimVersion('p1', 2, 'pv-row', 'st-old')).toBe(false);
-    expect(executed).toHaveLength(1); // refused: no rule is touched
-    const del = executed[0];
+    // S5: the staging is renumbered first (pinned by id, discarded only), then the guarded DELETE
+    expect(executed[0].query).toBe("UPDATE stagings SET version = -version WHERE id = ? AND policy_id = ? AND version = ? AND status IN ('withdrawn', 'superseded')");
+    expect(executed[0].params).toEqual(['st-old', 'p1', 2]);
+    expect(executed).toHaveLength(2); // the DELETE refused: no rule is touched
+    const del = executed[1];
     expect(del.query).toMatch(/^DELETE FROM policy_versions WHERE id = \? AND policy_id = \? AND version = \? AND page_version = 0/);
     for (const guard of [
       "NOT EXISTS (SELECT 1 FROM rules r WHERE r.policy_id = ? AND r.version = ? AND r.status <> 'retired')",
@@ -382,13 +385,23 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(del.params).toEqual(['pv-row', 'p1', 2, 'p1', 2, 'p1', 2, 'p1', 2, 2, 'p1', 2]);
     affected = 1;
     expect(await repo.reclaimVersion('p1', 2, 'pv-row', 'st-old')).toBe(true);
-    expect(executed[2].query).toBe("UPDATE stagings SET version = -version WHERE id = ? AND policy_id = ? AND version = ? AND status IN ('withdrawn', 'superseded')");
-    expect(executed[2].params).toEqual(['st-old', 'p1', 2]);
-    expect(executed[3].query).toBe("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'");
-    expect(executed[3].params).toEqual(['p1', 2]);
+    expect(executed[2].query).toContain('UPDATE stagings SET version = -version');
+    expect(executed[3].query).toMatch(/^DELETE FROM policy_versions/);
+    expect(executed[4].query).toBe("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'");
+    expect(executed[4].params).toEqual(['p1', 2]);
     // a reused number can tie with the discarded staging: the live one is the latest
     await repo.latestStaging('p1');
-    expect(executed[4].query).toContain("ORDER BY staged_at DESC, version DESC, (status IN ('staged', 'active')) DESC");
+    expect(executed[5].query).toContain("ORDER BY staged_at DESC, version DESC, (status IN ('staged', 'active')) DESC");
+  });
+
+  it('fix round 1 S4: stampVersion is ONE compare-and-set UPDATE on the row id and the page version read', async () => {
+    const repo = new SqlRepo();
+    affected = 0;
+    expect(await repo.stampVersion('p1', 2, 'pv-row', 0, 4)).toBe(false);
+    expect(executed[0].query).toBe('UPDATE policy_versions SET page_version = ? WHERE id = ? AND policy_id = ? AND version = ? AND page_version = ?');
+    expect(executed[0].params).toEqual([4, 'pv-row', 'p1', 2, 0]);
+    affected = 1;
+    expect(await repo.stampVersion('p1', 2, 'pv-row', 0, 4)).toBe(true);
   });
 
   it('task 16p: the flag pass is marked running, and finishing it records the count and clears the mark in one statement', async () => {

@@ -260,6 +260,8 @@ describe('task 16p: reclaimVersion (MemoryRepo)', () => {
       await make(repo);
       expect(await repo.reclaimVersion('p1', 2, 'pv2', 'st2withdrawn'), why).toBe(false);
       expect(await repo.latestVersion('p1'), why).toBe(2);
+      // S5: the staging was renumbered first; a refused delete puts it back
+      expect((await repo.getStaging('st2withdrawn'))?.version, why).toBe(2);
     }
     expect(await (await discarded()).reclaimVersion('p1', 2, 'another-row', 'st2withdrawn')).toBe(false);
   });

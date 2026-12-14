@@ -231,10 +231,15 @@ export class SqlRepo implements Repo {
   }
 
   /**
-   * ONE conditional DELETE of the pinned version row (every guard in the same statement), then its retired rules: see
-   * Repo.reclaimVersion. A row that went live, or that a decision or notice cites, is never deleted.
+   * See Repo.reclaimVersion. Order (review fix S5): the discarded staging is renumbered to -version first (pinned by
+   * id, withdrawn or superseded only), then ONE guarded DELETE of the pinned version row, then its retired rules. When
+   * the DELETE refuses (the version went live, a decision or notice cites it), the renumber is put back.
    */
   async reclaimVersion(policyId: string, version: number, versionRowId: string, stagingId: string) {
+    const moved = await exec(
+      "UPDATE stagings SET version = -version WHERE id = ? AND policy_id = ? AND version = ? AND status IN ('withdrawn', 'superseded')",
+      stagingId, policyId, version,
+    );
     const n = await exec(
       `DELETE FROM policy_versions WHERE id = ? AND policy_id = ? AND version = ? AND page_version = 0
          AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.policy_id = ? AND r.version = ? AND r.status <> 'retired')
@@ -243,14 +248,21 @@ export class SqlRepo implements Repo {
          AND NOT EXISTS (SELECT 1 FROM notices x WHERE x.policy_id = ? AND x.version = ?)`,
       versionRowId, policyId, version, policyId, version, policyId, version, policyId, version, version, policyId, version,
     );
-    if (n === 0) return false;
-    // The discarded staging keeps its record under -version: nothing stale shares (policy, version) with a reuse.
-    await exec(
-      "UPDATE stagings SET version = -version WHERE id = ? AND policy_id = ? AND version = ? AND status IN ('withdrawn', 'superseded')",
-      stagingId, policyId, version,
-    );
+    if (n === 0) {
+      if (moved > 0) await exec('UPDATE stagings SET version = ? WHERE id = ? AND version = ?', version, stagingId, -version);
+      return false;
+    }
     await exec("DELETE FROM rules WHERE policy_id = ? AND version = ? AND status = 'retired'", policyId, version);
     return true;
+  }
+
+  /** Repo.stampVersion: ONE compare-and-set UPDATE on the row id and the page version read (review fix S4). */
+  async stampVersion(policyId: string, version: number, versionRowId: string, fromPageVersion: number, toPageVersion: number) {
+    const n = await exec(
+      'UPDATE policy_versions SET page_version = ? WHERE id = ? AND policy_id = ? AND version = ? AND page_version = ?',
+      toPageVersion, versionRowId, policyId, version, fromPageVersion,
+    );
+    return n > 0;
   }
 
   async latestVersion(policyId: string) {
