@@ -181,9 +181,11 @@ body {
 .rb-cards > li + li {
   border-top: 1px solid var(--ds-border);
 }
+/* taste-4 ruling 6: the rule rows keep the Policy text column's rhythm: the same line height (1.6) and a block padding
+   on the same scale as a sentence's (space.100 + the divider ~ space.075 x 2 + space.050), so the two columns line up */
 .rb-card {
   background: var(--ds-surface);
-  padding: var(--ds-space-200) var(--ds-space-150);
+  padding: var(--ds-space-100) var(--ds-space-150);
   margin: 0 calc(-1 * var(--ds-space-150));
   transition: box-shadow 200ms ease-out, background-color 200ms ease-out;
   scroll-margin: var(--ds-space-400);
@@ -1153,7 +1155,7 @@ button.rb-pq-chip:hover {
   font-weight: var(--ds-font-weight-semibold);
 }
 .rb-rs--edit {
-  line-height: 2;
+  line-height: 1.6;
 }
 .rb-rule-change {
   margin: var(--ds-space-100) 0 0;
@@ -1186,7 +1188,7 @@ button.rb-pq-chip:hover {
   align-items: center;
   max-width: 100%;
   font: inherit;
-  line-height: 1.5rem;
+  line-height: inherit;
   font-weight: var(--ds-font-weight-bold);
   color: var(--ds-text);
   background: transparent;
@@ -1406,22 +1408,21 @@ button.rb-pq-chip:hover {
 }
 
 /* Needs a human, collapsed to one line once drafts exist */
+/* one line of running text (it wraps as text at 390, the dot and "Show it" staying with their words) */
 .rb-needs-line {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--ds-space-050);
+  display: block;
   margin: 0;
   font: var(--ds-font-body);
   color: var(--ds-text-subtle);
 }
 .rb-needs-dot {
+  display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--ds-icon-warning);
-  flex: none;
-  align-self: center;
+  margin-inline-end: var(--ds-space-075);
+  vertical-align: 1px;
 }
 
 /* Byline: each rule is its cited sentence (compact quote) and THE rule sentence */
