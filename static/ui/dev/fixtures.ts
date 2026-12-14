@@ -34,10 +34,10 @@ const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 
 const GROUP = P.GROUP;
 export const PAGE_TITLE = POLICY_TITLE;
-/** The sample page's sentences (src/sample/policy.ts), word for word: the sample notice first, then the policy. */
+/** The sample page's sentences (src/sample/policy.ts), word for word: the policy, then the sample notice as the last paragraph. */
 const TEXT = policySentences(GROUP).map((s) => s.text);
 const at = (part: string) => TEXT.findIndex((t) => t.includes(part));
-/** Where each sentence of the story sits on the page (0-based): computed, so the notice can move the numbers. */
+/** Where each sentence of the story sits on the page (0-based): computed, never written down. */
 const I = {
   about: at('This page is'), main: at('$500'), big: at('$5,000'), dispute: at('billing dispute'), self: at('does not count'), records: at('Each refund request'),
 };

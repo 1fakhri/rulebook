@@ -45,8 +45,9 @@ type Options = {
 /**
  * One editor sentence as a PolicyQuote item: "§N" marker, text, and a meta line only when it asks for action (taste-3
  * ruling 5): "Needs a human", "Not drafted: …", "New on the page", "Changed since the draft". A sentence that requires
- * nothing is a quiet dimmed sentence with no label; a mapped sentence has no "1 rule" (its rule is beside it); a
- * built-in one (judge fix 3) has no line either. Screen readers still hear every sentence's full status in its label.
+ * nothing is a quiet dimmed sentence with no label; a mapped sentence has no "1 rule" (its rule is beside it). A
+ * built-in one keeps "Always enforced: …" (judge fix 3; fix round 1: the judges asked for that clarity, so it counts as
+ * actionable). Screen readers still hear every sentence's full status in its label.
  */
 export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
   // judge fix 3: a sentence the engine always enforces, or one that requires nothing, never needs a human or a rule
@@ -64,7 +65,7 @@ export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
               : o.drafted
                 ? NOT_DRAFTED
                 : '';
-  const actionable = o.ruleCount === 0 && sentence.role !== 'built_in' && sentence.role !== 'not_requirement' ? full : '';
+  const actionable = o.ruleCount === 0 && sentence.role !== 'not_requirement' ? full : '';
   const change = sentence.diff === 'changed' ? 'Changed since the draft' : sentence.diff === 'moved' ? 'Moved since the draft' : '';
   const note = [actionable, change].filter(Boolean).join(' · ');
   const said = [full, change].filter(Boolean).join(' · ');
@@ -73,7 +74,7 @@ export function sentenceItem(sentence: SentenceView, o: Options): QuoteItem {
     n: sentence.n,
     text: <SentenceText sentence={sentence} />,
     note: note || undefined,
-    noteTone: o.needsHuman && o.ruleCount === 0 && !sentence.role ? 'warning' : undefined,
+    noteTone: o.needsHuman && o.ruleCount === 0 && !sentence.role ? 'warning' : sentence.role === 'built_in' ? 'subtle' : undefined,
     dim: o.ruleCount === 0 && sentence.role === 'not_requirement' && !o.needsHuman,
     sentenceId: sentence.id,
     selected: o.selected,

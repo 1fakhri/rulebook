@@ -651,7 +651,7 @@ async function stepPage(c: Ctx): Promise<boolean> {
         status: 'current',
         title,
         ...(cr.spaceHomepageId ? { parentId: cr.spaceHomepageId } : {}),
-        // The first line is the sample notice, naming what this setup created (the space only when it made it).
+        // The last paragraph is the sample notice, naming what this setup created (the space only when it made it).
         body: { representation: 'storage', value: policyStorage({ group, project: cr.projectName ?? PROJECT_NAME, space: cr.spaceCreated ? SPACE_NAME : null }) },
       });
       if (!p.id) throw new PlatformError(0, 'createPage');

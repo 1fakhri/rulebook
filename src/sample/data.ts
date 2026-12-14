@@ -24,7 +24,7 @@ export const OPEN_COUNT = 5;
 export const WINDOW_DAYS = 30;
 /**
  * Realistic names (taste-3 ruling 1, reversing taste-2 ruling 7): the sample is labelled once per surface owner instead
- * (the page's first line, the project description, the `rulebook-sample` issue label and Rulebook's own setup copy).
+ * (the page's last paragraph, the project description, the `rulebook-sample` issue label and Rulebook's own setup copy).
  * A name someone else holds is never adopted: setup makes "Finance 2"... instead (src/sample/setup.ts).
  */
 export const SAMPLE_GROUP = 'Finance';

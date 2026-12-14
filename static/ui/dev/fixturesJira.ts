@@ -19,7 +19,7 @@ const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 
 // The sample's own names and sentences (UI gate 2 J-m6; taste-3 ruling 1): Refunds, Finance, and the page's $500 and
-// $5,000 sentences at their real numbers (after the sample notice and the page description).
+// $5,000 sentences at their real numbers (after the page description; the sample notice closes the page).
 const G = SAMPLE_GROUP;
 const PROJECT_NAME = SAMPLE_PROJECT_NAME;
 const N_MAIN = POLICY_SENTENCES.findIndex((s) => s.text.includes('$500')) + 1;

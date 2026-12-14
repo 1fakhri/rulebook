@@ -23,9 +23,10 @@ describe('editor sentence meta lines', () => {
     expect(it2.label).toBe(`Sentence 3, ${NOT_A_REQUIREMENT}`);
   });
 
-  it('a built-in sentence has no line and is not dimmed (it is enforced)', () => {
+  it('a built-in sentence keeps its "Always enforced" line (fix round 1) and is not dimmed (it is enforced)', () => {
     const it3 = sentenceItem(s({ role: 'built_in' }), base);
-    expect(it3.note).toBeUndefined();
+    expect(it3.note).toBe(ALWAYS_ENFORCED_SELF_APPROVAL);
+    expect(it3.noteTone).toBe('subtle');
     expect(it3.dim).toBe(false);
     expect(it3.label).toBe(`Sentence 3, ${ALWAYS_ENFORCED_SELF_APPROVAL}`);
   });

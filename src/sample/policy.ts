@@ -1,6 +1,7 @@
 /**
- * The sample policy page. Its first line is the sample notice (taste-3 ruling 1: the sample is labelled once per
- * surface owner, here in the page body), then the policy itself. Each sentence is tagged with what Rulebook's strict
+ * The sample policy page: the policy itself, then the sample notice as its last paragraph (taste-3 ruling 1: the
+ * sample is labelled once per surface owner, here in the page body; fix round 1: last, so the policy's own sentences
+ * keep §1-§3). Each sentence is tagged with what Rulebook's strict
  * fallback parser should make of it against the sample's own catalog (test/sample/policy.test.ts checks every tag):
  *
  * - rule: the fallback parser maps it to a rule (Rovo does too).
@@ -31,8 +32,6 @@ const removeLine = (n: SampleNames): string =>
 export function policySentences(names: string | Partial<SampleNames> = {}): PolicySentence[] {
   const n: SampleNames = { ...DEFAULT_NAMES, ...(typeof names === 'string' ? { group: names } : names) };
   return [
-    { text: 'Sample policy created by Rulebook.', expect: 'needs-human', note: 'not a rule: the sample notice' },
-    { text: removeLine(n), expect: 'needs-human', note: 'not a rule: the sample notice, what to delete' },
     {
       text: `This page is the refund policy for customers of the ${n.project} project.`,
       expect: 'needs-human',
@@ -64,22 +63,25 @@ export function policySentences(names: string | Partial<SampleNames> = {}): Poli
       expect: 'needs-human',
       note: 'not a rule: what a request holds',
     },
+    // the sample notice closes the page (lead ruling, fix round 1): the policy keeps §1-§3 as every guide cites them
+    { text: 'Sample policy created by Rulebook.', expect: 'needs-human', note: 'not a rule: the sample notice' },
+    { text: removeLine(n), expect: 'needs-human', note: 'not a rule: the sample notice, what to delete' },
   ];
 }
 
 /** The page's sentences with the default names (what a fresh site gets). */
 export const POLICY_SENTENCES: PolicySentence[] = policySentences();
 
-/** Index (0-based) of the main $500 sentence: the page's rules start after the notice and the page description. */
+/** Index (0-based) of the main $500 sentence (after the page description). */
 export const MAIN_SENTENCE = POLICY_SENTENCES.findIndex((s) => s.text.includes('$500'));
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
- * Confluence storage format of the page: the sample notice as the first paragraph (in italics), then four short
- * paragraphs (no headings, so every line is a sentence).
+ * Confluence storage format of the page: four short paragraphs (no headings, so every line is a sentence), then the
+ * sample notice as the last paragraph, in italics.
  */
 export function policyStorage(names: string | Partial<SampleNames> = {}): string {
-  const [n1, n2, s1, s2, s3, s4, s5, s6] = policySentences(names).map((s) => esc(s.text));
-  return `<p><em>${n1} ${n2}</em></p><p>${s1}</p><p>${s2} ${s3}</p><p>${s4} ${s5}</p><p>${s6}</p>`;
+  const [s1, s2, s3, s4, s5, s6, n1, n2] = policySentences(names).map((s) => esc(s.text));
+  return `<p>${s1}</p><p>${s2} ${s3}</p><p>${s4} ${s5}</p><p>${s6}</p><p><em>${n1} ${n2}</em></p>`;
 }

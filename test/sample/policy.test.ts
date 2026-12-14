@@ -25,18 +25,20 @@ const opts = { groups: GROUPS, projectKey: 'RFS' };
 describe('sample policy page', () => {
   const sentences = splitSentences(policyStorage());
 
-  it('splits into exactly the page sentences, in order, the sample notice first', () => {
+  it('splits into exactly the page sentences, in order: the policy keeps §1-§3, the sample notice closes the page', () => {
     expect(sentences.map((s) => s.text)).toEqual(POLICY_SENTENCES.map((s) => s.text));
-    expect(sentences[0].text).toBe('Sample policy created by Rulebook.');
-    expect(sentences[1].text).toBe(`Delete the ${SAMPLE_PROJECT_NAME} project, the ${SAMPLE_SPACE_NAME} space and the ${SAMPLE_GROUP} group to remove it.`);
+    expect(sentences[0].text).toMatch(/^This page is the refund policy/);
+    expect(sentences.slice(1, 3).map((s) => s.text.match(/\$[\d,]+/)?.[0])).toEqual(['$500', '$5,000']);
+    expect(sentences.at(-2)!.text).toBe('Sample policy created by Rulebook.');
+    expect(sentences.at(-1)!.text).toBe(`Delete the ${SAMPLE_PROJECT_NAME} project, the ${SAMPLE_SPACE_NAME} space and the ${SAMPLE_GROUP} group to remove it.`);
     expect(sentences[MAIN_SENTENCE].text).toContain('$500');
   });
 
   it('the notice names what the setup really created: another group or project name, or no space of its own', () => {
     const names = { group: `${SAMPLE_GROUP} 2`, project: `${SAMPLE_PROJECT_NAME} 2`, space: null };
     const texts = splitSentences(policyStorage(names)).map((s) => s.text);
-    expect(texts[1]).toBe(`Delete the ${names.project} project, this page and the ${names.group} group to remove it.`);
-    expect(texts[2]).toContain(`the ${names.project} project.`);
+    expect(texts.at(-1)).toBe(`Delete the ${names.project} project, this page and the ${names.group} group to remove it.`);
+    expect(texts[0]).toContain(`the ${names.project} project.`);
     expect(texts.filter((t) => t.includes(`${names.group} approval`))).toHaveLength(2);
     // the department in the judgment sentence is never renamed
     expect(texts.find((t) => t.includes('billing dispute'))).toContain(', and Finance should use judgment');
