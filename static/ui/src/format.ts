@@ -21,15 +21,16 @@ export const STATUS_APPEARANCE: Record<RuleView['status'], LozengeAppearance> = 
 };
 
 /**
- * Outcome lozenges (UI gate 2 J-M10). A transition Rulebook couldn't check but REFUSED reads as refused, in the danger
- * appearance, never as a warning; one it let through reads "Let through: not checked". The Decisions filter and its
- * headline use the same categories (RESULT_CATEGORIES), so a row is counted under the filter that finds it.
+ * Outcome lozenges (UI gate 2 J-M10), short (taste-4 ruling 4): a transition Rulebook couldn't check but REFUSED is
+ * "Refused", in the danger appearance, never a warning; one it let through is "Not checked" (warning). The longer reason
+ * lives in the row's reason text. The Decisions filter and its headline use the same categories (RESULT_CATEGORIES), so a
+ * row is counted under the filter that finds it.
  */
 export const RESULT_LABEL: Record<DecisionResultView, string> = {
   pass: 'Passed',
   block: 'Blocked',
-  indeterminate: 'Refused: not checked',
-  not_checked: 'Let through: not checked',
+  indeterminate: 'Refused',
+  not_checked: 'Not checked',
   not_applicable: "Didn't apply",
   override: 'Override',
 };
@@ -128,10 +129,12 @@ export function decisionRules(rows: DecisionView[]): DecisionRule[] {
 }
 
 /**
- * A row's short outcome: the lozenge already says "not checked", so a "Not checked: " lead is dropped ("Amount is
- * empty, so Rulebook refused the transition."). The row shows it in full (it wraps).
+ * A row's outcome text beside its lozenge. When the lozenge already says "Not checked" (let through), the reason's
+ * "Not checked: " lead is dropped ("Rulebook hit an internal error, so the transition was let through."). A "Refused"
+ * row keeps it: the reason is where the longer "not checked" story lives (taste-4 ruling 4). It wraps in full.
  */
-export function shortReason(reason: string): string {
+export function shortReason(reason: string, result?: DecisionResultView): string {
+  if (result !== undefined && result !== 'not_checked') return reason;
   const rest = reason.replace(/^not checked:\s*/i, '');
   return rest === reason || !rest ? reason : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
 }

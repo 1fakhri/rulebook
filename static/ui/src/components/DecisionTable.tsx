@@ -45,7 +45,7 @@ export function DecisionTable({ rows, rules, onShowRule, caption = 'Decisions Ru
                   <Lozenge appearance={RESULT_APPEARANCE[d.result]}>{RESULT_LABEL[d.result]}</Lozenge>
                 </td>
                 <td data-label="Outcome" className="rb-dec-reason">
-                  {shortReason(d.reason)}
+                  {shortReason(d.reason, d.result)}
                 </td>
                 <td data-label="Rule" className="rb-dec-chip">
                   {/* no visible rule (a hidden or unresolved policy): nothing, never "No rule" (16h review minor 2) */}

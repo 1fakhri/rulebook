@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ruleSentence } from '../../../src/domain/ruleWords';
-import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, citation, citeLabel, decisionRules, policyCiteLabel, resultCounts, shortReason } from './format';
+import { RESULT_APPEARANCE, RESULT_CATEGORIES, RESULT_LABEL, STATUS_APPEARANCE, STATUS_LABEL, citation, citeLabel, decisionRules, policyCiteLabel, resultCounts, shortReason } from './format';
 import { wordDiff } from './textDiff';
+import { NOT_CHECKED_INTERNAL } from '../../../src/domain/ruleWords';
 import type { DecisionResultView, DecisionView, RuleView } from './types';
 
 const rule: RuleView = {
@@ -28,6 +29,13 @@ describe('rule copy', () => {
   it('UI gate 2 J-M10: a refused, unchecked transition is a danger "Refused" lozenge; the headline counts by filter category', () => {
     expect(RESULT_APPEARANCE.indeterminate).toBe(RESULT_APPEARANCE.block);
     expect(RESULT_LABEL.indeterminate).toMatch(/^Refused/);
+    // taste-4 ruling 4: short lozenges; the reason text carries the rest
+    expect(RESULT_LABEL.indeterminate).toBe('Refused');
+    expect(RESULT_LABEL.not_checked).toBe('Not checked');
+    for (const label of Object.values(RESULT_LABEL)) expect(label.split(' ').length, label).toBeLessThanOrEqual(2);
+    // the byline's "Active" is ADS success
+    expect(STATUS_LABEL.active).toBe('Active');
+    expect(STATUS_APPEARANCE.active).toBe('success');
     expect(RESULT_APPEARANCE.not_checked).toBe('warning');
     // Every filter category's label is the lozenge its rows show.
     for (const c of RESULT_CATEGORIES) expect(c.label).toBe(RESULT_LABEL[c.result]);
@@ -93,6 +101,10 @@ describe('Decisions: each rule once, one line per row (taste-1 ruling 1)', () =>
   });
   it('a row\'s short reason drops the "Not checked: " the lozenge already says', () => {
     expect(shortReason('Not checked: Amount is empty, so Rulebook refused the transition.')).toBe('Amount is empty, so Rulebook refused the transition.');
+    // taste-4 ruling 4: a "Refused" row keeps the full reason (the lozenge is short); a "Not checked" row drops the lead
+    const refused = 'Not checked: Amount is empty, so Rulebook refused the transition.';
+    expect(shortReason(refused, 'indeterminate')).toBe(refused);
+    expect(shortReason(NOT_CHECKED_INTERNAL, 'not_checked')).toBe(NOT_CHECKED_INTERNAL.replace(/^Not checked: (.)/, (_, c: string) => c.toUpperCase()));
     expect(shortReason('No Finance approval found.')).toBe('No Finance approval found.');
     expect(shortReason('Blocked by a Rulebook policy (v1 §3).')).toBe('Blocked by a Rulebook policy (v1 §3).');
   });
