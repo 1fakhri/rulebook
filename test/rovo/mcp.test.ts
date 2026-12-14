@@ -16,6 +16,11 @@ const env = vi.hoisted(() => ({
   groupsStatus: 200,
   consent: false,
   userPaths: [] as string[],
+  projectType: 'business',
+  approvals404: false,
+  hiddenFields: [] as string[],
+  requestTypeField: false,
+  requestTypeValue: null as string | null,
 }));
 
 vi.mock('@forge/resolver', () => ({
@@ -60,7 +65,7 @@ import type { Rule } from '../../src/domain/rules';
 import { splitSentences } from '../../src/domain/sentences';
 import { rovoCheckDeps } from '../../src/index';
 import {
-  CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, POLICY_QUOTE_NOTE, checkPolicy, rovoAction, type RovoDeps,
+  CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, POLICY_QUOTE_NOTE, UNCONFIRMED_WHY, checkPolicy, rovoAction, unconfirmedReason, type RovoDeps,
 } from '../../src/rovo/actions';
 import { userCheckDeps } from '../../src/rovo/checkDeps';
 import { createLimiter } from '../../src/security/limits';
@@ -83,11 +88,11 @@ const POLICY: Policy = {
 const RULE: Rule = { ...AMOUNT_RULE, version: 3, status: 'active', sentenceIds: [REFUND.id] };
 
 /** The production wiring of the action (src/index.ts), with the store and limiter in memory. */
-async function wired() {
+async function wired(rules: Rule[] = [RULE]) {
   const repo = new MemoryRepo(() => new Date(NOW));
   await repo.upsertPolicy(POLICY);
   await repo.saveVersion({ id: 'pv3', policyId: POLICY.id, version: 3, pageVersion: 7, sentences: SENTENCES, publishedAt: NOW });
-  await repo.saveRules([RULE]);
+  await repo.saveRules(rules);
   const limiter = createLimiter(repo, () => new Date(NOW));
   const charges: { user: string; kind: string }[] = [];
   const deps: RovoDeps = {
@@ -113,7 +118,10 @@ const evaluated = (approved: boolean) =>
   });
 
 beforeEach(() => {
-  Object.assign(env, { appCalls: 0, pageVisible: true, approved: false, groupsStatus: 200, consent: false, userPaths: [] });
+  Object.assign(env, {
+    appCalls: 0, pageVisible: true, approved: false, groupsStatus: 200, consent: false, userPaths: [],
+    projectType: 'business', approvals404: false, hiddenFields: [], requestTypeField: false, requestTypeValue: null,
+  });
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -135,6 +143,17 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
     ]);
   });
 
+  it('the Request Type field id is read once per invocation, never shared between invocations (minor 5)', async () => {
+    const fieldReads = () => env.userPaths.filter((p) => p === '/rest/api/3/field').length;
+    const one = userCheckDeps();
+    await one.getRequestTypeFieldId();
+    await one.getRequestTypeFieldId();
+    expect(fieldReads()).toBe(1);
+    await userCheckDeps().getRequestTypeFieldId();
+    expect(fieldReads()).toBe(2);
+    expect(env.appCalls).toBe(0);
+  });
+
   for (const approved of [false, true]) {
     it(`answers in one self-contained line, ${approved ? 'with' : 'without'} the Finance approval, and never calls asApp`, async () => {
       env.approved = approved;
@@ -143,7 +162,8 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
       const want = evaluated(approved);
       expect(want.result).toBe(approved ? 'pass' : 'block');
       const ask = `Would moving PAY-1 to ${RULE.scope.transitionName} be allowed now?`;
-      const source = `§${SECTION} of ${POLICY.title} v${RULE.version}`;
+      // Run 8 I1: the title is quoted (page text), and the note frames titles as data too
+      const source = `§${SECTION} of "${POLICY.title}" v${RULE.version}`;
       expect(out.answer).toBe(
         approved
           ? `${ask} Yes: ${source} applies, and PAY-1 meets every Rulebook rule that applies now. ${want.reason}`
@@ -163,10 +183,13 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
     env.pageVisible = false;
     const { deps } = await wired();
     const out = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
-    expect(out.answer).toBe(`Would moving PAY-1 to ${RULE.scope.transitionName} be allowed now? No: ${HIDDEN_SOURCE} applies. ${evaluated(false).reason}`);
-    expect(out.governedBy).toEqual([expect.objectContaining({ policy: HIDDEN_POLICY, citation: `v${RULE.version}`, sentence: '' })]);
+    expect(out.answer).toBe(`Would moving PAY-1 be allowed now? No: ${HIDDEN_SOURCE} would refuse this move.`);
+    expect(out.governedBy).toEqual([{ ruleId: RULE.id, policy: HIDDEN_POLICY, citation: `v${RULE.version}`, sentence: '', result: 'block' }]);
     const all = JSON.stringify(out);
-    for (const secret of [POLICY.title, REFUND.text, '§']) expect(all).not.toContain(secret);
+    // Run 8 L2: no title, §, sentence, group, transition, field or threshold
+    for (const secret of [POLICY.title, REFUND.text, '§', RULE.requirement.group, RULE.scope.transitionName, RULE.conditions[0].fieldName, String(RULE.conditions[0].value)]) {
+      expect(all, secret).not.toContain(secret);
+    }
     expect(env.appCalls).toBe(0);
   });
 
@@ -180,7 +203,7 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
       expect(why.result).toBe('indeterminate');
       expect(out.wouldPassNow).toBe(false);
       expect(out.answer).toBe(
-        `Would moving PAY-1 to ${RULE.scope.transitionName} be allowed now? No: §${SECTION} of ${POLICY.title} v${RULE.version} applies. ` +
+        `Would moving PAY-1 to ${RULE.scope.transitionName} be allowed now? No: §${SECTION} of "${POLICY.title}" v${RULE.version} applies. ` +
         `Rulebook can't check it now (${why.reason.replace(/\.$/, '')}), so it would refuse the move.`,
       );
     } finally {
@@ -191,13 +214,62 @@ describe('check-policy over MCP (Task 16j): every read as the caller', () => {
     expect(other.answer).toContain('No active Rulebook rule governs project PAY');
   });
 
-  it('charges the read limiter exactly as before: one read point per call, keyed by the caller', async () => {
+  it('charges its own check limiter: one point per call, keyed by the caller, never the shared read bucket (Run 8 L3)', async () => {
     const { deps, repo, charges } = await wired();
     await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
     await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
-    expect(charges).toEqual([{ user: LEAD, kind: 'read' }, { user: LEAD, kind: 'read' }]);
+    expect(charges).toEqual([{ user: LEAD, kind: 'check' }, { user: LEAD, kind: 'check' }]);
     // the next reservation in this hour is the third: nothing else was charged
-    expect(await repo.reserveLimit(`read:user:${LEAD}`, NOW)).toBe(3);
+    expect(await repo.reserveLimit(`check:user:${LEAD}`, NOW)).toBe(3);
+    expect(await repo.reserveLimit(`read:user:${LEAD}`, NOW)).toBe(1);
+    expect(await repo.reserveLimit('read:install:install', NOW)).toBe(1);
+  });
+
+  describe('where the caller sees less than the validator, never "yes" (Run 8 L1)', () => {
+    const unconfirmed = (why: keyof typeof UNCONFIRMED_WHY) => unconfirmedReason('PAY-1', why);
+
+    it('(a) a service desk request whose approvals answer 404 to the caller: null, not a history fallback', async () => {
+      Object.assign(env, { projectType: 'service_desk', approvals404: true });
+      const { deps } = await wired();
+      const out = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(out).toMatchObject({ wouldPassNow: null, answer: unconfirmed('approvals'), reason: unconfirmed('approvals') });
+      // the same 404 on a project that isn't a service desk is "no JSM approvals": the answer stands
+      Object.assign(env, { projectType: 'business' });
+      const plain = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(plain.wouldPassNow).toBe(evaluated(false).result === 'pass');
+    });
+
+    it("(b) a rule's condition field missing from the caller's read: null, not \"no rule applies\"", async () => {
+      env.hiddenFields = [RULE.conditions[0].fieldId];
+      const { deps } = await wired();
+      const out = await checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, deps);
+      expect(out.governedBy.map((g) => g.result)).toEqual(['not_checked']);
+      expect(out).toMatchObject({ wouldPassNow: null, answer: unconfirmed('field') });
+      expect(out.answer).not.toContain(RULE.conditions[0].fieldName);
+    });
+
+    it('(c) a request-type-scoped rule on a service desk request whose request type the caller cannot see: null', async () => {
+      // the issue's type is "Refund", so only its request type can put this rule in scope
+      const SCOPED: Rule = { ...RULE, id: 'rule-scoped', scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund request' } };
+      // fresh deps per call, as in production (the Request Type field id is memoized per invocation)
+      const ask = async () => checkPolicy({ issueKey: 'PAY-1' }, MCP_CONTEXT, (await wired([SCOPED])).deps);
+      env.projectType = 'service_desk';
+      for (const [field, value] of [[false, null], [true, null]] as const) {
+        Object.assign(env, { requestTypeField: field, requestTypeValue: value });
+        const out = await ask();
+        expect(out.governedBy, `field ${field}`).toEqual([]);
+        expect(out, `field ${field}`).toMatchObject({ wouldPassNow: null, answer: unconfirmed('requestType') });
+      }
+      // seen and different: out of scope for sure, so yes
+      Object.assign(env, { requestTypeField: true, requestTypeValue: 'Something else' });
+      expect((await ask()).wouldPassNow).toBe(true);
+      // seen and matching: the rule governs it
+      env.requestTypeValue = 'Refund request';
+      expect((await ask()).governedBy.map((g) => g.ruleId)).toEqual([SCOPED.id]);
+      // not a service desk: request types don't exist, so an issue-type mismatch is certain
+      Object.assign(env, { projectType: 'business', requestTypeField: false, requestTypeValue: null });
+      expect((await ask()).wouldPassNow).toBe(true);
+    });
   });
 
   it('without "Browse users and groups" it says it could not check with your permissions, never a wrong answer', async () => {

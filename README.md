@@ -79,6 +79,7 @@ flowchart LR
   - previews: 6, and 20 per site;
   - drafting: 30;
   - reads: 60, and 600 per site;
+  - check-policy (Rovo agent and MCP clients): 60, and 1,000 per site, apart from the read limit;
   - feedback: 5;
   - sample setup: once per 10 minutes per site.
 

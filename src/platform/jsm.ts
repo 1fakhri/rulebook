@@ -25,7 +25,11 @@ const LIMIT = 50;
 const MAX_PAGES = 10;
 
 /** JSM approval entries, pending included. 404 on the first page (not a service desk issue) gives []; any other failure throws. */
-export type JsmApprovals = { present: boolean; entries: JsmApproval[] };
+/**
+ * `notFound`: Jira answered 404 on the first page. As the app that means "not a service desk request"; as the caller
+ * it can also mean "you can't view this request" (check-policy tells the two apart: src/rovo/actions.ts).
+ */
+export type JsmApprovals = { present: boolean; entries: JsmApproval[]; notFound?: true };
 
 /** As the app by default; check-policy reads as the caller (Task 16j). */
 export async function getApprovals(key: string, as: As = 'app'): Promise<JsmApprovals> {
@@ -35,7 +39,7 @@ export async function getApprovals(key: string, as: As = 'app'): Promise<JsmAppr
   let done = false;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await jira(as, route`/rest/servicedeskapi/request/${key}/approval?start=${start}&limit=${LIMIT}`);
-    if (res.status === 404 && page === 0) return { present: false, entries: [] };
+    if (res.status === 404 && page === 0) return { present: false, entries: [], notFound: true };
     if (!res.ok) throw new PlatformError(res.status, 'getApprovals');
     const body = (await res.json()) as ApprovalPage;
     const values = body.values ?? [];

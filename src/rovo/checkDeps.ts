@@ -14,14 +14,18 @@ import type { CheckDeps } from '../validator/governedTransition';
  * Differences from the app reads (the workflow validator and the issue panel keep those):
  * - the approvers' groups need the caller's "Browse users and groups" permission; without it Jira answers 403 and the
  *   dry run says it couldn't check with the caller's permissions (src/rovo/actions.ts), never a wrong answer;
- * - the Request Type field id is read fresh on each call (the process memo is for app reads only).
+ * - the Request Type field id is memoized per invocation only (this factory runs once per action call): the process
+ *   memo is for app reads only, so one user's view never serves another.
+ * Where the caller's view can differ from the app's (a JSM request whose approvals they can't see, a field or request
+ * type they can't see), check-policy answers "couldn't confirm", never "yes" (security re-check Run 8 L1).
  */
 export function userCheckDeps(): CheckDeps {
+  let requestTypeFieldId: Promise<string | undefined> | null = null;
   return {
     getIssue: (key, fields) => getIssue(key, 'user', fields),
     getTransitionsHistory: (key) => getTransitionsHistory(key, 'user'),
     getApprovals: (key) => getApprovals(key, 'user'),
     getUserGroups: (accountId) => getUserGroups(accountId, 'user'),
-    getRequestTypeFieldId: () => getRequestTypeFieldId('user'),
+    getRequestTypeFieldId: () => (requestTypeFieldId ??= getRequestTypeFieldId('user')),
   };
 }

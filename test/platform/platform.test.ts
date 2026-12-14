@@ -144,7 +144,7 @@ describe('jsm wrapper', () => {
       { accountId: 'b', displayName: '', decision: 'pending', at: '2026-11-30T10:00:00.000Z' },
     ]);
     requestJira.mockResolvedValueOnce(fail(404));
-    expect(await getApprovals('A-1')).toEqual({ present: false, entries: [] });
+    expect(await getApprovals('A-1')).toEqual({ present: false, entries: [], notFound: true });
   });
 
   it('403 and 500 throw instead of falling back', async () => {

@@ -8,11 +8,11 @@ import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { JsmApprovals } from '../../src/platform/jsm';
 import {
-  CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, MAX_NEEDS_HUMAN, POLICY_QUOTE_NOTE, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
+  CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, hiddenReason, MAX_NEEDS_HUMAN, POLICY_QUOTE_NOTE, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
   checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
 } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
-import { LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/limits';
+import { LIMITS, LIMIT_MESSAGE, LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
 import { StoreError, type Policy } from '../../src/store/repo';
 import { AMOUNT_RULE, POLICY_XHTML } from '../fixtures/policies';
@@ -379,38 +379,41 @@ describe('saveDraftRules', () => {
   });
 });
 
-describe('read limiter (check-policy, read-policy-page)', () => {
+describe('limiters (check-policy: its own `check` kind; read-policy-page: `read`)', () => {
   const read = (deps: RovoDeps, context: unknown = CONTEXT) => readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, context, deps);
   const check = (deps: RovoDeps, issueKey = 'PAY-1') => checkPolicy({ issueKey }, CONTEXT, deps);
 
-  it('both run under the read limiter, keyed by the caller from the Forge context', async () => {
+  it('each runs under its own kind, keyed by the caller from the Forge context (Run 8 L3)', async () => {
     const { deps, guardedCalls } = setup();
     await read(deps);
     await check(deps);
-    expect(guardedCalls).toEqual([{ user: LEAD, kind: 'read' }, { user: LEAD, kind: 'read' }]);
+    expect(guardedCalls).toEqual([{ user: LEAD, kind: 'read' }, { user: LEAD, kind: 'check' }]);
   });
 
-  it('the 61st read by one user in an hour is refused before any Jira call, whichever action', async () => {
+  it('the 61st call of a kind by one user in an hour is refused before any Jira call; the other kind is unaffected', async () => {
     const { deps, authzCalls } = setup();
-    for (let i = 0; i < 30; i++) {
-      await read(deps);
-      await check(deps);
-    }
+    const perUser = LIMITS.check.buckets[0].limit;
+    for (let i = 0; i < perUser; i++) await check(deps);
     const before = authzCalls.length;
     const err = await check(deps).catch((e) => e);
     expect(err).toBeInstanceOf(LimitError);
-    await expect(read(deps)).rejects.toThrow(LIMIT_MESSAGE);
     expect(authzCalls.length).toBe(before); // refused by the limiter: no permission check, no Jira call
     // the action wrapper gives the agent the plain limit copy
-    const { rovoCheckPolicy } = { rovoCheckPolicy: rovoAction(checkPolicy, () => deps) };
+    const rovoCheckPolicy = rovoAction(checkPolicy, () => deps);
     expect(await rovoCheckPolicy({ issueKey: 'PAY-1' }, CONTEXT)).toEqual({ error: LIMIT_MESSAGE });
+    // MCP and Rovo checks never use up the shared read bucket
+    for (let i = 0; i < LIMITS.read.buckets[0].limit; i++) await read(deps);
+    await expect(read(deps)).rejects.toThrow(LIMIT_MESSAGE);
   });
 
-  it('the installation is capped at 600 reads an hour across users', async () => {
+  it('the installation is capped per kind: check at its own install limit, read at 600', async () => {
     const { deps, repo } = setup();
     const w = '2026-07-10T12:00:00.000Z';
-    for (let i = 0; i < 600; i++) await repo.reserveLimit('read:install:install', w);
+    for (let i = 0; i < LIMITS.check.buckets[1].limit; i++) await repo.reserveLimit('check:install:install', w);
     await expect(check(deps)).rejects.toThrow(LimitError);
+    expect(await read(deps)).toMatchObject({ pageId: PAGE_ID });
+    for (let i = 0; i < LIMITS.read.buckets[1].limit; i++) await repo.reserveLimit('read:install:install', w);
+    await expect(read(deps)).rejects.toThrow(LimitError);
   });
 
   it('bad input and an anonymous caller are refused before the limiter (never charged)', async () => {
@@ -426,7 +429,8 @@ describe('read limiter (check-policy, read-policy-page)', () => {
     const { deps, repo } = setup({ canView: false, admin: false });
     for (let i = 0; i < 3; i++) await expect(check(deps)).rejects.toThrow(AuthzError);
     for (let i = 0; i < 2; i++) await expect(read(deps)).rejects.toThrow(AuthzError);
-    expect(await repo.reserveLimit(`read:user:${LEAD}`, NOW /* NOW is the start of its hour window */)).toBe(6);
+    expect(await repo.reserveLimit(`check:user:${LEAD}`, NOW /* NOW is the start of its hour window */)).toBe(4);
+    expect(await repo.reserveLimit(`read:user:${LEAD}`, NOW)).toBe(3);
   });
 });
 
@@ -675,15 +679,28 @@ describe('fix round 1: checkPolicy', () => {
     expect(views).toHaveBeenCalledWith(PAGE_ID);
 
     const hidden = await seeded({ canViewPolicy: false });
+    // the last decision's own reason names the rule's details
+    const logged = `Refund amount over ${RULE.conditions[0].value}: ${RULE.requirement.group} approval required before ${RULE.scope.transitionName}.`;
+    await hidden.repo.logDecision({ issueKey: 'PAY-1', policyId: POLICY.id, ruleId: RULE.id, result: 'block', reason: logged, evidence: {}, at: '2026-07-09T00:00:00.000Z' });
     const b = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, hidden.deps);
-    // Task 16j: a hidden policy keeps only its version, no title and no § (check-policy is also an MCP tool)
-    expect(b.governedBy).toEqual([expect.objectContaining({ policy: HIDDEN_POLICY, citation: 'v3', sentence: '' })]);
-    expect(b.reason).toContain(`${HIDDEN_POLICY} v3: `);
-    expect(b.answer).toContain(HIDDEN_SOURCE);
+    // Task 16j + Run 8 L2: a hidden policy gives its version and the outcome only, as the issue panel does
+    expect(b.governedBy).toEqual([{ ruleId: RULE.id, policy: HIDDEN_POLICY, citation: 'v3', sentence: '', result: 'block' }]);
+    expect(b.reason).toBe(`No. Rulebook would refuse a move of PAY-1 now: ${HIDDEN_POLICY} v3 would refuse it.`);
+    expect(b.answer).toBe(`Would moving PAY-1 be allowed now? No: ${HIDDEN_SOURCE} would refuse this move.`);
+    expect(b.lastDecision).toEqual({ result: 'block', reason: hiddenReason('block'), at: '2026-07-09T00:00:00.000Z' });
     const all = JSON.stringify(b);
-    expect(all).not.toContain('Refund policy');
-    expect(all).not.toContain(REFUND.text);
-    expect(all).not.toContain('§');
+    for (const detail of [POLICY.title, REFUND.text, '§', RULE.requirement.group, RULE.scope.transitionName, RULE.conditions[0].fieldName, String(RULE.conditions[0].value)]) {
+      expect(all, detail).not.toContain(detail);
+    }
+  });
+
+  it('a hidden policy that lets the issue through: yes, with no rule details (Run 8 L2)', async () => {
+    const hidden = await seeded({ canViewPolicy: false, issue: issue({ customfield_amount: 100 }) });
+    const out = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, hidden.deps);
+    expect(out.wouldPassNow).toBe(true);
+    expect(out.answer).toBe('Would moving PAY-1 be allowed now? Yes: no Rulebook rule applies to PAY-1 right now.');
+    const all = JSON.stringify(out);
+    for (const detail of [RULE.requirement.group, RULE.scope.transitionName, RULE.conditions[0].fieldName]) expect(all, detail).not.toContain(detail);
   });
 
   it("uses the issue's stored project, not the key prefix", async () => {

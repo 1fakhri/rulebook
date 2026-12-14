@@ -48,7 +48,7 @@ Step 1 takes about 4 minutes. Everything after it takes about 2.
     - For your own projects, Jira runs the check only where the workflow has the validator **Rulebook policy check**. To add it, go to the project's workflow, open the transition, choose Validators, then Add. The sample project has it already.
 
 ## Ask from any AI agent (Atlassian MCP)
-Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code, Claude, Cursor, any MCP client) can ask whether an issue is allowed under policy. It runs as you and sees only what you can see in Jira and Confluence. This feature is in Preview on Atlassian's side.
+Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code, Claude, Cursor, any MCP client) can ask whether an issue is allowed under policy. It runs as you: it reads Jira and Confluence with your permissions. For a policy whose page you can't view, it says only whether that policy would refuse the move: no title, section, group, transition or field. When your permissions hide something the check needs (a request's approvals, a field a rule checks, or the request type), it says it couldn't confirm rather than "yes". This feature is in Preview on Atlassian's side.
 
 1. **Switch the tool on (site or org admin, once per site).**
    - Go to **admin.atlassian.com → Apps → Sites →** your site **→ Connected apps**.
@@ -61,9 +61,9 @@ Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code,
    Then run `/mcp` in Claude Code and choose **rulebook** to sign in.
 4. **Sign in.** A browser window opens Atlassian's OAuth consent. Sign in, pick the site where Rulebook is installed, and approve.
 5. **Ask.** For example: "Using Rulebook, would moving RFS-141 to Pay refund be allowed?" Use the key of the request from step 5 of the 2-minute path.
-   - The tool answers in one line, for example: "Would moving RFS-141 to Pay refund be allowed now? No: §2 of Refund & Payments Policy v1 applies. When Amount is over $500, 1 Finance approval before Pay refund is required, but no valid approval was found."
-   - If you can't view the policy page, the answer names no policy and no section.
-   - Each check counts toward the same limit as asking the Rovo agent: 60 per person per hour.
+   - The tool answers in one line, for example: "Would moving RFS-141 to Pay refund be allowed now? No: §2 of "Refund & Payments Policy" v1 applies. When Amount is over $500, 1 Finance approval before Pay refund is required, but no valid approval was found."
+   - If you can't view the policy page, the answer says only "No: a Rulebook policy whose page you can't view would refuse this move."
+   - Checks from MCP clients and the Rovo agent share one limit: 60 per person per hour (1,000 per site), apart from Rulebook's other limits.
 
 ## Troubleshooting
 - **"Allow Rulebook to work as you":**

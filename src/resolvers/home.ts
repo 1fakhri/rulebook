@@ -3,7 +3,7 @@ import { PlatformError } from '../platform/http';
 import type { ApprovalRequestMark, IssueTypeInfo, UserInfo } from '../platform/jira';
 import type { Outcome } from '../validator/governedTransition';
 import {
-  HIDDEN_POLICY, ISSUE_KEY, RovoInputError, governingOutcomes, issueKeyOf, issueProjectOf, policyCiter, type Citation, type Input,
+  HIDDEN_POLICY, ISSUE_KEY, RovoInputError, governingOutcomes, hiddenReason, issueKeyOf, issueProjectOf, policyCiter, type Citation, type Input,
   type RovoDeps,
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError } from '../security/authz';
@@ -72,18 +72,8 @@ export const CANT_COMMENT_MESSAGE = "You can't comment on this request, so Ruleb
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 const RESULTS: DecisionResult[] = ['pass', 'block', 'not_applicable', 'indeterminate', 'not_checked', 'override'];
-/** How a result reads in a neutral (page-gated) reason: "Blocked by a Rulebook policy (v2 §2 §3)." (UI gate 2 J-m12) */
-export function hiddenReason(result: DecisionResult, cite?: string): string {
-  const p = `a Rulebook policy${cite ? ` (${cite})` : ''}`;
-  switch (result) {
-    case 'block': return `Blocked by ${p}.`;
-    case 'pass': return `Passed ${p}.`;
-    case 'not_applicable': return `${p.charAt(0).toUpperCase()}${p.slice(1)} didn't apply.`;
-    case 'indeterminate': return `Refused: ${p} couldn't be checked.`;
-    case 'not_checked': return `Let through: ${p} couldn't be checked.`;
-    default: return `Overridden past ${p}.`;
-  }
-}
+/** How a result reads in a neutral (page-gated) reason: shared with check-policy (src/rovo/actions.ts). */
+export { hiddenReason };
 /** Most severe first: a check's result is its most severe decision. */
 const SEVERITY: DecisionResult[] = ['block', 'indeterminate', 'not_checked', 'override', 'pass', 'not_applicable'];
 
