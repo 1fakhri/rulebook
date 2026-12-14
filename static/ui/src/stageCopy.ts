@@ -1,4 +1,5 @@
 import { plural } from './format';
+import { waitingText } from './stagingCopy';
 import type { StageResult, StagingView } from './types';
 
 /**
@@ -31,10 +32,13 @@ export function stagedFlag(r: StageResult) {
   };
 }
 
-/** The editor's staged SectionMessage (a change waiting for publish): one short sentence (taste-4 ruling 3). */
+/**
+ * The editor's staged SectionMessage (a change waiting for publish): the waiting state as its title (round-2 fix 7),
+ * then one short sentence (taste-4 ruling 3) saying it moves on by itself, and who then hears about it.
+ */
 export function stagedMessage(s: StagingView) {
   return {
-    title: `v${s.version} is staged`,
-    body: `It goes live when the page is published with the previewed text${s.openAffected ? `, and Rulebook comments on the ${plural(s.openAffected, 'open request')} it flags` : ''}.`,
+    title: waitingText(s.version),
+    body: `This updates on its own when the publish lands${s.openAffected ? `; Rulebook then comments on the ${plural(s.openAffected, 'open request')} it flags` : ''}.`,
   };
 }

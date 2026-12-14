@@ -621,17 +621,18 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           </SectionMessage>
         );
       }
+      // at most one meta line: what to do (a proposed edit) or who then hears about it; the waiting line says the rest
+      const stagedLine = stagedView.state === 'active'
+        ? `v${stagedView.version} is in force in ${s.policy?.projectKey ?? 'the project'} now.`
+        : proposed
+          ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
+          : openCount ? `Rulebook then comments on the ${plural(openCount, 'open request')} it affects.` : null;
       return (
         <div className="rb-stage-bar">
           <div className="rb-stack-050">
-            <StagingStatus staging={stagedView} />
-            <p className="rb-meta">
-              {stagedView.state === 'active'
-                ? `v${stagedView.version} is in force in ${s.policy?.projectKey ?? 'the project'} now.`
-                : proposed
-                  ? 'Make the same edit on the page and publish it. The published text must match what you previewed.'
-                  : `Publish the page with this text to make it live.${openCount ? ` Rulebook then comments on the ${plural(openCount, 'open request')} it affects.` : ''}`}
-            </p>
+            {/* staged: the explicit waiting state (round-2 fix 7); the editor's status poll moves it to Active */}
+            <StagingStatus staging={stagedView} waiting />
+            {stagedLine && <p className="rb-meta">{stagedLine}</p>}
           </div>
           {stagedView.state !== 'active' && (
             <div className="rb-row">

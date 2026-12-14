@@ -41,10 +41,12 @@ describe('editor header: one line', () => {
 });
 
 describe('staged banner: one short sentence', () => {
-  it('says when it goes live and the open requests it comments on', () => {
+  it('its title is the waiting state; the sentence says it moves on by itself and the open requests it comments on', () => {
     const staging = { version: 2, state: 'staged' as const, stagedAt: '2026-12-10T10:00:00Z', notPreviewed: 1, openAffected: 3 };
     const m = stagedMessage(staging);
-    expect(m.title).toBe(`v${staging.version} is staged`);
+    // round-2 fix 7: the explicit waiting state
+    expect(m.title).toBe(`Staged as v${staging.version} · waiting for the page to be published with this text`);
+    expect(m.body).toMatch(/^This updates on its own when the publish lands/);
     expect(sentences(m.body)).toBe(1);
     expect(m.body).toContain(`${staging.openAffected} open requests`);
     expect(sentences(stagedMessage({ ...staging, openAffected: 0 }).body)).toBe(1);

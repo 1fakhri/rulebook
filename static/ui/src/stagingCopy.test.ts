@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PUBLISHED_DIFFERS, notPreviewedText, stagingDisplay, stagingText } from './stagingCopy';
+import { PUBLISHED_DIFFERS, notPreviewedText, stagingDisplay, stagingText, waitingText } from './stagingCopy';
 
 const base = { version: 2, stagedAt: '2026-12-07T10:00:00.000Z', notPreviewed: 0, openAffected: 3 };
 
@@ -24,5 +24,11 @@ describe('staged change copy', () => {
     expect(notPreviewedText({ ...base, state: 'staged' })).toBeNull();
     expect(notPreviewedText({ ...base, state: 'active', notPreviewed: 1 })).toBeNull();
     expect(PUBLISHED_DIFFERS).toBe('Published text differs from what you previewed. Preview again.');
+  });
+});
+
+describe('the waiting state after Stage change (round-2 fix 7)', () => {
+  it('names the staged version and what it waits for', () => {
+    for (const v of [2, 7]) expect(waitingText(v)).toBe(`Staged as v${v} · waiting for the page to be published with this text`);
   });
 });

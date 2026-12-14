@@ -28,6 +28,13 @@ export function stagingText(s: StagingView): string {
   return `v${s.version} staged · goes live on publish`;
 }
 
+/**
+ * The waiting state after "Stage change" (mock-judge round 2, fix 7), in the editor and the preview: the change is
+ * staged and nothing happens until the page is published with the previewed text. The editor's status poll moves it
+ * on by itself when the publish lands (no new polling).
+ */
+export const waitingText = (version: number) => `Staged as v${version} · waiting for the page to be published with this text`;
+
 export const STAGING_EXPIRED = 'Staged change expired. Preview again.';
 
 /** "1 sentence wasn't previewed; review it in Rulebook" (null when every sentence was previewed). */

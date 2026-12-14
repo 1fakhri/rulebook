@@ -17,6 +17,17 @@ describe('staged change surfaces render the same version and count', () => {
     expect(expired).toContain('Expired');
     expect(expired).not.toContain('>Staged<');
   });
+  it("the preview's stage bar after Stage change: the explicit waiting state, until the poll moves it on (round-2 fix 7)", () => {
+    const waiting = renderToStaticMarkup(<StagingStatus staging={staging} waiting />);
+    expect(waiting).toContain('>Staged<');
+    expect(waiting).toContain(`Staged as v${staging.version} · waiting for the page to be published with this text`);
+    expect(waiting).toContain('role="status"');
+    expect(waiting).not.toContain('goes live on publish');
+    // once the publish lands (the editor's poll reloads the state), the same surface says it is live
+    expect(renderToStaticMarkup(<StagingStatus staging={{ ...staging, state: 'active', flagged: 3 }} waiting />)).toContain('v2 active · 3 requests flagged');
+    // a staged change that can't go live is never "waiting"
+    expect(renderToStaticMarkup(<StagingStatus staging={{ ...staging, publishedDiffers: 5 }} waiting />)).not.toContain('waiting for');
+  });
   it('the stage card', () => {
     const c = stageCard(2, 3);
     expect(c.title).toBe('Stage this change as v2');

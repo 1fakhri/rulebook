@@ -468,12 +468,25 @@ function stagingScenarios(): Scenario[] {
       },
     },
     {
-      ...pre, name: 'preview-staged', title: 'Stage: staged (Flag)', note: 'After Stage change: Flag bottom-left, the bar shows "v2 staged · goes live on publish".',
+      ...pre, name: 'preview-staged', title: 'Stage: staged (Flag)', note: 'After Stage change: Flag bottom-left, the bar shows "Staged as v2 · waiting for the page to be published with this text".',
       responses: {
         getPolicyState: before(stagedState()), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
         stageChange: ok(staged), getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
       },
       after: stage,
+    },
+    {
+      ...pre, name: 'preview-staged-waiting', title: 'Stage: waiting for publish',
+      note: 'After Stage change, the Flag dismissed: the bar\'s explicit waiting state, "Staged as v2 · waiting for the page to be published with this text".',
+      responses: {
+        getPolicyState: before(stagedState()), startReplay: P.startFor(), getReplay: done, feedbackPrompt: noPrompt,
+        stageChange: ok(staged), getDraftStatus: ok({ latestVersion: 2, staging: sv() }),
+      },
+      after: async (root) => {
+        await stage(root);
+        // the success Flag auto-dismisses after 8 s; wait it out so the bar shows on its own
+        await wait(9000);
+      },
     },
     {
       ...pre, name: 'preview-staged-differs', title: 'Stage: published text differs', note: 'The page was published with other text: staged stays, "Preview again".',

@@ -1,5 +1,5 @@
 import { Lozenge } from './Lozenge';
-import { notPreviewedText, stagingDisplay, stagingText } from '../stagingCopy';
+import { notPreviewedText, stagingDisplay, stagingText, waitingText } from '../stagingCopy';
 import type { StagingView } from '../types';
 
 export { PUBLISHED_DIFFERS, STAGING_EXPIRED } from '../stagingCopy';
@@ -24,7 +24,11 @@ export function StagingLozenge({ state }: { state: StagingView['state'] }) {
   );
 }
 
-export function StagingStatus({ staging, inRulebook = false }: { staging: StagingView; inRulebook?: boolean }) {
+/**
+ * `waiting` (the preview's stage bar after "Stage change", round-2 fix 7): a staged change reads as the explicit waiting
+ * state, "Staged as v2 · waiting for the page to be published with this text", as the editor's staged banner does.
+ */
+export function StagingStatus({ staging, inRulebook = false, waiting = false }: { staging: StagingView; inRulebook?: boolean; waiting?: boolean }) {
   const extra = notPreviewedText(staging, inRulebook);
   const display = stagingDisplay(staging);
   return (
@@ -36,7 +40,9 @@ export function StagingStatus({ staging, inRulebook = false }: { staging: Stagin
         ) : (
           <StagingLozenge state={staging.state} />
         )}
-        <span className="rb-meta-inline">{stagingText(staging)}</span>
+        <span className={waiting && display === 'staged' ? 'rb-p' : 'rb-meta-inline'}>
+          {waiting && display === 'staged' ? waitingText(staging.version) : stagingText(staging)}
+        </span>
       </div>
       {extra && <p className="rb-meta">{extra}</p>}
     </div>
