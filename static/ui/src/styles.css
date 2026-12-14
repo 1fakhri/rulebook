@@ -629,23 +629,44 @@ span.rb-stack-075 {
   min-width: 0;
 }
 
-/* First run: two paths, sections on the page surface divided by an ADS divider (taste-1 ruling 3), top-aligned and
-   sized to their content, so no empty well sits under a button (ruling 8) */
-.rb-onboarding {
+/* First run (taste-4 ruling 1): the two paths stacked on the left, divided by an ADS divider (taste-1 ruling 3) and
+   sized to their content; "What you'll see" on the right, wide enough for the strip's per-request marks */
+.rb-first-run {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 0;
   align-items: start;
-  border-top: 1px solid var(--ds-border);
+}
+.rb-onboarding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  padding-right: var(--ds-space-400);
 }
 .rb-path {
-  padding: var(--ds-space-300) var(--ds-space-400) 0 0;
+  padding: var(--ds-space-100) 0 var(--ds-space-300);
   min-width: 0;
 }
 .rb-path + .rb-path {
+  border-top: 1px solid var(--ds-border);
+  padding-top: var(--ds-space-300);
+}
+.rb-example {
+  min-width: 0;
+  /* a flex column: the quote and the headline zero their own margins, so a stack's sibling margin wouldn't apply */
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-200);
   border-left: 1px solid var(--ds-border);
-  padding-left: var(--ds-space-400);
-  padding-right: 0;
+  padding: var(--ds-space-100) 0 var(--ds-space-300) var(--ds-space-400);
+}
+.rb-example-headline {
+  font: var(--ds-font-heading-small);
+  font-weight: var(--ds-font-weight-regular);
+  max-width: 60ch;
+}
+.rb-example-headline .rb-figure {
+  font-weight: var(--ds-font-weight-bold);
 }
 .rb-steps {
   margin: 0;
@@ -816,16 +837,19 @@ span.rb-stack-075 {
     width: auto;
     height: 2px;
   }
-  .rb-onboarding {
+  .rb-first-run {
     grid-template-columns: minmax(0, 1fr);
   }
-  .rb-path,
-  .rb-path + .rb-path {
-    padding: var(--ds-space-200) 0 var(--ds-space-300);
-    border-left: 0;
+  .rb-onboarding {
+    padding-right: 0;
   }
-  .rb-path + .rb-path {
+  .rb-path {
+    padding: var(--ds-space-200) 0 var(--ds-space-300);
+  }
+  .rb-example {
+    border-left: 0;
     border-top: 1px solid var(--ds-border);
+    padding: var(--ds-space-300) 0 0;
   }
   .rb-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2479,15 +2503,17 @@ html[data-color-mode='dark'] .rb-activity-legend {
 
 /* ---- First run (taste-3 ruling 3): what the sample holds, and the own-page steps behind one disclosure */
 .rb-sample-list {
-  display: grid;
-  gap: var(--ds-space-100);
-}
-.rb-sample-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-100);
+  margin: 0;
+  padding-left: var(--ds-space-250);
+  list-style: disc;
   font: var(--ds-font-body);
   color: var(--ds-text);
+}
+.rb-sample-list li + li {
+  margin-top: var(--ds-space-050);
+}
+.rb-sample-list li::marker {
+  color: var(--ds-text-subtle);
 }
 .rb-own-steps {
   margin-top: var(--ds-space-100);

@@ -4,41 +4,27 @@ import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import { router } from '@forge/bridge';
-import { QuoteToRule } from '../../components/QuoteToRule';
 import { LinesSkeleton } from '../../components/Skeleton';
 import { checkStep } from '../../enforcementCopy';
 import type { Host } from '../../host';
 import type { SampleStatusResult } from '../../types';
-import { SAMPLE_GROUP, SAMPLE_MAIN_N, sampleMainSentence } from '../../sampleCopy';
 
 const SampleSetup = lazy(() => import('../../components/SampleSetup').then((m) => ({ default: m.SampleSetup })));
-
-/** The sample's own main sentence and the rule it becomes (the names the sample really creates: UI gate 2 J-m6). */
-const GROUP = SAMPLE_GROUP;
-const EXAMPLE_SENTENCE = sampleMainSentence(GROUP);
-const EXAMPLE_RULE = {
-  conditions: [{ fieldId: 'amount', fieldName: 'Amount', op: '>' as const, value: 500 }],
-  exceptions: [{ fieldId: 'plan', fieldName: 'Customer plan', op: '=' as const, value: 'Enterprise' }],
-  requirement: { group: GROUP, minCount: 1 },
-  scope: { transitionName: 'Pay refund' },
-};
+// the example computes the sample's requests in code: its own chunk, so the home's first paint doesn't wait for it
+const ImpactExample = lazy(() => import('../../components/ImpactExample').then((m) => ({ default: m.ImpactExample })));
 
 /**
- * First run, inside the home's own shell (taste-3 ruling 3): the example across both columns, then two paths top-aligned
- * and sized to their content; one column at 390. The sample path shows what the sample holds; the own-page path keeps
- * its manual steps behind one disclosure, so the screen isn't a document.
+ * First run, inside the home's own shell (taste-3 ruling 3): the two paths stacked on the left, top-aligned and sized to
+ * their content; on the right, "What you'll see", the impact preview's headline and strip on the sample's own requests,
+ * labelled Example (taste-4 ruling 1), so the screen shows the product's best moment on arrival. One column at 390.
+ * The own-page path keeps its manual steps behind one disclosure, so the screen isn't a document.
  */
 export function Onboarding({ host, sample, onTry }: { host: Host; sample: SampleStatusResult | null; onTry?: () => void }) {
   const confluence = host.siteUrl ? `${host.siteUrl}/wiki` : '/wiki';
   const [steps, setSteps] = useState(false);
   const Chevron = steps ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <div className="rb-stack-300">
-      <QuoteToRule
-        label="Example: a policy sentence and the rule Rulebook makes from it"
-        items={[{ key: 'main', n: SAMPLE_MAIN_N, text: EXAMPLE_SENTENCE }]}
-        rule={EXAMPLE_RULE}
-      />
+    <div className="rb-first-run">
       <div className="rb-onboarding">
         <section className="rb-path rb-stack-200" aria-labelledby="rb-path-sample">
           <Heading size="xsmall" as="h2" id="rb-path-sample">
@@ -91,6 +77,9 @@ export function Onboarding({ host, sample, onTry }: { host: Host; sample: Sample
           </div>
         </section>
       </div>
+      <Suspense fallback={<LinesSkeleton lines={4} label="Loading the example" />}>
+        <ImpactExample />
+      </Suspense>
     </div>
   );
 }

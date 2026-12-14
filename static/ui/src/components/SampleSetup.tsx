@@ -3,10 +3,6 @@ import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import SectionMessage from '@atlaskit/section-message';
 import { router } from '@forge/bridge';
-import IconTile from '@atlaskit/icon/icon-tile';
-import PageIcon from '@atlaskit/icon/core/page';
-import PeopleGroupIcon from '@atlaskit/icon/core/people-group';
-import TaskIcon from '@atlaskit/icon/core/task';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
 import { setupProgress } from '../sampleProgress';
@@ -147,22 +143,13 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
       {!done && !(p && (running || resumable)) &&
         (embedded ? (
           <>
-            {/* what the sample holds, as a short visual list (taste-3 ruling 3) */}
-            <ul className="rb-plain-list rb-sample-list" aria-label="What the sample creates">
+            {/* what the sample holds: a plain list, figures in bold, no icons (taste-4 ruling 1) */}
+            <ul className="rb-sample-list" aria-label="What the sample creates">
+              <li>A refund policy page</li>
               <li>
-                <IconTile icon={PageIcon} appearance="blue" size="small" label="" />
-                <span>A refund policy page</span>
+                <strong className="rb-figure">{SAMPLE_REQUESTS}</strong> refund requests
               </li>
-              <li>
-                <IconTile icon={TaskIcon} appearance="blueBold" size="small" label="" />
-                <span>
-                  <span className="rb-figure">{SAMPLE_REQUESTS}</span> refund requests
-                </span>
-              </li>
-              <li>
-                <IconTile icon={PeopleGroupIcon} appearance="gray" size="small" label="" />
-                <span>{group} approvers, with you in the group</span>
-              </li>
+              <li>{group} approvers, with you in the group</li>
             </ul>
             <p className="rb-p">
               All sample data, in a new {project} project, {space} space and {group} group. Takes about four minutes.

@@ -5,90 +5,36 @@
  * and 5 open; 12 newly blocked, 3 open requests affected, 8 blocked either way, 120 pass; v1 in force, the edit is v2.
  * None of it is a real customer or record.
  */
-import { evaluateRule } from '../../../src/domain/evaluate';
-import { buildEvidence } from '../../../src/domain/evidence';
 import { ruleSentence } from '../../../src/domain/ruleWords';
-import type { Rule } from '../../../src/domain/rules';
-import { FIELD, JUDGE, SAMPLE_GROUP, SAMPLE_SEED, generateSample, historyOf, sampleRule, type SampleRequest } from '../../../src/sample/data';
+import { SAMPLE_GROUP } from '../../../src/sample/data';
+import { sampleImpactRows, sampleRuleAt, sampleRuleWords, sampleSentenceAt } from '../src/sampleImpact';
 import type { ReplayRowView, ReplaySentenceView, ReplayView, Result, StartReplayResult } from '../src/types';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
 const iso = (t: number) => new Date(t).toISOString();
-const ymd = (t: number) => iso(t).slice(0, 10);
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
 
 export const GROUP = SAMPLE_GROUP;
 /** The person who ran the sample setup: the sample's one Finance approver. */
 export const APPROVER = 'Dana Lee';
-const POLICY_SENTENCE = (n: number) => `Refunds over $${n.toLocaleString('en-US')} require ${GROUP} approval before payment unless the customer is on an Enterprise plan.`;
+const POLICY_SENTENCE = (n: number) => sampleSentenceAt(n, GROUP);
 
 type Verdict = ReplayRowView['before'];
 /** The sample rule at a threshold, with the ids the harness shows. */
-export const ruleAt = (n: number): Rule => ({ ...sampleRule(n), id: `r-refund-${n}` });
-
-/** One request judged as the validator would: its status history -> evidence -> the evaluator. */
-function judge(r: SampleRequest, rule: Rule): { result: Verdict; reason: string } {
-  const base = Date.parse('2026-01-01T00:00:00.000Z');
-  const issue = {
-    id: String(r.seq), key: r.ref,
-    fields: { [FIELD.amount]: r.amount, [FIELD.plan]: { value: r.plan }, reporter: { accountId: r.requesterIsJudge ? JUDGE : 'rulebook-app' }, creator: { accountId: 'rulebook-app' } },
-  };
-  const governed = r.open ? { toStatusId: 'paid', at: iso(base + (r.steps.length + 1) * 60_000) } : { toStatusId: 'paid' };
-  const ev = buildEvidence(issue, historyOf(r, base), { present: false, entries: [] }, { [JUDGE]: [GROUP] }, governed);
-  const out = evaluateRule(rule, ev);
-  return { result: out.result, reason: out.reason };
-}
-
-/** The approvals the setup records, as the preview's rows show them. */
-function approversOf(r: SampleRequest, at: number): ReplayRowView['approvers'] {
-  const t = iso(at + 3_600_000);
-  if (r.scenario === 'approved') return [{ name: APPROVER, at: t, decision: 'approved' }];
-  if (r.scenario === 'late') return [{ name: APPROVER, at: iso(at + 5 * 3_600_000), decision: 'approved', late: true }];
-  if (r.scenario === 'self') return [{ name: 'The requester', at: t, decision: 'approved' }];
-  if (r.scenario === 'withdrawn') return [{ name: APPROVER, at: t, decision: 'declined' }];
-  return [];
-}
+export const ruleAt = sampleRuleAt;
 
 /**
  * The replay rows for an edit from `from` to `to` dollars: the sample's 145 requests, keys RFS-1..RFS-145 (the open
- * ones RFS-141..145, as on the live site), only those of the last `windowDays` days for a shorter window.
+ * ones RFS-141..145, as on the live site), only those of the last `windowDays` days for a shorter window. The rows are
+ * the app's own (src/sampleImpact.ts), so the harness and the first run's example tell the same story.
  */
 export function sampleRows(from = 500, to = 300, windowDays = 30): ReplayRowView[] {
-  const sample = generateSample(SAMPLE_SEED, ymd(NOW));
-  const before = ruleAt(from);
-  const after = ruleAt(to);
-  const since = ymd(NOW - windowDays * DAY);
-  return sample.requests
-    .filter((r) => r.open || r.requestDate >= since)
-    .map((r) => {
-      const at = Date.parse(`${r.requestDate}T10:00:00.000Z`) + (r.seq % 7) * 3_600_000;
-      const b = judge(r, before);
-      const a = judge(r, after);
-      return {
-        key: `RFS-${r.seq}`,
-        issueType: { name: 'Task' },
-        open: r.open,
-        date: r.requestDate,
-        dateSource: 'request' as const,
-        ...(r.open ? {} : { transitionAt: iso(at + 2 * 3_600_000) }),
-        amount: r.amount,
-        amountField: 'Amount',
-        values: [{ field: 'Customer plan', value: r.plan }],
-        approvers: approversOf(r, at),
-        before: b.result,
-        after: a.result,
-        reason: a.reason,
-        ruleId: after.id,
-      };
-    });
+  return sampleImpactRows({ from, to, windowDays, now: NOW, approver: APPROVER });
 }
 
 /** THE rule words of the previewed rule (RuleSentence above the tables). */
-export const rulesAt = (n: number) => {
-  const r = ruleAt(n);
-  return [{ id: r.id, rule: { conditions: r.conditions, exceptions: r.exceptions, requirement: { group: r.requirement.group, minCount: r.requirement.minCount }, scope: { transitionName: r.scope.transitionName } } }];
-};
+export const rulesAt = sampleRuleWords;
 export const ruleTextAt = (n: number) => ruleSentence(ruleAt(n));
 
 const stops = (v: Verdict) => v === 'block' || v === 'indeterminate';

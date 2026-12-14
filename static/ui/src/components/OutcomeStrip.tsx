@@ -255,10 +255,12 @@ function DayStrip({ rows, windowStart, windowEnd, width, label, notRead, hintId 
 
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0, rules }: {
+export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0, rules, tabs = true }: {
   rows: ReplayRowView[]; windowStart: string; windowEnd: string; label: string; notRead?: number;
   /** The result's rules by id: each row's clause reads its deciding rule's requirement (review fix round 1). */
   rules?: RowRules;
+  /** The tabs below list every request (the preview); false for a strip shown alone (the first run's example). */
+  tabs?: boolean;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   /** The strip's own box, measured in both layouts (the plot element differs between them). */
@@ -341,7 +343,7 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
           <DayStrip rows={rows} windowStart={windowStart} windowEnd={windowEnd} width={width} label={label} notRead={notRead} hintId={hintId} />
         </div>
         <p id={hintId} className="rb-visually-hidden">
-          One stacked mark per day, split by outcome. Use the left and right arrow keys to read each day. The tabs below list every request.
+          One stacked mark per day, split by outcome. Use the left and right arrow keys to read each day.{tabs ? ' The tabs below list every request.' : ''}
         </p>
         <StripLegend rows={rows} notRead={notRead} />
       </div>
@@ -410,7 +412,7 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
         {tick && <Tooltip tick={tick} left={tipLeft} top={tipTop} rules={rules} />}
       </div>
       <p id={hintId} className="rb-visually-hidden">
-        One mark per request, on its request date (or the day it was paid, when it has none). Use the left and right arrow keys to read each request. The tabs below list them all.
+        One mark per request, on its request date (or the day it was paid, when it has none). Use the left and right arrow keys to read each request.{tabs ? ' The tabs below list them all.' : ''}
       </p>
       {/* read out for keyboard moves only; hovering is visual (the tooltip) and would flood a screen reader */}
       <p className="rb-visually-hidden" aria-live="polite">
