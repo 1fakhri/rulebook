@@ -51,8 +51,13 @@ const toInput = (f: Filter, cursor?: string): DecisionFilterInput => ({
  */
 function RuleLines({ rules, focused }: { rules: DecisionRule[]; focused: string | null }) {
   if (rules.length === 0) return null;
+  // a heading block of their own (taste-3 ruling 7), so the sentences read as the key to the rows' § markers
   return (
-    <ul className="rb-plain-list rb-dec-rules" aria-label="The rules these decisions checked">
+    <section className="rb-dec-rules-block rb-stack-100" aria-labelledby="rb-dec-rules-title">
+      <h2 className="rb-section-title" id="rb-dec-rules-title">
+        Rules in these decisions
+      </h2>
+    <ul className="rb-plain-list rb-dec-rules">
       {rules.map((r) => (
         <li key={r.key} id={r.domId} tabIndex={-1} className={`rb-dec-rule-line${focused === r.key ? ' is-highlighted' : ''}`}>
           <span className="rb-pq-chip" aria-hidden="true">
@@ -66,25 +71,31 @@ function RuleLines({ rules, focused }: { rules: DecisionRule[]; focused: string 
         </li>
       ))}
     </ul>
+    </section>
   );
 }
 
 /** The headline's period: the date filter's words when one is set, else "since <oldest loaded>" (UI gate 2 J-m3). */
 const RANGE_WORDS: Record<Exclude<Range, 'any'>, string> = { '1d': 'in the last 24 hours', '7d': 'in the last 7 days', '30d': 'in the last 30 days', '90d': 'in the last 90 days' };
 
-/** "Newest 12 decisions on requests you can view, in the last 30 days: 3 blocked · 8 passed · 1 refused, not checked." */
+/**
+ * "Newest 12 decisions you can view, since Dec 11: 3 blocked · 8 passed · 1 refused, not checked." Each count keeps its
+ * words together and the lines are balanced, so no category is left alone on the last line (taste-3 ruling 7).
+ */
 function Headline({ rows, more, range }: { rows: DecisionView[]; more: boolean; range: Range }) {
   const period = range !== 'any' ? `, ${RANGE_WORDS[range]}` : rows.length ? `, since ${shortDate(rows[rows.length - 1].at)}` : '';
   const counts = resultCounts(rows.map((d) => d.result));
   return (
-    <p className="rb-headline">
+    <p className="rb-headline rb-headline--balanced">
       {more ? 'Newest ' : ''}
-      <strong className="rb-figure">{rows.length}</strong> {rows.length === 1 ? 'decision' : 'decisions'} on requests you can view
+      <strong className="rb-figure">{rows.length}</strong> {rows.length === 1 ? 'decision' : 'decisions'} you can view
       {period}:{' '}
       {counts.map((c, i) => (
         <span key={c.result}>
           {i > 0 ? ' · ' : ''}
-          <strong className="rb-figure">{c.count}</strong> {c.word}
+          <span className="rb-nowrap">
+            <strong className="rb-figure">{c.count}</strong> {c.word}
+          </span>
         </span>
       ))}
       .

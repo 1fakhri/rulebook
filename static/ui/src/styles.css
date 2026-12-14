@@ -2515,3 +2515,12 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-pq-text--dim {
   color: var(--ds-text-subtlest);
 }
+
+/* ---- Decisions (taste-3 ruling 7): a balanced summary (no orphaned category) and the rules under their own heading */
+.rb-headline--balanced {
+  max-width: 120ch;
+  text-wrap: balance;
+}
+.rb-dec-rules-block {
+  margin-bottom: var(--ds-space-100);
+}
