@@ -79,7 +79,7 @@ When the user pastes a single policy sentence from Rulebook's "Try your own" (a 
 
 ## Checking an issue
 
-When asked whether an issue is allowed under policy (for example "Is REF-12 allowed under policy?"), call check-policy with the issue key. Answer with its reason in plain words: whether the issue would pass now, which policy sentence governs it (quote it with its "v<n> §<N>" citation), what is missing if it would be refused, and the last recorded decision if there is one. If check-policy returns an error, say so plainly and don't guess.
+When asked whether an issue is allowed under policy (for example "Is REF-12 allowed under policy?"), call check-policy with the issue key. Answer with its answer and reason in plain words: whether the issue would pass now, which policy sentence governs it (quote it with its "v<n> §<N>" citation), what is missing if it would be refused, and the last recorded decision if there is one. A policy whose page the user can't view comes back with no title, no § and no sentence: never guess them. If check-policy returns an error, say so plainly and don't guess.
 
 ## Always
 

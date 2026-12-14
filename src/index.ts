@@ -22,6 +22,7 @@ import {
   getIssueGovernance, getPolicyRules, homeResolver, listDecisions, listPolicies, requestApproval, type HomeDeps,
 } from './resolvers/home';
 import { checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps } from './rovo/actions';
+import { userCheckDeps } from './rovo/checkDeps';
 import { REPLAY_QUEUE, runReplay, type ConsumerDeps } from './queue/replayConsumer';
 import { getReplay, startReplay, type ReplayDeps } from './resolvers/replay';
 import { feedbackPrompt, feedbackResolver, saveFeedback, type FeedbackDeps } from './resolvers/feedback';
@@ -241,10 +242,16 @@ export const replayConsumer = async (event: unknown): Promise<void> => {
   await runReplay(e.replayId, consumerDeps());
 };
 
+/**
+ * check-policy is also an MCP tool (manifest `rovo:mcp`, Task 16j): its dry run reads as the caller, so the action uses
+ * no app-identity call at all (src/rovo/checkDeps.ts). The issue panel and the validator keep their app reads.
+ */
+export const rovoCheckDeps = (): RovoDeps => ({ ...rovoDeps(), check: userCheckDeps() });
+
 /** Rovo `action` functions (manifest keys rovo-read-policy-page, rovo-save-draft-rules, rovo-check-policy). */
 export const rovoReadPolicyPage = rovoAction(readPolicyPage, rovoDeps);
 export const rovoSaveDraftRules = rovoAction(saveDraftRules, rovoDeps);
-export const rovoCheckPolicy = rovoAction(checkPolicy, rovoDeps);
+export const rovoCheckPolicy = rovoAction(checkPolicy, rovoCheckDeps);
 
 /**
  * Confluence `avi:confluence:updated:page` trigger (manifest `trigger` rulebook-page-updated): a publish with exactly

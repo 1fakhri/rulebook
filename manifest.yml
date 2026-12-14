@@ -63,6 +63,16 @@ modules:
         - read-policy-page
         - save-draft-rules
         - check-policy
+  # Atlassian MCP server (Preview; Task 16j): outside AI agents (Claude, Cursor and other MCP clients) call check-policy
+  # at https://mcp.atlassian.com/forge/<app id> once a site admin switches the tool on (Administration > Apps > Sites >
+  # Connected apps). The tool runs as the invoking user, and check-policy reads only as the caller
+  # (src/rovo/checkDeps.ts). Only the read-only check is exposed: save-draft-rules writes, and read-policy-page hands
+  # raw page text and catalogs (some read as the app) to an agent that has no Rulebook prompt.
+  rovo:mcp:
+    - key: rulebook-mcp
+      name: Rulebook
+      tools:
+        - check-policy
   action:
     - key: read-policy-page
       name: Read policy page
@@ -120,8 +130,9 @@ modules:
       function: rovo-check-policy
       actionVerb: GET
       description: >-
-        Answers "is this issue allowed under policy, and why?" for a Jira issue. Read-only. Returns the governing
-        rules with their policy sentences, the last decision, whether it would pass now, and a plain reason.
+        Answers "is this Jira issue allowed under policy, and why?" for the approval policies Rulebook enforces.
+        Read-only, as the calling user. Returns answer (one line to relay, citing the governing policy section), the
+        governing rules and the last decision.
       inputs:
         issueKey:
           title: Issue key
@@ -219,6 +230,15 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/35c913d0-fae3-4e8c-a7f0-4f8bd57251ae
+  # Rovo metadata (required with rovo:mcp from 2027-01-05): Atlassian may group the MCP tools under a discovery tool
+  # named from the tag and keywords. tag <= 8, description <= 100, keywords <= 50 characters in all.
+  rovo:
+    tag: rulebk
+    description: Says whether a Jira issue is allowed under its approval policies, citing the policy section
+    keywords:
+      - policy-check
+      - approvals
+      - compliance
   compatibility:
     jira:
       required: true

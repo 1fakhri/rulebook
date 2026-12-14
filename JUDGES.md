@@ -47,6 +47,24 @@ Step 1 takes about 4 minutes. Everything after it takes about 2.
     - **Create policy page** puts the sentence on a new Confluence page as a draft for you to approve.
     - For your own projects, Jira runs the check only where the workflow has the validator **Rulebook policy check**. To add it, go to the project's workflow, open the transition, choose Validators, then Add. The sample project has it already.
 
+## Ask from any AI agent (Atlassian MCP)
+Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code, Claude, Cursor, any MCP client) can ask whether an issue is allowed under policy. It runs as you and sees only what you can see in Jira and Confluence. This feature is in Preview on Atlassian's side.
+
+1. **Switch the tool on (site or org admin, once per site).**
+   - Go to **admin.atlassian.com → Apps → Sites →** your site **→ Connected apps**.
+   - Open **Rulebook**. Under **Tools**, switch on **Check policy** (`check-policy`). It is off by default.
+2. **Open Rulebook in Jira once and choose Allow access** if it asks. The setup in step 1 of the 2-minute path already does this. The tool acts as you, and Atlassian needs that consent first.
+3. **Connect your MCP client.** The endpoint is `https://mcp.atlassian.com/forge/35c913d0-fae3-4e8c-a7f0-4f8bd57251ae`. In Claude Code:
+   ```
+   claude mcp add --transport http rulebook https://mcp.atlassian.com/forge/35c913d0-fae3-4e8c-a7f0-4f8bd57251ae
+   ```
+   Then run `/mcp` in Claude Code and choose **rulebook** to sign in.
+4. **Sign in.** A browser window opens Atlassian's OAuth consent. Sign in, pick the site where Rulebook is installed, and approve.
+5. **Ask.** For example: "Using Rulebook, would moving RFS-141 to Pay refund be allowed?" Use the key of the request from step 5 of the 2-minute path.
+   - The tool answers in one line, for example: "Would moving RFS-141 to Pay refund be allowed now? No: §2 of Refund & Payments Policy v1 applies. When Amount is over $500, 1 Finance approval before Pay refund is required, but no valid approval was found."
+   - If you can't view the policy page, the answer names no policy and no section.
+   - Each check counts toward the same limit as asking the Rovo agent: 60 per person per hour.
+
 ## Troubleshooting
 - **"Allow Rulebook to work as you":**
   - Atlassian is asking for consent. Choose **Allow access** in the prompt, then **Try again**.
@@ -61,4 +79,6 @@ Step 1 takes about 4 minutes. Everything after it takes about 2.
   - The panel says why. Choose **Continue setup** and it picks up where it stopped.
   - Setup runs once per 10 minutes per site.
 - **No Preview impact in the byline:** the page has no unpublished change. Edit the page and close it without publishing (step 6). Or open the editor, choose Preview impact, edit a sentence there, and choose **Preview this edit**.
+- **The MCP client lists no Rulebook tool:** a site admin has to switch it on in Connected apps (see "Ask from any AI agent"), and you have to pick that site when you sign in.
+- **The MCP tool says "Rulebook needs your permission first":** open **Apps → Rulebook** in Jira once, choose **Allow access**, then ask again.
 - **No Rulebook panel on a request:** open the request's full view. The **Rulebook** button sits with the other apps under the summary, and it opens the panel.

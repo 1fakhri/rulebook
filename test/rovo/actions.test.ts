@@ -8,7 +8,7 @@ import { PlatformError } from '../../src/platform/http';
 import type { JiraIssue } from '../../src/platform/jira';
 import type { JsmApprovals } from '../../src/platform/jsm';
 import {
-  HIDDEN_POLICY, MAX_NEEDS_HUMAN, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
+  CONSENT_MESSAGE, HIDDEN_POLICY, HIDDEN_SOURCE, MAX_NEEDS_HUMAN, POLICY_QUOTE_NOTE, MAX_NEEDS_HUMAN_INPUT_BYTES, MAX_NEEDS_HUMAN_QUOTE_CHARS, POLICY_TEXT_DATA_NOTE, MAX_RULES_INPUT_BYTES, RovoInputError, PAGE_TOO_LONG_MESSAGE, POLICY_LINK_MESSAGE, PageTooLongError, PolicyLinkError, UNKNOWN_SENTENCE_MESSAGE,
   checkPolicy, readPolicyPage, rovoAction, saveDraftRules, type RovoDeps,
 } from '../../src/rovo/actions';
 import { AUTHZ_MESSAGE, AuthzError } from '../../src/security/authz';
@@ -676,11 +676,14 @@ describe('fix round 1: checkPolicy', () => {
 
     const hidden = await seeded({ canViewPolicy: false });
     const b = await checkPolicy({ issueKey: 'PAY-1' }, CONTEXT, hidden.deps);
-    expect(b.governedBy).toEqual([expect.objectContaining({ policy: HIDDEN_POLICY, citation: `v3 §${SECTION}`, sentence: '' })]);
-    expect(b.reason).toContain(`${HIDDEN_POLICY} v3 §${SECTION}`);
+    // Task 16j: a hidden policy keeps only its version, no title and no § (check-policy is also an MCP tool)
+    expect(b.governedBy).toEqual([expect.objectContaining({ policy: HIDDEN_POLICY, citation: 'v3', sentence: '' })]);
+    expect(b.reason).toContain(`${HIDDEN_POLICY} v3: `);
+    expect(b.answer).toContain(HIDDEN_SOURCE);
     const all = JSON.stringify(b);
     expect(all).not.toContain('Refund policy');
     expect(all).not.toContain(REFUND.text);
+    expect(all).not.toContain('§');
   });
 
   it("uses the issue's stored project, not the key prefix", async () => {

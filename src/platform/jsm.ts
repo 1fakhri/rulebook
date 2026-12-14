@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { iso, jira, PlatformError, truncated } from './http';
+import { iso, jira, PlatformError, truncated, type As } from './http';
 
 export type JsmApproval = {
   accountId: string;
@@ -27,13 +27,14 @@ const MAX_PAGES = 10;
 /** JSM approval entries, pending included. 404 on the first page (not a service desk issue) gives []; any other failure throws. */
 export type JsmApprovals = { present: boolean; entries: JsmApproval[] };
 
-export async function getApprovals(key: string): Promise<JsmApprovals> {
+/** As the app by default; check-policy reads as the caller (Task 16j). */
+export async function getApprovals(key: string, as: As = 'app'): Promise<JsmApprovals> {
   const out: JsmApproval[] = [];
   let present = false;
   let start = 0;
   let done = false;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await jira('app', route`/rest/servicedeskapi/request/${key}/approval?start=${start}&limit=${LIMIT}`);
+    const res = await jira(as, route`/rest/servicedeskapi/request/${key}/approval?start=${start}&limit=${LIMIT}`);
     if (res.status === 404 && page === 0) return { present: false, entries: [] };
     if (!res.ok) throw new PlatformError(res.status, 'getApprovals');
     const body = (await res.json()) as ApprovalPage;

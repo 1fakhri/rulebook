@@ -40,13 +40,13 @@ type ChangelogPage = {
   isLast?: boolean;
 };
 
-/** Status changes only, oldest first as returned by Jira. */
-export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]> {
+/** Status changes only, oldest first as returned by Jira. As the app by default; check-policy reads as the caller (Task 16j). */
+export async function getTransitionsHistory(key: string, as: As = 'app'): Promise<HistoryEntry[]> {
   const out: HistoryEntry[] = [];
   let startAt = 0;
   let done = false;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await jira('app', route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=${PAGE}`);
+    const res = await jira(as, route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=${PAGE}`);
     const body = await okJson<ChangelogPage>(res, 'getTransitionsHistory');
     const values = body.values ?? [];
     for (const h of values) {
@@ -72,17 +72,23 @@ export async function getTransitionsHistory(key: string): Promise<HistoryEntry[]
   return out;
 }
 
-/** A 404 (user deleted or not visible) gives [] for that user; other failures throw. */
-export async function getUserGroups(accountId: string): Promise<string[]> {
-  const res = await jira('app', route`/rest/api/3/user/groups?accountId=${accountId}`);
+/**
+ * A 404 (user deleted or not visible) gives [] for that user; other failures throw. As the caller (check-policy, Task
+ * 16j) Jira also needs the caller's "Browse users and groups" permission: without it the 403 throws.
+ */
+export async function getUserGroups(accountId: string, as: As = 'app'): Promise<string[]> {
+  const res = await jira(as, route`/rest/api/3/user/groups?accountId=${accountId}`);
   if (res.status === 404) return [];
   const body = await okJson<{ name: string }[]>(res, 'getUserGroups');
   return body.map((g) => g.name);
 }
 
-/** Id of the JSM "Request Type" custom field (schema vp-origin), or undefined on a site without JSM. */
-export async function getRequestTypeFieldId(): Promise<string | undefined> {
-  const res = await jira('app', route`/rest/api/3/field`);
+/**
+ * Id of the JSM "Request Type" custom field (schema vp-origin), or undefined on a site without JSM. The memo below is
+ * for the app reads only: a read as the caller (check-policy) is never memoized, so one user's view never serves another.
+ */
+export async function getRequestTypeFieldId(as: As = 'app'): Promise<string | undefined> {
+  const res = await jira(as, route`/rest/api/3/field`);
   const body = await okJson<{ id: string; schema?: { custom?: string } }[]>(res, 'getRequestTypeFieldId');
   return body.find((f) => f.schema?.custom === 'com.atlassian.servicedesk:vp-origin')?.id;
 }
@@ -91,7 +97,7 @@ let requestTypeFieldId: Promise<string | undefined> | null = null;
 /** getRequestTypeFieldId memoized per process (warm container); a failure clears the memo so the next call retries. */
 export function getRequestTypeFieldIdCached(): Promise<string | undefined> {
   if (!requestTypeFieldId) {
-    requestTypeFieldId = getRequestTypeFieldId().catch((e) => {
+    requestTypeFieldId = getRequestTypeFieldId('app').catch((e) => {
       requestTypeFieldId = null;
       throw e;
     });

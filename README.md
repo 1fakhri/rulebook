@@ -31,6 +31,7 @@ Rulebook is an Atlassian Forge app (Codegeist 2026). It turns a Confluence polic
 | `jira:adminPage` | `rulebook-settings` | Read-only status (rules in force, sample, app version) |
 | `jira:workflowValidator` | `rulebook-validator` | "Rulebook policy check": the enforcement point on a transition |
 | `rovo:agent` + 3 `action`s | `rulebook-agent` | `read-policy-page`, `save-draft-rules` (drafts only), `check-policy` ("is RFS-12 allowed under policy, and why?") |
+| `rovo:mcp` (Preview) | `rulebook-mcp` | Exposes `check-policy` (read-only, as the invoking user) to outside AI agents through the Atlassian MCP server at `https://mcp.atlassian.com/forge/35c913d0-fae3-4e8c-a7f0-4f8bd57251ae`; `app.rovo` tag `rulebk` |
 | `trigger` | `rulebook-page-updated` | `avi:confluence:updated:page`: a publish with exactly the staged text activates the staged version |
 | `consumer` ×2 | `rulebook-replay-consumer`, `rulebook-flag-consumer` | The as-of replay (up to 1,000 requests per run) and the flagging of open requests after an activation |
 | `scheduledTrigger` | `rulebook-daily-purge` | Removes replays older than 14 days and stale limiter counters |
@@ -88,6 +89,7 @@ flowchart LR
 ## How it meets the technical requirement
 - **A Forge app on Jira and Confluence:** Confluence byline and global page, Jira global page, issue panel, admin page and workflow validator. Jira is required; Confluence is optional.
 - **Rovo:** a Rovo agent with three Forge actions (read the page, save drafts, check an issue). Rovo is needed only for Turn into rules. Draft without Rovo and Try your own work without it.
+- **Atlassian MCP:** a `rovo:mcp` module exposes `check-policy` as an MCP tool, so Claude, Cursor or any MCP client can ask "would moving RFS-144 to Pay refund be allowed?" and get the governing policy section back. The tool runs as the signed-in user and reads only with that user's permissions. Only the read-only check is exposed; drafting stays inside Rulebook. Setup: [JUDGES.md](JUDGES.md#ask-from-any-ai-agent-atlassian-mcp).
 - **Jira Service Management:** approvals are read from JSM approval records (and from the transition history on non-JSM projects). JSM comments Rulebook posts are internal.
 - **Forge platform features:** Forge SQL, async events (queues), a product trigger, a scheduled trigger, and Custom UI served under Forge's CSP.
 
