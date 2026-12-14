@@ -34,9 +34,10 @@ body {
   white-space: nowrap;
 }
 
+/* meta lines recede (taste-5 ruling 3): font.body.small in color.text.subtlest */
 .rb-meta {
   font: var(--ds-font-body-small);
-  color: var(--ds-text-subtle);
+  color: var(--ds-text-subtlest);
   margin: 0;
 }
 .rb-p {
@@ -447,7 +448,7 @@ span.rb-stack-075 {
 }
 .rb-meta-inline {
   font: var(--ds-font-body-small);
-  color: var(--ds-text-subtle);
+  color: var(--ds-text-subtlest);
 }
 .rb-num {
   font-variant-numeric: tabular-nums;
@@ -1003,7 +1004,8 @@ span.rb-stack-075 {
 .rb-pq-item {
   display: flex;
   gap: var(--ds-space-100);
-  align-items: flex-start;
+  /* the smaller § number sits on the sentence's baseline */
+  align-items: baseline;
   font: var(--ds-font-body);
   line-height: 1.6;
   color: var(--ds-text);
@@ -1041,15 +1043,17 @@ span.rb-stack-075 {
   outline-offset: 2px;
 }
 .rb-pq-chip {
-  /* the § marker (taste-2 ruling 1): teal text, medium weight, body font, tabular figures; no background, radius or
-     padding box. Signature accent (Brand layer): color.text.accent.teal on the surface, >= 4.5:1 light and dark */
+  /* the § marker (taste-2 ruling 1): teal text, medium weight, tabular figures; no background, radius or padding box.
+     font.body.small (taste-5 ruling 3), on its line's own line height so it shares the sentence's baseline.
+     Signature accent (Brand layer): color.text.accent.teal on the surface, >= 4.5:1 light and dark */
   display: inline-flex;
   align-items: baseline;
   flex: none;
   min-width: 24px;
   margin-top: 0;
   padding: 0;
-  font: var(--ds-font-body);
+  font: var(--ds-font-body-small);
+  line-height: inherit;
   font-weight: var(--ds-font-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2198,6 +2202,10 @@ html[data-color-mode='dark'] .rb-activity-legend {
 .rb-q2r > .rb-rs {
   padding-left: var(--ds-space-150);
 }
+/* Try your own's focal element (taste-5 ruling 3): the drafted rule, one step up from the body */
+.rb-try-card .rb-q2r > .rb-rs {
+  font: var(--ds-font-body-large);
+}
 
 /* A paused sample setup: a neutral bar, not brand blue (UI gate 2 J-m5) */
 .rb-progress--paused .rb-progress-fill {
@@ -2240,7 +2248,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
 }
 .rb-dec-rule-line {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: var(--ds-space-100);
   padding: var(--ds-space-050) var(--ds-space-100);
   margin: 0 calc(-1 * var(--ds-space-100));

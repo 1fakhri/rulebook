@@ -669,7 +669,8 @@ export function Editor({ host }: { host: Host }) {
       />
       <header className="rb-editor-header">
         <div className="rb-stack-100">
-          <Heading size="medium" as="h1">
+          {/* the rules page's focal element: its title, one step up (taste-5 ruling 3) */}
+          <Heading size="large" as="h1">
             {s.title}
           </Heading>
           <div className="rb-row">
@@ -783,7 +784,7 @@ function EditorShell({ children }: { children: ReactNode }) {
     <main className="rb-editor">
       <ProductHeader context="Policy rules" />
       <header className="rb-editor-header rb-stack-050">
-        <Heading size="medium" as="h1">
+        <Heading size="large" as="h1">
           Policy rules
         </Heading>
       </header>
