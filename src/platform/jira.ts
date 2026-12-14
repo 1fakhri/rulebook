@@ -125,12 +125,34 @@ export const MAX_VISIBILITY_KEYS = 100;
 export type IssueTypeInfo = { name: string; iconUrl?: string };
 
 /**
- * Hosts an image URL from Jira may point at (taste-3 ruling 2): the site itself, Atlassian's avatar service and the
- * Gravatar front of it. These are the hosts Forge's Custom UI CSP already allows in img-src, so no manifest change
- * (no new egress, no new permission). Anything else is dropped and the UI draws its own glyph or initials.
+ * Hosts an image URL from Jira may point at (taste-3 ruling 2; pinned in Task 16j, security S16k-1): this
+ * installation's own site (its exact host, from the Forge context's siteUrl) and the avatar hosts: Gravatar and the
+ * Atlassian avatar store Gravatar falls back to (where Jira's own uploaded avatars live). Never any other
+ * `*.atlassian.net` or `*.jira.com` site. These are hosts Forge's Custom UI CSP already allows in img-src (no new egress,
+ * no new permission). Anything else is dropped and the UI draws its own glyph or initials.
  */
-const IMAGE_HOSTS = [/^[a-z0-9-]+\.atlassian\.net$/, /^[a-z0-9-]+\.jira\.com$/, /^api\.atlassian\.com$/, /^secure\.gravatar\.com$/, /^avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net$/];
-export function safeImageUrl(v: unknown): string | undefined {
+const AVATAR_HOSTS = [/^secure\.gravatar\.com$/, /^avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net$/];
+const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+
+/**
+ * The installation's site host from a Forge resolver context (`siteUrl`, set by the platform, never the payload), or
+ * undefined when there is none or it isn't a plain https origin.
+ */
+export function siteHostOf(context: unknown): string | undefined {
+  const raw = (context as { siteUrl?: unknown } | null | undefined)?.siteUrl;
+  if (typeof raw !== 'string' || raw.length > 200) return undefined;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (u.protocol !== 'https:' || u.username || u.password || u.port || !HOST.test(host)) return undefined;
+    return host;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `v` when it is an https image URL on `siteHost` (this installation's site) or an avatar host; otherwise undefined. */
+export function safeImageUrl(v: unknown, siteHost?: string): string | undefined {
   if (typeof v !== 'string' || v.length > 1000) return undefined;
   let u: URL;
   try {
@@ -139,7 +161,9 @@ export function safeImageUrl(v: unknown): string | undefined {
     return undefined;
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.port) return undefined;
-  return IMAGE_HOSTS.some((h) => h.test(u.hostname)) ? u.toString() : undefined;
+  const host = u.hostname.toLowerCase();
+  const onSite = siteHost !== undefined && siteHost !== '' && host === siteHost.toLowerCase();
+  return onSite || AVATAR_HOSTS.some((h) => h.test(host)) ? u.toString() : undefined;
 }
 
 /**
@@ -154,13 +178,14 @@ export async function visibleIssueKeys(keys: string[]): Promise<Set<string>> {
 
 /**
  * The same one search as the caller, asking also for each visible issue's type (taste-3 ruling 2: the issue-type icon
- * next to its key). The visibility answer is visibleIssueKeys' own; a type Jira didn't send is null.
+ * next to its key). The visibility answer is visibleIssueKeys' own; a type Jira didn't send is null. An icon is kept only
+ * on `siteHost` (this installation's site) or an avatar host (safeImageUrl).
  */
-export async function visibleIssues(keys: string[]): Promise<Map<string, IssueTypeInfo | null>> {
-  return searchVisible(keys, ['issuetype']);
+export async function visibleIssues(keys: string[], siteHost?: string): Promise<Map<string, IssueTypeInfo | null>> {
+  return searchVisible(keys, ['issuetype'], siteHost);
 }
 
-async function searchVisible(keys: string[], fields: string[]): Promise<Map<string, IssueTypeInfo | null>> {
+async function searchVisible(keys: string[], fields: string[], siteHost?: string): Promise<Map<string, IssueTypeInfo | null>> {
   const wanted = [...new Set(keys.filter((k) => ISSUE_KEY.test(k)))];
   if (wanted.length === 0) return new Map();
   if (wanted.length > MAX_VISIBILITY_KEYS) throw new PlatformError(0, 'visibleIssueKeys', 'TRUNCATED');
@@ -189,7 +214,7 @@ async function searchVisible(keys: string[], fields: string[]): Promise<Map<stri
     if (typeof i.key !== 'string' || !asked.has(i.key)) continue;
     const t = i.fields?.issuetype;
     const name = typeof t?.name === 'string' ? t.name.trim().slice(0, 60) : '';
-    const iconUrl = safeImageUrl(t?.iconUrl);
+    const iconUrl = safeImageUrl(t?.iconUrl, siteHost);
     out.set(i.key, name ? { name, ...(iconUrl ? { iconUrl } : {}) } : null);
   }
   return out;
@@ -224,9 +249,10 @@ export type UserInfo = { displayName: string; avatarUrl?: string };
 
 /**
  * Display names and avatars of up to 50 accounts, as the caller (the same one `/user/bulk` read; taste-3 ruling 2): the
- * 24 px avatar (48 px when that is all Jira sends), only on an Atlassian or Gravatar host (safeImageUrl).
+ * 24 px avatar (48 px when that is all Jira sends), only on `siteHost` (this installation's site) or an avatar host
+ * (safeImageUrl).
  */
-export async function getUsers(accountIds: string[]): Promise<Record<string, UserInfo>> {
+export async function getUsers(accountIds: string[], siteHost?: string): Promise<Record<string, UserInfo>> {
   const ids = [...new Set(accountIds.filter((a) => ACCOUNT_ID.test(a)))].slice(0, 50);
   if (ids.length === 0) return {};
   const query = ids.map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
@@ -235,7 +261,7 @@ export async function getUsers(accountIds: string[]): Promise<Record<string, Use
   const out: Record<string, UserInfo> = {};
   for (const u of body.values ?? []) {
     if (typeof u.accountId !== 'string' || typeof u.displayName !== 'string') continue;
-    const avatarUrl = safeImageUrl(u.avatarUrls?.['24x24'] ?? u.avatarUrls?.['48x48']);
+    const avatarUrl = safeImageUrl(u.avatarUrls?.['24x24'] ?? u.avatarUrls?.['48x48'], siteHost);
     out[u.accountId] = { displayName: u.displayName, ...(avatarUrl ? { avatarUrl } : {}) };
   }
   return out;

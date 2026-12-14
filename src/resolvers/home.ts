@@ -717,11 +717,12 @@ export const HOME_GENERIC = "Rulebook couldn't do that right now. Try again in a
 /** `(req) => Result<T>`: typed refusals keep their plain message; the consent error reaches the platform. */
 export function homeResolver<T>(
   fn: (input: Input, context: unknown, deps: HomeDeps) => Promise<T>,
-  depsFactory: () => HomeDeps,
+  depsFactory: (context?: unknown) => HomeDeps,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
     try {
-      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, depsFactory()) };
+      // The factory gets the platform context too: the image filter pins the installation's own site (S16k-1).
+      return { ok: true, data: await fn((req?.payload ?? {}) as Input, req?.context, depsFactory(req?.context)) };
     } catch (e) {
       if (isConsentError(e)) throw e;
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };

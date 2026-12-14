@@ -13,6 +13,7 @@ import {
   visibleIssueKeys,
   visibleIssues,
   getUsers,
+  siteHostOf,
 } from './platform/jira';
 import { getApprovals } from './platform/jsm';
 import {
@@ -137,7 +138,7 @@ resolver.define('draftWithoutRovo', editorResolver(draftWithoutRovo, editorDeps)
  * Replay (src/resolvers/replay.ts): the draft page is read as the caller; the window count, as the app (the consumer
  * reads as the app too); row visibility, as the caller. startReplay pushes one event to the replay queue.
  */
-const replayDeps = (): ReplayDeps => ({
+const replayDeps = (context?: unknown): ReplayDeps => ({
   ...editorDeps(),
   getDraftPage: (pageId) => getPageStorage(pageId, { draft: true, as: 'user' }),
   countIssues: (jql) => countIssues(jql, 'app'),
@@ -146,7 +147,8 @@ const replayDeps = (): ReplayDeps => ({
     await new Queue({ key: REPLAY_QUEUE }).push({ body: { replayId } });
   },
   visibleIssueKeys,
-  visibleIssues,
+  // Issue-type icons only from this installation's own site (S16k-1).
+  visibleIssues: (keys) => visibleIssues(keys, siteHostOf(context)),
 });
 resolver.define('startReplay', editorResolver(startReplay, replayDeps));
 resolver.define('getReplay', editorResolver(getReplay, replayDeps));
@@ -191,13 +193,14 @@ resolver.define('feedbackPrompt', feedbackResolver(feedbackPrompt, feedbackDeps)
 resolver.define('saveFeedback', feedbackResolver(saveFeedback, feedbackDeps));
 
 /** Issue panel and home (src/resolvers/home.ts): visibility checks and comments run as the caller. */
-const homeDeps = (): HomeDeps => ({
+const homeDeps = (context?: unknown): HomeDeps => ({
   ...rovoDeps(),
   visibleIssueKeys,
-  visibleIssues,
+  // Issue-type icons and avatars only from this installation's own site or the avatar hosts (S16k-1).
+  visibleIssues: (keys) => visibleIssues(keys, siteHostOf(context)),
   getMyDisplayName,
   getUserDisplayNames,
-  getUsers,
+  getUsers: (ids) => getUsers(ids, siteHostOf(context)),
   recentApprovalRequests,
   postApprovalRequest,
 });

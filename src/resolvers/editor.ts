@@ -541,11 +541,12 @@ export const EDITOR_GENERIC = "Rulebook couldn't do that right now. Try again in
 /** `(req) => Result<T>`: typed refusals keep their plain message; field problems come back as fieldErrors. */
 export function editorResolver<T, D extends EditorDeps = EditorDeps>(
   fn: (input: Input, context: unknown, deps: D) => Promise<T>,
-  depsFactory: () => D,
+  depsFactory: (context?: unknown) => D,
 ): (req: { payload?: unknown; context?: unknown }) => Promise<Result<T>> {
   return async (req) => {
     try {
-      const data = await fn((req?.payload ?? {}) as Input, req?.context, depsFactory());
+      // The factory gets the platform context too: the image filter pins the installation's own site (S16k-1).
+      const data = await fn((req?.payload ?? {}) as Input, req?.context, depsFactory(req?.context));
       return { ok: true, data };
     } catch (e) {
       if (isConsentError(e)) throw e;

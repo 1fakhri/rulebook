@@ -12,7 +12,7 @@ vi.mock('@forge/api', () => {
 
 import {
   APPROVAL_REQUEST_PROPERTY, NEEDS_ACTION_PROPERTY, addIssueLabel, getMyDisplayName, getUserDisplayNames, postApprovalRequest, postNeedsActionComment,
-  getUsers, recentApprovalRequests, safeImageUrl, visibleIssueKeys, visibleIssues,
+  getUsers, recentApprovalRequests, safeImageUrl, siteHostOf, visibleIssueKeys, visibleIssues,
 } from '../../src/platform/jira';
 import { PlatformError } from '../../src/platform/http';
 
@@ -50,16 +50,18 @@ describe('visibleIssueKeys (one JQL search as the caller)', () => {
 });
 
 describe('visibleIssues (taste-3 ruling 2): the same one search as the caller, with each issue type', () => {
-  it('asks for issuetype only, keeps asked keys, and keeps an icon only on an Atlassian host', async () => {
+  it("asks for issuetype only, keeps asked keys, and keeps an icon only on this installation's own site", async () => {
     const site = 'https://acme.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium';
     asUser.requestJira.mockResolvedValueOnce(ok({ issues: [
       { key: 'PAY-1', fields: { issuetype: { name: 'Task', iconUrl: site } } },
       { key: 'PAY-2', fields: { issuetype: { name: 'Bug', iconUrl: 'https://evil.example/x.png' } } },
       { key: 'PAY-3', fields: {} },
+      // another Atlassian site is not this installation's (S16k-1)
+      { key: 'PAY-4', fields: { issuetype: { name: 'Story', iconUrl: 'https://other.atlassian.net/x.svg' } } },
       { key: 'OTHER-9', fields: { issuetype: { name: 'Task' } } },
     ] }));
-    const out = await visibleIssues(['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4']);
-    expect([...out]).toEqual([['PAY-1', { name: 'Task', iconUrl: site }], ['PAY-2', { name: 'Bug' }], ['PAY-3', null]]);
+    const out = await visibleIssues(['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4'], new URL(site).hostname);
+    expect([...out]).toEqual([['PAY-1', { name: 'Task', iconUrl: site }], ['PAY-2', { name: 'Bug' }], ['PAY-3', null], ['PAY-4', { name: 'Story' }]]);
     expect(asUser.requestJira).toHaveBeenCalledTimes(1);
     expect(asApp.requestJira).not.toHaveBeenCalled();
     expect(JSON.parse(asUser.requestJira.mock.calls[0][1].body)).toEqual({ jql: 'key in ("PAY-1", "PAY-2", "PAY-3", "PAY-4")', fields: ['issuetype'], maxResults: 100 });
@@ -68,19 +70,32 @@ describe('visibleIssues (taste-3 ruling 2): the same one search as the caller, w
     expect((await visibleIssues(['PAY-1'])).size).toBe(0);
   });
 
-  it('safeImageUrl keeps https URLs on the site, the avatar service or Gravatar, nothing else', () => {
-    const keep = [
-      'https://acme.atlassian.net/images/icons/issuetypes/task.svg',
+  it("safeImageUrl keeps https URLs on this installation's site and the avatar hosts, nothing else (S16k-1)", () => {
+    const SITE = 'acme.atlassian.net';
+    const onSite = `https://${SITE}/images/icons/issuetypes/task.svg`;
+    const avatars = [
       'https://secure.gravatar.com/avatar/abc?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FSO-4.png',
       'https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/initials/SO-4.png',
-      'https://api.atlassian.com/ex/jira/x/avatar.png',
     ];
-    for (const u of keep) expect(safeImageUrl(u), u).toBe(new URL(u).toString());
+    for (const u of [onSite, ...avatars]) expect(safeImageUrl(u, SITE), u).toBe(new URL(u).toString());
+    // without a site host only the avatar hosts pass
+    expect(safeImageUrl(onSite)).toBeUndefined();
+    for (const u of avatars) expect(safeImageUrl(u), u).toBe(new URL(u).toString());
     const drop = [
+      'https://other.atlassian.net/x.png', 'https://acme.jira.com/x.png', 'https://api.atlassian.com/ex/jira/x/avatar.png',
       'http://acme.atlassian.net/x.png', 'https://acme.atlassian.net.evil.example/x.png', 'https://evil.example/atlassian.net/x.png',
       'https://user:pw@acme.atlassian.net/x.png', 'https://acme.atlassian.net:8443/x.png', 'javascript:alert(1)', 'data:image/png;base64,AAAA', 42, undefined,
     ];
-    for (const u of drop) expect(safeImageUrl(u), String(u)).toBeUndefined();
+    for (const u of drop) expect(safeImageUrl(u, SITE), String(u)).toBeUndefined();
+  });
+
+  it('siteHostOf takes the host of the platform context siteUrl, and nothing that is not a plain https origin', () => {
+    expect(siteHostOf({ siteUrl: 'https://Acme.atlassian.net' })).toBe('acme.atlassian.net');
+    expect(siteHostOf({ siteUrl: 'https://acme.atlassian.net/' })).toBe('acme.atlassian.net');
+    for (const bad of [{}, null, undefined, { siteUrl: 'http://acme.atlassian.net' }, { siteUrl: 'https://u:p@acme.atlassian.net' },
+      { siteUrl: 'https://acme.atlassian.net:444' }, { siteUrl: 'not a url' }, { siteUrl: 42 }, { siteUrl: 'https://localhost' }]) {
+      expect(siteHostOf(bad), JSON.stringify(bad)).toBeUndefined();
+    }
   });
 });
 
@@ -154,13 +169,18 @@ describe('names', () => {
       { accountId: 'a1', displayName: 'Dana Cho', avatarUrls: { '24x24': 'https://secure.gravatar.com/avatar/a1?s=24', '48x48': 'https://secure.gravatar.com/avatar/a1?s=48' } },
       { accountId: 'a2', displayName: 'Lee Park', avatarUrls: { '24x24': 'https://tracker.example/a2.png' } },
       { accountId: 'a3', displayName: 'Mia Novak' },
+      // S16k-1: an avatar on this installation's site stays; one on another Atlassian site doesn't
+      { accountId: 'a4', displayName: 'Ana Ruiz', avatarUrls: { '24x24': 'https://acme.atlassian.net/secure/useravatar?size=small&avatarId=1' } },
+      { accountId: 'a5', displayName: 'Bo Lin', avatarUrls: { '24x24': 'https://other.atlassian.net/secure/useravatar?size=small&avatarId=1' } },
     ] }));
-    expect(await getUsers(['a1', 'a2', 'a3'])).toEqual({
+    expect(await getUsers(['a1', 'a2', 'a3', 'a4', 'a5'], 'acme.atlassian.net')).toEqual({
       a1: { displayName: 'Dana Cho', avatarUrl: 'https://secure.gravatar.com/avatar/a1?s=24' },
       a2: { displayName: 'Lee Park' },
       a3: { displayName: 'Mia Novak' },
+      a4: { displayName: 'Ana Ruiz', avatarUrl: 'https://acme.atlassian.net/secure/useravatar?size=small&avatarId=1' },
+      a5: { displayName: 'Bo Lin' },
     });
-    expect(asUser.requestJira.mock.calls.at(-1)![0]).toBe('/rest/api/3/user/bulk?maxResults=50&accountId=a1&accountId=a2&accountId=a3');
+    expect(asUser.requestJira.mock.calls.at(-1)![0]).toBe('/rest/api/3/user/bulk?maxResults=50&accountId=a1&accountId=a2&accountId=a3&accountId=a4&accountId=a5');
     asUser.requestJira.mockClear();
     expect(asUser.requestJira).not.toHaveBeenCalled();
     asUser.requestJira.mockResolvedValueOnce(ok({ displayName: 'Lee Lead' }));
