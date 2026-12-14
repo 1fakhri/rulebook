@@ -450,7 +450,17 @@ export class MemoryRepo implements Repo {
   }
   async setStagingUnchecked(id: string, unchecked: number) {
     const x = this.stagings.find((y) => y.id === id);
-    if (x) x.unchecked = unchecked;
+    if (x) {
+      x.unchecked = unchecked;
+      delete x.flaggingSince;
+    }
+  }
+  async markStagingFlagging(id: string, at: string) {
+    const x = this.stagings.find((y) => y.id === id);
+    if (x) {
+      x.flaggingSince = at;
+      delete x.unchecked;
+    }
   }
   async retireStagedRules(policyId: string, exceptVersion?: number) {
     let n = 0;

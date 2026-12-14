@@ -241,8 +241,10 @@ describe('migrations', () => {
     // Task 13: a new table, appended as its own migration.
     expect(MIGRATIONS.slice(13).map((m) => m.name)).toEqual([
       'v014_feedback', 'v015_replay_input_hash', 'v016_stagings', 'v017_notices', 'v018_notice_commented_at', 'v019_staging_unchecked',
-      'v020_staging_unstaged_late', 'v021_sample_lease', 'v022_workflow_cache',
+      'v020_staging_unstaged_late', 'v021_sample_lease', 'v022_workflow_cache', 'v023_staging_flagging_since',
     ]);
+    // Task 16p: a flag pass that is still running is a column of its own, never a "not checked" count.
+    expect(MIGRATIONS[22].statement).toBe('ALTER TABLE stagings ADD COLUMN flagging_since VARCHAR(32) NULL');
     // Security gate 2 L6: the sample lease column, claimed with a conditional UPDATE.
     expect(MIGRATIONS[20].statement).toBe('ALTER TABLE sample_setups ADD COLUMN lease_until VARCHAR(32) NULL');
     expect(MIGRATIONS[19].statement).toBe('ALTER TABLE stagings ADD COLUMN unstaged_late INT NULL');

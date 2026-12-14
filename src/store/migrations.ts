@@ -222,4 +222,10 @@ export const MIGRATIONS: { name: string; statement: string }[] = [
   read_at VARCHAR(32) NOT NULL
 )`,
   },
+  {
+    // When the flag pass was handed to the flag queue; NULL once a pass finished (task 16p). While it is set, the
+    // open requests are "being flagged", never "not checked".
+    name: 'v023_staging_flagging_since',
+    statement: 'ALTER TABLE stagings ADD COLUMN flagging_since VARCHAR(32) NULL',
+  },
 ];

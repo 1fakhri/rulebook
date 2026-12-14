@@ -112,6 +112,7 @@ function toStaging(r: Row): Staging {
     ...(r.activated_at != null ? { activatedAt: String(r.activated_at) } : {}),
     ...(r.flagged != null ? { flagged: Number(r.flagged) } : {}),
     ...(r.unchecked != null ? { unchecked: Number(r.unchecked) } : {}),
+    ...(r.flagging_since != null ? { flaggingSince: String(r.flagging_since) } : {}),
     ...(Number(r.unstaged_late) === 1 ? { unstagedLate: true } : {}),
   };
 }
@@ -669,7 +670,11 @@ export class SqlRepo implements Repo {
   }
 
   async setStagingUnchecked(id: string, unchecked: number) {
-    await exec('UPDATE stagings SET unchecked = ? WHERE id = ?', unchecked, id);
+    await exec('UPDATE stagings SET unchecked = ?, flagging_since = NULL WHERE id = ?', unchecked, id);
+  }
+
+  async markStagingFlagging(id: string, at: string) {
+    await exec('UPDATE stagings SET flagging_since = ?, unchecked = NULL WHERE id = ?', at, id);
   }
 
   async retireStagedRules(policyId: string, exceptVersion?: number) {

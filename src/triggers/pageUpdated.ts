@@ -127,14 +127,20 @@ async function waiting(repo: Repo, policy: Policy, staging: Staging | null, stag
 
 /**
  * Flags now (recording what couldn't be checked), or hands the flagging to the flag queue. `first`: this delivery made
- * the activation, so every open request counts as not checked until the consumer runs; a redelivery leaves the count of
- * the last pass alone.
+ * the activation, so the flag pass is marked as running (flaggingSince) until the consumer records its count: the open
+ * requests are being flagged, not "not checked" (task 16p). A redelivery leaves the last pass's state alone. A queue
+ * that refuses the event means nobody will check them: that is recorded as not checked at once.
  */
 async function finish(policy: Policy, staging: Staging, pageVersion: number, deps: ActivationDeps, opts: SettleOptions, first: boolean): Promise<FlagReport | null> {
   if (staging.unstagedLate) return null; // activated after an unstage: nobody is flagged
   if (opts.deferFlags) {
-    if (first) await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
-    await opts.deferFlags(staging.id, pageVersion).catch((e) => console.error(`activation: flag queue refused (${queueErrorText(e)})`));
+    if (first) await deps.repo.markStagingFlagging(staging.id, deps.now().toISOString());
+    try {
+      await opts.deferFlags(staging.id, pageVersion);
+    } catch (e) {
+      console.error(`activation: flag queue refused (${queueErrorText(e)})`);
+      if (first) await deps.repo.setStagingUnchecked(staging.id, new Set(staging.openAffected).size);
+    }
     return null;
   }
   const flags = await flagOpenAffected(policy, staging, deps);

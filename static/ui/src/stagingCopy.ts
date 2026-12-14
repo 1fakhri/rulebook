@@ -15,11 +15,16 @@ export function stagingDisplay(s: StagingView): StagingDisplay {
   return 'staged';
 }
 
-/** "v2 staged · goes live on publish" / "v2 active · 3 requests flagged · 1 not checked" / why a staged change won't go live. */
+/**
+ * "v2 staged · goes live on publish" / "v2 active · flagging 3 open requests…" while the flag pass runs / "v2 active · 3
+ * requests flagged · 1 not checked" / why a staged change won't go live. "Not checked" is only ever a real outcome of
+ * a finished flag pass (task 16p).
+ */
 export function stagingText(s: StagingView): string {
   if (s.state === 'active') {
     if (s.unstagedLate) return `Unstage arrived after publish; v${s.version} is in force.`;
     if (s.flagged === undefined) return `v${s.version} active`; // counts are for page editors who administer the project
+    if (s.flagging && s.openAffected) return `v${s.version} active · flagging ${plural(s.openAffected, 'open request')}…`;
     const base = `v${s.version} active · ${plural(s.flagged, 'request')} flagged`;
     return s.unchecked ? `${base} · ${s.unchecked} not checked` : base;
   }

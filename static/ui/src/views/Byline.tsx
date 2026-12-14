@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import { Lozenge } from '../components/Lozenge';
@@ -19,7 +19,7 @@ import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
-import { bylineWatches, stagingKey, watchStaging } from '../stagingWatch';
+import { bylineWatches, newWatchBudget, stagingKey, watchStaging, type WatchBudget } from '../stagingWatch';
 import type { PolicyState, RuleView } from '../types';
 
 const MAX_LINES = 5;
@@ -97,10 +97,13 @@ export function Byline({ host }: { host: Host }) {
   // While a change is staged (judge fix 8), for a caller who can edit the page (security S4): the cheap status poll
   // (10 s, then 30 s; paused while the tab is hidden; stagingWatch.ts); when the staging changes (published: Active; or
   // other text), one quiet reload, retried once if it fails, so "Staged" moves to "Active" without a reload.
+  // After the flip it watches on while the flag pass runs (task 16p), on the same budget as the staged watch.
   const staging = state?.staging ?? null;
   const watchKey = bylineWatches(state) ? stagingKey(staging) : '';
+  const budget = useRef<{ version: number; budget: WatchBudget } | null>(null);
   useEffect(() => {
     if (!pageId || !bylineWatches(state) || !staging) return;
+    if (budget.current?.version !== staging.version) budget.current = { version: staging.version, budget: newWatchBudget() };
     return watchStaging(
       staging,
       async () => {
@@ -112,6 +115,8 @@ export function Byline({ host }: { host: Host }) {
         if (res.ok) setState(res.data);
         return res.ok;
       },
+      undefined,
+      budget.current.budget,
     );
     // restart only when the watched staging itself changes
     // eslint-disable-next-line react-hooks/exhaustive-deps

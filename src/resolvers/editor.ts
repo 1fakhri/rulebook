@@ -13,7 +13,7 @@ import { LimitError, REFUSED, charged } from '../security/limits';
 import { PlatformError } from '../platform/http';
 import { storeWarmingRefusal } from '../store/warming';
 import type { PageStorage } from '../platform/confluence';
-import { StoreError, stagingExpired, versionExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
+import { StoreError, flaggingPending, stagingExpired, versionExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
 import type {
   RefusalCode, AdminProject, ApproveResult, CiteView, DraftResult, DraftStatus, FieldError, PolicyState, Result, RuleView, SentenceView, StagingView,
 } from './editorTypes';
@@ -119,6 +119,17 @@ export function coverageText(mapped: number, total: number, needsHuman: number):
  */
 export const nextVersionOf = (latest: number, activeVersion: number | null): number => Math.max(latest, activeVersion ?? 0) + 1;
 
+/**
+ * The flag counts of an active staging (task 16p). While the flag pass runs: `flagging` and the comments so far, never
+ * a "not checked" count. A pass that never finished (stale) leaves its open requests not checked.
+ */
+function flagCounts(st: Staging, now: Date): Pick<StagingView, 'flagged' | 'unchecked' | 'flagging'> {
+  const flagged = st.flagged ?? 0;
+  if (flaggingPending(st, now)) return { flagging: true, flagged };
+  const unfinished = st.flaggingSince && st.unchecked === undefined ? Math.max(0, new Set(st.openAffected).size - flagged) : 0;
+  return { flagged, unchecked: st.unchecked ?? unfinished };
+}
+
 /** The latest staging while it matters: still staged, or active and still the version in force. */
 export function stagingView(st: Staging | null, activeVersion: number | null, now: Date): StagingView | null {
   if (!st) return null;
@@ -127,7 +138,7 @@ export function stagingView(st: Staging | null, activeVersion: number | null, no
       version: st.version, state: st.status, stagedAt: st.stagedAt, notPreviewed: st.notPreviewed.length, openAffected: st.openAffected.length,
       ...(st.status === 'staged' && st.publishedDiffers !== undefined ? { publishedDiffers: st.publishedDiffers } : {}),
       ...(st.activatedAt ? { activatedAt: st.activatedAt } : {}),
-      ...(st.status === 'active' ? { flagged: st.flagged ?? 0, unchecked: st.unchecked ?? 0 } : {}),
+      ...(st.status === 'active' ? flagCounts(st, now) : {}),
       ...(stagingExpired(st, now) ? { expired: true } : {}),
       ...(st.status === 'active' && st.unstagedLate ? { unstagedLate: true } : {}),
     };

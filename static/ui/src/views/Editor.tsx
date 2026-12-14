@@ -41,6 +41,7 @@ import { coverageLead, versionMeta } from '../editorCopy';
 // A staged change is watched STAGED_WATCH_MS for its publish (the page event can take a few minutes to arrive). Polls
 // slow down after the first 2 minutes (pollSchedule.ts): they share the browse limiter with page loads.
 import { POLL_MS, STAGED_WATCH_MS, pollDue } from '../pollSchedule';
+import { stagingKey as watchedKey, watchable } from '../stagingWatch';
 
 type FlagItem = { id: number; title: string; description: string };
 
@@ -177,21 +178,24 @@ export function Editor({ host }: { host: Host }) {
     return () => window.clearInterval(t);
   }, [drafting, pageId, load, safe]);
 
-  // While a change is staged: the cheap status poll; one quiet reload when it goes live or the publish differs.
+  // While a change is staged, and after it goes live while its flag pass runs (task 16p): the cheap status poll; one
+  // quiet reload when it goes live, the publish differs, or the flag count is final. One watch per version: the
+  // reload restarts this effect, but the schedule and the STAGED_WATCH_MS budget run on from when the watch began.
   const staging = state?.staging ?? null;
-  const stagingKey = staging ? `${staging.version}|${staging.state}|${staging.publishedDiffers ?? ''}` : '';
+  const stagingKey = watchedKey(staging);
+  const watchFrom = useRef<{ version: number; at: number } | null>(null);
   useEffect(() => {
-    if (!pageId || !staging || staging.state !== 'staged') return;
-    const since = Date.now();
-    let tick = 0;
+    if (!pageId || !watchable(staging)) return;
+    if (watchFrom.current?.version !== staging.version) watchFrom.current = { version: staging.version, at: Date.now() };
+    const since = watchFrom.current.at;
+    let tick = Math.floor((Date.now() - since) / POLL_MS);
     const t = window.setInterval(() => {
       if (Date.now() - since > STAGED_WATCH_MS) return window.clearInterval(t);
       if (!pollDue(++tick, Date.now() - since)) return;
       void safe(api.getDraftStatus(pageId)).then((res) => {
         const next = res.ok ? res.data.staging : undefined;
         if (next === undefined) return;
-        const key = next ? `${next.version}|${next.state}|${next.publishedDiffers ?? ''}` : '';
-        if (key !== stagingKey) void load(true);
+        if (watchedKey(next) !== stagingKey) void load(true);
       });
     }, POLL_MS);
     return () => window.clearInterval(t);

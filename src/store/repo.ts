@@ -206,8 +206,13 @@ export type Staging = {
   activatedAt?: string;
   /** Open requests flagged (comment + label) after the activation; incremented per comment, never overwritten. */
   flagged?: number;
-  /** Open requests the last flag pass couldn't check (time budget or read failures). */
+  /** Open requests the last flag pass couldn't check (time budget or read failures). Unset while the pass runs. */
   unchecked?: number;
+  /**
+   * When the flag pass was handed to the flag queue (the activation): set until a pass finishes (setStagingUnchecked
+   * clears it). While it is set, the open requests are being flagged, never "not checked" (task 16p).
+   */
+  flaggingSince?: string;
   /** Activated although it had been unstaged (the publish won the race): nobody was flagged. */
   unstagedLate?: boolean;
 };
@@ -222,6 +227,14 @@ export const stagingExpired = (st: Staging, now: Date) =>
  */
 export const versionExpired = (publishedAt: string, now: Date) =>
   !Number.isFinite(Date.parse(publishedAt)) || Date.parse(publishedAt) < now.getTime() - STAGING_TTL_DAYS * 86_400_000;
+/**
+ * A flag pass still unfinished this long after it was queued never finishes (the consumer runs for at most 120 s): its
+ * open requests then read as not checked.
+ */
+export const FLAGGING_STALE_MS = 10 * 60_000;
+/** The flag pass of an active staging is still running: queued, not finished, not stale. */
+export const flaggingPending = (st: Staging, now: Date) =>
+  st.status === 'active' && !!st.flaggingSince && !st.unstagedLate && Date.parse(st.flaggingSince) > now.getTime() - FLAGGING_STALE_MS;
 /** A notice claimed this long ago without a comment (a killed run) may be claimed again. */
 export const NOTICE_RECLAIM_MS = 10 * 60_000;
 
@@ -371,8 +384,10 @@ export interface Repo {
   markActiveAfterWithdraw(id: string, pageVersion: number, at: string): Promise<boolean>;
   /** flagged = flagged + 1, in one statement (right after each comment; never overwritten). */
   incrementStagingFlagged(id: string): Promise<void>;
-  /** The last flag pass's count of open requests it couldn't check. */
+  /** The last flag pass's count of open requests it couldn't check; the pass is over (flaggingSince cleared). */
   setStagingUnchecked(id: string, unchecked: number): Promise<void>;
+  /** The flag pass was handed to the flag queue at `at` (flaggingSince), with no count yet. */
+  markStagingFlagging(id: string, at: string): Promise<void>;
   /** Staged rule rows of the policy (any version but `exceptVersion`) -> retired; returns how many. */
   retireStagedRules(policyId: string, exceptVersion?: number): Promise<number>;
   /**

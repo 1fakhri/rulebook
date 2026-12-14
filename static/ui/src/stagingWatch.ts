@@ -21,12 +21,16 @@ export const STAGING_WATCH_MAX_MS = 30 * 60_000;
 /** The wait before poll number `polls + 1`. */
 export const stagingDelay = (polls: number): number => (polls < STAGING_FAST_POLLS ? STAGING_FAST_MS : STAGING_SLOW_MS);
 
-/** What makes a staging different for the screen: its version, its state and why it can't go live. */
+/** What makes a staging different for the screen: its version, its state, why it can't go live, and a running flag pass. */
 export const stagingKey = (s: StagingView | null | undefined): string =>
-  s ? `${s.version}|${s.state}|${s.publishedDiffers ?? ''}|${s.expired ? 'expired' : ''}` : '';
+  s ? `${s.version}|${s.state}|${s.publishedDiffers ?? ''}|${s.expired ? 'expired' : ''}|${s.flagging ? 'flagging' : ''}` : '';
 
-/** Whether a staging is worth watching: staged and not expired (an expired one can never go live). */
-export const watchable = (s: StagingView | null | undefined): s is StagingView => !!s && s.state === 'staged' && !s.expired;
+/**
+ * Whether a staging is worth watching: staged and not expired (an expired one can never go live), or active while its
+ * flag pass still runs (task 16p: the count becomes final without a reload).
+ */
+export const watchable = (s: StagingView | null | undefined): s is StagingView =>
+  !!s && ((s.state === 'staged' && !s.expired) || (s.state === 'active' && !!s.flagging));
 
 /** Whether the byline watches this state (security S4): only for a caller who can edit the page, and a watchable staging. */
 export const bylineWatches = (s: { canEdit: boolean; staging?: StagingView | null } | null | undefined): boolean =>
@@ -47,6 +51,14 @@ const browserEnv: WatchEnv = {
 };
 
 /**
+ * The polls and the start one watch may use. The watch restarts after each change it reloads for (Staged -> Active
+ * with the flag pass running -> the final count); passing the same budget keeps the whole run of one version within
+ * one watch's polls (task 16p).
+ */
+export type WatchBudget = { started: number; polls: number };
+export const newWatchBudget = (env: Pick<WatchEnv, 'now'> = browserEnv): WatchBudget => ({ started: env.now(), polls: 0 });
+
+/**
  * Polls `poll` on the schedule above. The first answer whose staging differs from `from` (stagingKey) ends the polling
  * and calls `onChange` (the quiet reload). If that reload fails (resolves false or throws), it is retried once, 10 s
  * later, so a passing failure doesn't leave "Staged" on screen. A failed poll (undefined) is skipped; polls are chained
@@ -57,10 +69,10 @@ export function watchStaging(
   poll: () => Promise<StagingView | null | undefined>,
   onChange: () => Promise<boolean | void> | boolean | void,
   env: WatchEnv = browserEnv,
+  budget: WatchBudget = newWatchBudget(env),
 ): () => void {
   const key = stagingKey(from);
-  const started = env.now();
-  let polls = 0;
+  const b = budget;
   let stopped = false;
   let timer: unknown;
   const later = (fn: () => void, ms: number) => {
@@ -77,10 +89,10 @@ export function watchStaging(
   };
   const tick = async () => {
     if (stopped) return;
-    if (env.now() - started >= STAGING_WATCH_MAX_MS) return;
+    if (env.now() - b.started >= STAGING_WATCH_MAX_MS || b.polls >= STAGING_WATCH_POLLS) return;
     // paused while the tab is hidden: no poll, and the pace and the budget wait for it to come back
-    if (env.hidden()) return later(() => void tick(), stagingDelay(polls));
-    polls++;
+    if (env.hidden()) return later(() => void tick(), stagingDelay(b.polls));
+    b.polls++;
     let next: StagingView | null | undefined;
     try {
       next = await poll();
@@ -89,9 +101,9 @@ export function watchStaging(
     }
     if (stopped) return;
     if (next !== undefined && stagingKey(next) !== key) return void reload(true);
-    if (polls < STAGING_WATCH_POLLS) later(() => void tick(), stagingDelay(polls));
+    if (b.polls < STAGING_WATCH_POLLS) later(() => void tick(), stagingDelay(b.polls));
   };
-  later(() => void tick(), stagingDelay(0));
+  if (b.polls < STAGING_WATCH_POLLS) later(() => void tick(), stagingDelay(b.polls));
   return () => {
     stopped = true;
     env.clearTimeout(timer);

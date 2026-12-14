@@ -546,6 +546,10 @@ function stagingScenarios(): Scenario[] {
       extension: byline(), responses: { getPolicyState: ok(liveState) },
     },
     {
+      view: 'byline', name: 'activated-flagging', title: 'Activated, flag pass running', note: '"v2 active · flagging 3 open requests…" until the flag consumer finishes (task 16p).',
+      extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 0, flagging: true }) }) },
+    },
+    {
       view: 'byline', name: 'activated-unchecked', title: 'Activated, some not checked', note: '"v2 active · 1 request flagged · 2 not checked".',
       extension: byline(), responses: { getPolicyState: ok({ ...liveState, staging: sv({ state: 'active', activatedAt: daysAgo(0), flagged: 1, unchecked: 2 }) }) },
     },

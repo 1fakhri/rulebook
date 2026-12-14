@@ -597,7 +597,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
         stagedAt: stagedHere.at,
         notPreviewed: stagedHere.result.notPreviewed,
         openAffected: stagedHere.result.openAffected,
-        ...(stagedHere.result.activated ? { flagged: 0, unchecked: stagedHere.result.activated.checking } : {}),
+        // live at once: the flag consumer is still working (task 16p: never "not checked" for that)
+        ...(stagedHere.result.activated ? { flagged: 0, flagging: true as const } : {}),
       }
     : null;
   // THE target version: the server's (latest + 1), the same one stageChange stages (UI gate 2 C-B1a)
@@ -763,8 +764,8 @@ export function Preview({ host, state, safe, onBack, onStaged, onUnstage }: Prev
           </Heading>
           <p className="rb-p">
             {`Jira checks ${s.policy?.projectKey ?? 'the project'} against v${stagedView.version} from now on.`}
-            {stagedView.flagged || stagedView.unchecked
-              ? ` Rulebook commented on ${plural(stagedView.flagged ?? 0, 'open request')} the change affects${stagedView.unchecked ? `; ${stagedView.unchecked} ${stagedView.unchecked === 1 ? 'is' : 'are'} still being checked` : ''}.`
+            {!stagedView.flagging && (stagedView.flagged || stagedView.unchecked)
+              ? ` Rulebook commented on ${plural(stagedView.flagged ?? 0, 'open request')} the change affects${stagedView.unchecked ? `; ${stagedView.unchecked} couldn't be checked` : ''}.`
               : openAffectedOf(result)
                 ? ` Rulebook is commenting on the ${plural(openAffectedOf(result), 'open request')} the change affects.`
                 : ''}

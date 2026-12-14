@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bylineWatches, STAGING_FAST_MS, STAGING_FAST_POLLS, STAGING_SLOW_MS, STAGING_WATCH_MAX_MS, STAGING_WATCH_MS, STAGING_WATCH_POLLS, stagingDelay, stagingKey,
-  watchStaging, watchable, type WatchEnv,
+  newWatchBudget, watchStaging, watchable, type WatchEnv,
 } from './stagingWatch';
 import { stagingText } from './stagingCopy';
 import type { StagingView } from './types';
@@ -125,5 +125,61 @@ describe('the byline watches a staged change for its publish (judge fix 8, secur
     expect(bylineWatches({ canEdit: true, staging: ACTIVE })).toBe(false);
     expect(bylineWatches({ canEdit: true, staging: null })).toBe(false);
     expect(bylineWatches(null)).toBe(false);
+  });
+});
+
+describe('task 16p bug 1: after the flip, the watch goes on until the flag count is final', () => {
+  const FLAGGING: StagingView = { ...ACTIVE, flagging: true };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    hidden = false;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('an active staging whose flag pass still runs is watched; the key tells it apart from the final state', () => {
+    expect(watchable(FLAGGING)).toBe(true);
+    expect(watchable(ACTIVE)).toBe(false);
+    expect(stagingKey(FLAGGING)).not.toBe(stagingKey(ACTIVE));
+    expect(bylineWatches({ canEdit: true, staging: FLAGGING })).toBe(true);
+    expect(bylineWatches({ canEdit: false, staging: FLAGGING })).toBe(false);
+  });
+
+  it('reads "flagging N open requests…" while the pass runs, never "not checked"', () => {
+    for (const n of [1, 3]) {
+      const text = stagingText({ ...FLAGGING, flagged: 0, openAffected: n });
+      expect(text).toBe(`v2 active · flagging ${n} open request${n === 1 ? '' : 's'}…`);
+      expect(text).not.toContain('not checked');
+    }
+    // without the counts (L3): only the state
+    expect(stagingText(FLAGGING)).toBe('v2 active');
+    // a real not-checked outcome still says so
+    expect(stagingText({ ...ACTIVE, flagged: 1, unchecked: 2 })).toBe('v2 active · 1 request flagged · 2 not checked');
+  });
+
+  it('one budget across the flip: Staged -> Active (flagging) -> final, never more polls than one watch', async () => {
+    const budget = newWatchBudget(env());
+    // Staged for 3 polls, then the publish lands.
+    const staged = [STAGED, STAGED, FLAGGING];
+    const p1 = vi.fn(async () => staged[Math.min(p1.mock.calls.length - 1, staged.length - 1)]);
+    const c1 = vi.fn(async () => true);
+    watchStaging(STAGED, p1, c1, env(), budget);
+    await vi.advanceTimersByTimeAsync(atPoll(staged.length));
+    expect(c1).toHaveBeenCalledTimes(1);
+    // The reload shows "flagging…": the watch restarts on the same budget, and the pass never ends here.
+    const p2 = vi.fn(async () => FLAGGING);
+    watchStaging(FLAGGING, p2, vi.fn(), env(), budget);
+    await vi.advanceTimersByTimeAsync(STAGING_WATCH_MAX_MS);
+    expect(p1.mock.calls.length + p2.mock.calls.length).toBe(STAGING_WATCH_POLLS);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('the pass ends: one reload, then the watch stops', async () => {
+    const answers = [FLAGGING, FLAGGING, ACTIVE];
+    const poll = vi.fn(async () => answers[Math.min(poll.mock.calls.length - 1, answers.length - 1)]);
+    const onChange = vi.fn(async () => true);
+    watchStaging(FLAGGING, poll, onChange, env());
+    await vi.advanceTimersByTimeAsync(STAGING_WATCH_MS);
+    expect(poll).toHaveBeenCalledTimes(answers.length);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

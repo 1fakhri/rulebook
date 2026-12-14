@@ -118,8 +118,13 @@ export type StagingView = {
   activatedAt?: string;
   /** Open requests flagged with a comment and the rulebook-needs-action label after the activation. */
   flagged?: number;
-  /** Open requests the last flag pass couldn't check (or not checked yet). */
+  /** Open requests the last flag pass couldn't check: a real outcome only (absent while `flagging`). */
   unchecked?: number;
+  /**
+   * The flag pass after the activation is still running (task 16p): "flagging 3 open requests…". Not a count, so the
+   * cheap poll keeps it (it says nothing about how many issues): the editor polls on until it is gone.
+   */
+  flagging?: true;
   /** Still staged after 14 days: it will never activate ("Staged change expired. Preview again."). */
   expired?: boolean;
   /** Went live although it had been unstaged (the publish won): nobody was flagged. */

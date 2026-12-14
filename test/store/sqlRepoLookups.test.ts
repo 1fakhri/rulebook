@@ -336,6 +336,9 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(executed[1].query).toContain('ORDER BY staged_at DESC');
     expect(got).toMatchObject({ id: 'st1', version: 2, expected: ['s1'], openAffected: ['RFS-1'], status: 'active', activatedPageVersion: 4, flagged: 1 });
     expect(got).not.toHaveProperty('publishedDiffers');
+    expect(got).not.toHaveProperty('flaggingSince');
+    selectRows = [{ ...(selectRows[0] as object), flagging_since: '2026-12-14T08:31:50.000Z' }];
+    expect(await new SqlRepo().latestStaging('p1')).toMatchObject({ flaggingSince: '2026-12-14T08:31:50.000Z' });
   });
 
   it('state changes are conditional single statements', async () => {
@@ -361,6 +364,16 @@ describe('SqlRepo stagings, notices and purges (Task 14)', () => {
     expect(await repo.markActiveAfterWithdraw('st1', 5, 'now')).toBe(true);
     expect(executed[7].query).toContain("unstaged_late = 1 WHERE id = ? AND status = 'withdrawn'");
     expect(executed[7].params).toEqual([5, 'now', 'st1']);
+  });
+
+  it('task 16p: the flag pass is marked running, and finishing it records the count and clears the mark in one statement', async () => {
+    const repo = new SqlRepo();
+    await repo.markStagingFlagging('st1', '2026-12-14T08:31:50.000Z');
+    expect(executed[0].query).toBe('UPDATE stagings SET flagging_since = ?, unchecked = NULL WHERE id = ?');
+    expect(executed[0].params).toEqual(['2026-12-14T08:31:50.000Z', 'st1']);
+    await repo.setStagingUnchecked('st1', 2);
+    expect(executed[1].query).toBe('UPDATE stagings SET unchecked = ?, flagging_since = NULL WHERE id = ?');
+    expect(executed[1].params).toEqual([2, 'st1']);
   });
 
   it('claimNotice is INSERT IGNORE on the primary key, else takes over a stale claim that has no comment', async () => {

@@ -14,6 +14,7 @@ import { policyStorage } from '../../src/sample/policy';
 import { AuthzError } from '../../src/security/authz';
 import { LimitError, createLimiter } from '../../src/security/limits';
 import { MemoryRepo } from '../../src/store/memoryRepo';
+import { FLAGGING_STALE_MS } from '../../src/store/repo';
 import { onPageUpdated, runFlags, type PageUpdatedDeps } from '../../src/triggers/pageUpdated';
 import { dailyPurge } from '../../src/triggers/purge';
 import { summarize } from '../../src/domain/replay';
@@ -359,10 +360,11 @@ describe('stage and activate on publish', () => {
     const out = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
     expect(out).toMatchObject({ version: 2, activated: { checking: 2 } });
     expect(await t.versions()).toEqual({ active: [2], staged: [] });
-    // No flagging inside the resolver call: one queue event, and every open request reads "not checked" until it runs.
+    // No flagging inside the resolver call: one queue event, and the flag pass reads as running (never "not checked") until it ends.
     expect(t.site.comments).toEqual([]);
     expect(t.flagQueue).toHaveLength(1);
-    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', activatedPageVersion: 4, unchecked: 2 });
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', activatedPageVersion: 4, flaggingSince: T0 });
+    expect((await t.repo.latestStaging('pol1'))?.unchecked).toBeUndefined();
     const [report] = await t.deliverFlags();
     expect(report?.flagged).toEqual(['RFS-1', 'RFS-2']);
     expect(await t.repo.latestStaging('pol1')).toMatchObject({ flagged: 2, unchecked: 0 });
@@ -702,7 +704,7 @@ describe('fix round 1: timeouts, ordered writes, half-done activations', () => {
     expect(await onPageUpdated(t.event(), queued)).toMatchObject({ kind: 'activated', version: 2, flags: null });
     expect(await t.versions()).toEqual({ active: [2], staged: [] });
     expect(t.site.comments).toEqual([]);
-    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', unchecked: 2 });
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ status: 'active', flaggingSince: T0 });
     const [report] = await t.deliverFlags();
     expect(report?.flagged).toEqual(['RFS-1', 'RFS-2']);
     expect(await t.repo.latestStaging('pol1')).toMatchObject({ flagged: 2, unchecked: 0 });
@@ -846,16 +848,86 @@ describe('fix round 2: unstage order, unstage racing a publish', () => {
     expect((await t.repo.latestStaging('pol1'))?.status).toBe('withdrawn');
   });
 
-  it('a redelivery of the activating publish leaves the not-checked count of the last flag pass alone', async () => {
+  it('a redelivery of the activating publish leaves the state of the last flag pass alone', async () => {
     const t = await setup();
     await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
     const queued = { ...t.trigger, pushFlags: async (stagingId: string, pageVersion: number) => { t.flagQueue.push({ stagingId, pageVersion }); } };
     t.site.published = { ...t.site.published, version: 4, body: EDITED };
     await onPageUpdated(t.event(), queued);
-    expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(2); // not checked yet
+    expect(await t.repo.latestStaging('pol1')).toMatchObject({ flaggingSince: T0 }); // being flagged, not "not checked"
     await t.deliverFlags();
     expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(0);
-    await onPageUpdated(t.event(), queued); // redelivered: re-queues, but doesn't reset the count to 2
+    await onPageUpdated(t.event(), queued); // redelivered: re-queues, but doesn't mark the finished pass as running again
     expect((await t.repo.latestStaging('pol1'))?.unchecked).toBe(0);
+    expect((await t.repo.latestStaging('pol1'))?.flaggingSince).toBeUndefined();
+  });
+});
+
+describe('task 16p bug 1: the flag count while the flag consumer works', () => {
+  const queuedTrigger = (t: Awaited<ReturnType<typeof setup>>) => ({
+    ...t.trigger, pushFlags: async (stagingId: string, pageVersion: number) => { t.flagQueue.push({ stagingId, pageVersion }); },
+  });
+
+  it('reads "flagging N open requests…" (never "not checked") until the consumer finishes, then the final count', async () => {
+    const t = await setup();
+    const staged = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const open = staged.openAffected;
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await onPageUpdated(t.event(), queuedTrigger(t));
+
+    // Active, the consumer hasn't run: pending, not "not checked".
+    const pending = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(pending).toMatchObject({ state: 'active', flagging: true, flagged: 0, openAffected: open });
+    expect(pending).not.toHaveProperty('unchecked');
+    expect(stagingText(pending)).toBe(`v2 active · flagging ${open} open requests…`);
+    expect(stagingText(pending)).not.toContain('not checked');
+    // The cheap poll sees that the flag pass is still running (no counts: L3), so the editor keeps polling.
+    const polled = (await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(polled).toMatchObject({ state: 'active', flagging: true });
+    for (const k of ['flagged', 'unchecked', 'openAffected']) expect(polled).not.toHaveProperty(k);
+
+    // The consumer runs: the final count, and the poll sees the pass is over.
+    const [report] = await t.deliverFlags();
+    const done = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(done).toMatchObject({ state: 'active', flagged: report!.flagged.length, unchecked: 0 });
+    expect(done).not.toHaveProperty('flagging');
+    expect(stagingText(done)).toBe(`v2 active · ${report!.flagged.length} requests flagged`);
+    expect((await getDraftStatus({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).not.toHaveProperty('flagging');
+  });
+
+  it('a flag queue that refuses the event is a real "not checked" outcome at once', async () => {
+    const t = await setup();
+    const staged = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await onPageUpdated(t.event(), { ...t.trigger, pushFlags: async () => { throw new Error('queue down'); } });
+    const st = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(st).toMatchObject({ state: 'active', flagged: 0, unchecked: staged.openAffected });
+    expect(st).not.toHaveProperty('flagging');
+    expect(stagingText(st)).toBe(`v2 active · 0 requests flagged · ${staged.openAffected} not checked`);
+  });
+
+  it('a flag pass that never finishes stops reading as pending after FLAGGING_STALE_MS: then it is not checked', async () => {
+    const t = await setup();
+    const staged = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    await onPageUpdated(t.event(), queuedTrigger(t));
+    t.site.now = new Date(t.site.now.getTime() + FLAGGING_STALE_MS - 1);
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ flagging: true });
+    t.site.now = new Date(t.site.now.getTime() + 2);
+    const st = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(st).not.toHaveProperty('flagging');
+    expect(st).toMatchObject({ flagged: 0, unchecked: staged.openAffected });
+  });
+
+  it('a stage that activates at once flags in the background and reads as pending until the consumer runs', async () => {
+    const t = await setup();
+    t.site.published = { ...t.site.published, version: 4, body: EDITED };
+    const out = await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(out.activated).toEqual({ checking: out.openAffected });
+    expect((await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging).toMatchObject({ state: 'active', flagging: true, flagged: 0 });
+    await t.deliverFlags();
+    const st = (await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps)).staging!;
+    expect(st).toMatchObject({ flagged: out.openAffected, unchecked: 0 });
+    expect(st).not.toHaveProperty('flagging');
   });
 });
