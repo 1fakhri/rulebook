@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import ChevronDownIcon from '@atlaskit/icon/core/chevron-down';
 import ChevronRightIcon from '@atlaskit/icon/core/chevron-right';
@@ -14,6 +14,8 @@ import { citedItems } from '../components/PolicyQuote';
 import { QuoteToRule } from '../components/QuoteToRule';
 import { RuleSentence } from '../components/RuleSentence';
 import { SkeletonLine } from '../components/Skeleton';
+import { StoreWarming } from '../components/StoreWarming';
+import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { RESULT_APPEARANCE, RESULT_LABEL, citation, dateTime, plural, policyCiteLabel } from '../format';
 import { openConfluencePage, type Host } from '../host';
 import { PageGlyph, PersonAvatar } from '../components/NativeObjects';
@@ -243,18 +245,33 @@ export function IssuePanel({ host }: { host: Host }) {
   const [requested, setRequested] = useState<Requested | null>(null);
   const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
 
-  const load = useCallback(async () => {
+  /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
+  const [warming, setWarming] = useState(false);
+  /** Only the panel's first load retries by itself, with backoff for about a minute (firstLoad.ts); "Try again" doesn't. */
+  const firstLoad = useRef(true);
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!issueKey) return;
     setError(null);
     setNeedsAccess(false);
     setData(null);
-    const res = await safe(api.getIssueGovernance(issueKey));
+    setWarming(false);
+    const once = () => safe(api.getIssueGovernance(issueKey));
+    const first = firstLoad.current;
+    firstLoad.current = false;
+    const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
+    if (signal?.aborted) {
+      if (first) firstLoad.current = true;
+      return;
+    }
+    setWarming(false);
     if (res.ok) setData(res.data);
     else setError(res.error);
   }, [issueKey, safe]);
 
   useEffect(() => {
-    void load();
+    const stop = new AbortController();
+    void load(stop.signal);
+    return () => stop.abort();
   }, [load]);
 
   if (!issueKey) {
@@ -275,6 +292,13 @@ export function IssuePanel({ host }: { host: Host }) {
     return (
       <div className="rb-panel">
         <LoadError error={error} what="Rulebook for this request" where="Jira" onRetry={() => void load()} />
+      </div>
+    );
+  }
+  if (warming) {
+    return (
+      <div className="rb-panel">
+        <StoreWarming compact />
       </div>
     );
   }

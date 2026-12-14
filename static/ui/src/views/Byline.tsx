@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import Heading from '@atlaskit/heading';
 import { Lozenge } from '../components/Lozenge';
@@ -13,6 +13,8 @@ import { SentenceText } from '../components/SentenceQuote';
 import { sentencesWithEdit } from '../draftDiff';
 import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { LinesSkeleton } from '../components/Skeleton';
+import { StoreWarming } from '../components/StoreWarming';
+import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { StagingStatus } from '../components/StagingStatus';
 import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
 import { openEditor, openRovo, type Host } from '../host';
@@ -61,19 +63,34 @@ export function Byline({ host }: { host: Host }) {
   const [busy, setBusy] = useState<'primary' | 'fallback' | 'open' | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
   const safe = useMemo(() => consentSafe(() => setNeedsAccess(true)), []);
+  /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
+  const [warming, setWarming] = useState(false);
 
-  const load = useCallback(async () => {
+  /** Only the popup's first load retries by itself, with backoff for about a minute (firstLoad.ts); "Try again" doesn't. */
+  const firstLoad = useRef(true);
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!pageId) return;
     setError(null);
     setState(null);
     setNeedsAccess(false);
-    const res = await safe(api.getPolicyState(pageId));
+    setWarming(false);
+    const once = () => safe(api.getPolicyState(pageId));
+    const first = firstLoad.current;
+    firstLoad.current = false;
+    const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
+    if (signal?.aborted) {
+      if (first) firstLoad.current = true;
+      return;
+    }
+    setWarming(false);
     if (res.ok) setState(res.data);
     else setError(res.error);
   }, [pageId, safe]);
 
   useEffect(() => {
-    void load();
+    const stop = new AbortController();
+    void load(stop.signal);
+    return () => stop.abort();
   }, [load]);
 
   // While a change is staged (judge fix 8), for a caller who can edit the page (security S4): the cheap status poll
@@ -131,6 +148,14 @@ export function Byline({ host }: { host: Host }) {
       <div className="rb-byline rb-stack-200">
         {shellHeader}
         <LoadError error={error} what="this policy's rules" where="Confluence" onRetry={() => void load()} />
+      </div>
+    );
+  }
+  if (warming) {
+    return (
+      <div className="rb-byline rb-stack-200">
+        {shellHeader}
+        <StoreWarming compact />
       </div>
     );
   }

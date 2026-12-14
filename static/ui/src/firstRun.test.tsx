@@ -7,6 +7,7 @@ vi.mock('@atlaskit/lozenge', () => ({ default: ({ children }: { children: unknow
 vi.mock('@atlaskit/heading', () => ({ default: ({ children, as: As = 'h2' }: { children: unknown; as?: 'h2' | 'h3' }) => <As>{children as never}</As> }));
 vi.mock('@atlaskit/button/new', () => ({ default: ({ children }: { children: unknown }) => <button type="button">{children as never}</button> }));
 vi.mock('@atlaskit/section-message', () => ({ default: ({ children }: { children: unknown }) => <section>{children as never}</section> }));
+vi.mock('@atlaskit/spinner', () => ({ default: () => <span data-spinner="" /> }));
 vi.mock('@forge/bridge', () => ({ router: {}, invoke: vi.fn(), view: {}, requestJira: vi.fn() }));
 
 const { ImpactExample } = await import('./components/ImpactExample');

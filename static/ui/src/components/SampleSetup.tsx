@@ -6,6 +6,8 @@ import { router } from '@forge/bridge';
 import { api } from '../api';
 import { CONSENT_COPY, isConsentRejection } from '../consent';
 import { setupProgress } from '../sampleProgress';
+import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
+import { StoreWarming } from './StoreWarming';
 import { SAMPLE_PAGE_TITLE, SAMPLE_PROJECT, SAMPLE_REQUESTS, SAMPLE_SPACE, sampleNames } from '../sampleCopy';
 import type { SampleStatusResult, SampleView } from '../types';
 
@@ -34,6 +36,8 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
   const [error, setError] = useState<string | null>(initial?.view?.error ?? null);
   const [running, setRunning] = useState(false);
   const [loaded, setLoaded] = useState(initial !== null);
+  /** Its own first load is waiting for a brand-new database (Task 16n). */
+  const [warming, setWarming] = useState(false);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -43,8 +47,10 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
         alive.current = false;
       };
     }
-    api
-      .sampleStatus()
+    // Its own first load waits for a brand-new database with backoff (Task 16n, firstLoad.ts): the card shows the calm
+    // "Setting up" state meanwhile, and its button only once the status is known or the minute is up.
+    const stop = new AbortController();
+    firstLoadWithBackoff(() => api.sampleStatus(), retryKindOf, { signal: stop.signal, onWaiting: (kind) => setWarming(kind === 'warming') })
       .then((r) => {
         if (!alive.current) return;
         if (r.ok) {
@@ -56,9 +62,14 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
       .catch((e) => {
         if (alive.current && isConsentRejection(e)) setError(CONSENT_COPY);
       })
-      .finally(() => alive.current && setLoaded(true));
+      .finally(() => {
+        if (!alive.current) return;
+        setWarming(false);
+        setLoaded(true);
+      });
     return () => {
       alive.current = false;
+      stop.abort();
     };
   }, []);
 
@@ -190,6 +201,7 @@ export function SampleSetup({ siteUrl, embedded = false, initial = null, onTry }
         </div>
       )}
 
+      {warming && <StoreWarming compact />}
       {error && (
         <SectionMessage appearance="warning" title={resumable ? 'Setup paused' : 'Setup stopped'}>
           <p className="rb-p">{error}</p>

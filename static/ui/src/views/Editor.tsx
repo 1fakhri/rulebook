@@ -19,6 +19,8 @@ import { PolicyQuote, QuoteChip, type QuoteItem } from '../components/PolicyQuot
 import { ruleSentence } from '../../../../src/domain/ruleWords';
 import { sentenceItem } from '../components/SentenceQuote';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
+import { StoreWarming } from '../components/StoreWarming';
+import { firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { StagingStatus } from '../components/StagingStatus';
 import { Enforcement } from '../components/Enforcement';
 import { enforcementSummary, runsText } from '../enforcementCopy';
@@ -118,15 +120,28 @@ export function Editor({ host }: { host: Host }) {
     [pageId],
   );
 
+  /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
+  const [warming, setWarming] = useState(false);
+  /** Only the page's first load retries by itself, with backoff for about a minute (firstLoad.ts); reloads don't. */
+  const firstLoad = useRef(true);
   const load = useCallback(
-    async (quiet = false) => {
+    async (quiet = false, signal?: AbortSignal) => {
       if (!pageId) return;
       if (!quiet) {
         setError(null);
         setState(null);
         setNeedsAccess(false);
+        setWarming(false);
       }
-      const res = await safe(api.getPolicyState(pageId));
+      const once = () => safe(api.getPolicyState(pageId));
+      const first = firstLoad.current && !quiet;
+      if (first) firstLoad.current = false;
+      const res = first ? await firstLoadWithBackoff(once, retryKindOf, { signal, onWaiting: (kind) => setWarming(kind === 'warming') }) : await once();
+      if (signal?.aborted) {
+        if (first) firstLoad.current = true;
+        return;
+      }
+      if (first) setWarming(false);
       if (res.ok) apply(res.data);
       else if (!quiet) setError(res.error);
     },
@@ -134,7 +149,9 @@ export function Editor({ host }: { host: Host }) {
   );
 
   useEffect(() => {
-    void load();
+    const stop = new AbortController();
+    void load(false, stop.signal);
+    return () => stop.abort();
   }, [load]);
 
   // While Rovo drafts: a cheap status poll (latest version only); one full load when a newer version lands.
@@ -250,6 +267,14 @@ export function Editor({ host }: { host: Host }) {
     return (
       <EditorShell>
         <LoadError error={error} what="this policy" where="Confluence" onRetry={() => void load()} />
+      </EditorShell>
+    );
+  }
+
+  if (warming && !state) {
+    return (
+      <EditorShell>
+        <StoreWarming />
       </EditorShell>
     );
   }

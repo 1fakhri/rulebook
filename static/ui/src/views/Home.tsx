@@ -4,9 +4,10 @@ import SectionMessage from '@atlaskit/section-message';
 import { api, consentSafe, type DecisionFilterInput } from '../api';
 import { ProductHeader } from '../components/Brand';
 import { LoadError } from '../components/LoadError';
-import { firstLoadError, firstLoadWithRetry } from '../firstLoad';
+import { firstLoadWithBackoff, retryKindOfAll } from '../firstLoad';
 import { NeedsAccess } from '../components/NeedsAccess';
 import { SkeletonLine } from '../components/Skeleton';
+import { StoreWarming } from '../components/StoreWarming';
 import type { Host } from '../host';
 import type { PolicyList, SampleStatusResult } from '../types';
 import { Decisions } from './home/Decisions';
@@ -63,29 +64,44 @@ export function Home({ host }: { host: Host }) {
   const [sample, setSample] = useState<SampleStatusResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsAccess, setNeedsAccess] = useState(false);
+  /** The first load waits for a brand-new database (Task 16n): the calm "Setting up" state instead of the skeleton. */
+  const [warming, setWarming] = useState(false);
   const [preset, setPreset] = useState<DecisionFilterInput>({});
   const onConsent = useCallback(() => setNeedsAccess(true), []);
   const safe = useMemo(() => consentSafe(onConsent), [onConsent]);
   const focusRuleId = host.ruleParam;
 
-  /** Only the page's first load retries by itself (a fresh install's first calls can race the schema setup). */
+  /**
+   * Only the page's first load retries by itself, with backoff for about a minute (firstLoad.ts): right after install
+   * the database may still be provisioning (Task 16n). "Try again" never retries by itself.
+   */
   const firstLoad = useRef(true);
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setError(null);
     setNeedsAccess(false);
     setList(null);
+    setWarming(false);
     const both = () => Promise.all([safe(api.listPolicies(focusRuleId)), safe(api.sampleStatus())]);
     const first = firstLoad.current;
     firstLoad.current = false;
-    // retried when either call failed with the generic error, the sample status alone included (Task 16g)
-    const [policies, status] = first ? await firstLoadWithRetry(both, firstLoadError) : await both();
+    // retried when either call says the store is being set up or failed with the generic error (Task 16g, 16n)
+    const [policies, status] = first
+      ? await firstLoadWithBackoff(both, retryKindOfAll, { signal, onWaiting: (kind) => setWarming(kind === 'warming') })
+      : await both();
+    if (signal?.aborted) {
+      if (first) firstLoad.current = true; // unmounted mid-wait: the next mount's load is still the first
+      return;
+    }
+    setWarming(false);
     if (status.ok) setSample(status.data);
     if (policies.ok) setList(policies.data);
     else setError(policies.error);
   }, [safe, focusRuleId]);
 
   useEffect(() => {
-    void load();
+    const stop = new AbortController();
+    void load(stop.signal);
+    return () => stop.abort();
   }, [load]);
 
   const current = NAV.find((n) => n.id === view)!;
@@ -133,6 +149,7 @@ export function Home({ host }: { host: Host }) {
   let body: JSX.Element;
   if (needsAccess) body = shell(<NeedsAccess onRetry={() => void load()} />);
   else if (error) body = shell(<LoadError error={error} what="your policies" where="Confluence" onRetry={() => void load()} />);
+  else if (warming) body = shell(<StoreWarming />);
   else if (!list) body = <HomeSkeleton />;
   else {
     body = (

@@ -17,6 +17,8 @@ const NOW = Date.now();
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
 const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
+/** Task 16n: what the first-run resolvers answer while a brand-new database is provisioned (src/store/warming.ts). */
+const WARMING = { ok: false as const, error: 'Setting up Rulebook on this site… This takes up to a minute after install.', code: 'STORE_WARMING' as const };
 
 // The sample's own names and sentences (UI gate 2 J-m6; taste-3 ruling 1): Refunds, Finance, and the page's $500 and
 // $5,000 sentences at their real numbers (after the page description; the sample notice closes the page).
@@ -387,6 +389,15 @@ export const JIRA_SCENARIOS: Scenario[] = [
 
   // ---------------- home
   { ...base, view: 'home', name: 'loading', title: 'Loading', note: 'Nav and table skeletons.', extension: home(), responses: homeResponses({ listPolicies: 'pending' }) },
+  {
+    ...base, view: 'home', name: 'warming', title: 'Setting up (fresh install)',
+    note: 'Task 16n: the first minute after install, the database is still being provisioned. Calm state, retried at 2 s and 4 s, then first run.',
+    extension: home(),
+    responses: homeResponses({
+      listPolicies: (_p: unknown, n: number) => (n < 2 ? WARMING : ok(NO_POLICIES)),
+      sampleStatus: (_p: unknown, n: number) => (n < 2 ? WARMING : ok(ADMIN_NOT_SET_UP)),
+    }),
+  },
   {
     ...base, view: 'home', name: 'first-run', title: 'First run (onboarding)', note: 'No policies, no sample: two paths in the home shell (nav present); the own-page steps collapsed.',
     extension: home(), responses: homeResponses({ listPolicies: ok(NO_POLICIES), sampleStatus: ok(ADMIN_NOT_SET_UP) }),

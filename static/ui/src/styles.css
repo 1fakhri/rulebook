@@ -2714,3 +2714,24 @@ html[data-color-mode='dark'] .rb-activity-legend {
     justify-self: start;
   }
 }
+
+/* The first minute after install (Task 16n, components/StoreWarming.tsx): a calm wait, never the red error. */
+.rb-warming {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-150);
+  padding: var(--ds-space-200);
+  border: var(--ds-border-width) solid var(--ds-border);
+  border-radius: var(--ds-radius-medium);
+  background: var(--ds-surface);
+}
+.rb-warming--compact {
+  padding: var(--ds-space-150);
+  gap: var(--ds-space-100);
+}
+.rb-warming-title {
+  margin: 0;
+  font: var(--ds-font-body);
+  font-weight: var(--ds-font-weight-medium);
+  color: var(--ds-text);
+}
