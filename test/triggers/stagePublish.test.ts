@@ -21,6 +21,8 @@ import { summarize } from '../../src/domain/replay';
 import { openAffectedOf } from '../../static/ui/src/previewModel';
 import { stageCard, stagedFlag, stagedMessage } from '../../static/ui/src/stageCopy';
 import { stagingText } from '../../static/ui/src/stagingCopy';
+import { sentencesWithEdit } from '../../static/ui/src/draftDiff';
+import { wordDiff } from '../../static/ui/src/textDiff';
 
 /**
  * Task 14: Stage -> publish. The lead previews $500 -> $300 (a real startReplay over the page draft), stages it, and the
@@ -1142,5 +1144,65 @@ describe('fix round 1 S4: a publish never stamps a version row it did not read t
     expect(await t.repo.stampVersion('pol1', 2, row.id, 0, 4)).toBe(true);
     expect(await t.repo.getVersion('pol1', 2)).toMatchObject({ id: row.id, pageVersion: 4 });
     expect(await t.repo.stampVersion('pol1', 2, row.id, 0, 5)).toBe(false); // already stamped by someone else
+  });
+});
+
+describe('task 16q: the editor quote reads a waiting edit forwards (in force struck, edit underlined)', () => {
+  const OLD = SENTENCES.find((x) => x.text.includes('$500'))!.text;
+  const NEW = splitSentences(EDITED).find((x) => x.text.includes('$300'))!.text;
+  /** The quoted §2 and the diff its words show (SentenceText runs wordDiff(before, text)). */
+  const quotedMain = (state: Awaited<ReturnType<typeof getPolicyState>>) => {
+    const q = sentencesWithEdit(state);
+    const main = q.find((x) => /\$(500|300|350)\b/.test(x.text))!;
+    return { q, main, parts: main.diff === 'changed' && main.before ? wordDiff(main.before, main.text) : [] };
+  };
+
+  it('staged, not yet published: $500 struck -> $300 underlined, the staged rule not "changed since the draft"', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(state.staging).toMatchObject({ version: 2, state: 'staged' });
+    expect(state.stagedChange).toBe(true);
+    // the root cause: the server's diff runs from the staged version (old side) to the published page (new side)
+    const raw = state.sentences.find((x) => x.diff === 'changed')!;
+    expect(raw).toMatchObject({ text: OLD, before: NEW });
+    const { main, parts } = quotedMain(state);
+    expect(main).toMatchObject({ text: NEW, before: OLD, change: 'staged' });
+    expect(parts).toEqual(wordDiff(OLD, NEW));
+    expect(parts.filter((p) => p.kind === 'del').map((p) => p.text).join('')).toContain('$500');
+    expect(parts.filter((p) => p.kind === 'ins').map((p) => p.text).join('')).toContain('$300');
+    expect(state.rules.staged.length).toBeGreaterThan(0);
+    expect(state.rules.staged.every((r) => r.cites.every((c) => !c.changed))).toBe(true);
+  });
+
+  it('an unstaged page draft: $500 struck -> $300 underlined, from the page draft', async () => {
+    const t = await setup(); // the page draft says $300, nothing previewed or staged
+    const state = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(state.stagedChange).toBeUndefined();
+    expect(state.pageDraftDiffers).toBe(true);
+    const { main, parts } = quotedMain(state);
+    expect(main).toMatchObject({ text: NEW, before: OLD, change: 'draft' });
+    expect(parts).toEqual(wordDiff(OLD, NEW));
+  });
+
+  it('published with the staged text (equal): no diff; published with other text: the page change reads as before', async () => {
+    const t = await setup();
+    await stageChange({ replayId: await t.preview() }, CONTEXT, t.deps);
+    expect(await t.publish(OTHER_EDIT)).toMatchObject({ kind: 'differs' });
+    const differs = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(differs.stagedChange).toBeUndefined();
+    // v2 drafted $300, the page now says $350: the page is the newer text
+    const d = quotedMain(differs);
+    const OTHER_TEXT = splitSentences(OTHER_EDIT).find((x) => x.text.includes('$350'))!.text;
+    expect(d.main).toMatchObject({ text: OTHER_TEXT, before: NEW });
+    expect(d.main.change).toBeUndefined();
+
+    expect(await t.publish(EDITED)).toMatchObject({ kind: 'activated', version: 2 });
+    const live = await getPolicyState({ pageId: PAGE_ID }, CONTEXT, t.deps);
+    expect(live.stagedChange).toBeUndefined();
+    expect(live.pageDraftDiffers).toBeUndefined();
+    const { q, parts } = quotedMain(live);
+    expect(parts).toEqual([]);
+    expect(q.every((x) => x.diff === 'same' && x.before === undefined && x.change === undefined)).toBe(true);
   });
 });

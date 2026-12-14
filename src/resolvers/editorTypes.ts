@@ -79,6 +79,12 @@ export type PolicyState = {
   /** Drafted or staged rules exist that differ from the rules in force (and some rules are in force). */
   draftPending: boolean;
   /**
+   * The latest version is a staged change waiting for the page to be published with its text (Task 16q). `sentences`
+   * are still the published page, and a 'changed' sentence's `before` is the staged text: the UI reads that diff the
+   * other way round (src: static/ui/src/draftDiff.ts). Absent otherwise, and when the page was published with other text.
+   */
+  stagedChange?: boolean;
+  /**
    * The page has an unpublished Confluence draft whose sentences differ from the version in force (read as the caller,
    * for editors only). The impact preview runs it at once; `draftSentences` holds its sentences.
    */

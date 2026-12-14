@@ -275,6 +275,12 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
   };
   const [pageDraft, catalogs, latestStaging] = await Promise.all([draftRead(), catalogRead(), deps.repo.latestStaging(policy.id)]);
   console.log(`policy state: ${Date.now() - startedAt} ms${draftMs ? ` (page draft ${draftMs} ms)` : ''}`);
+  // Task 16q: the latest version is a "Stage change" waiting for the page to be published with its text. The sentence
+  // diff above runs from it to the published page, which for a staged change is the older text: `stagedChange` tells
+  // the UI to read it the other way round (the page, in force, struck; the staged text underlined). A staged rule's
+  // sentence differing from the page is then the change itself, not the page changing under it.
+  const stagedChange = latestStaging?.status === 'staged' && latestStaging.version === latest && latestStaging.publishedDiffers === undefined;
+  if (stagedChange) rules.staged = rules.staged.map((r) => ({ ...r, cites: r.cites.map((c) => ({ ...c, changed: false })) }));
 
   return {
     staging: ((v: StagingView | null) => (canEditPage && admin ? v : withoutCounts(v)))(
@@ -303,6 +309,7 @@ async function policyState(caller: Caller, pageId: string, deps: EditorDeps): Pr
     },
     pageChanged,
     draftPending,
+    ...(stagedChange ? { stagedChange: true } : {}),
     ...(pageDraft ? { pageDraftDiffers: true, draftSentences: pageDraft.map((x) => x.text) } : {}),
     // Unlinked: page editors may pick a project (the picker lists only projects they administer).
     canEdit: policy.projectKey ? canEditPage && admin : canEditPage,

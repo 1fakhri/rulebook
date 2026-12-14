@@ -33,7 +33,7 @@ import {
   DRAFTING_TTL_MS, clearDrafting, coachDismissed, dismissCoach, draftingActive, markDrafting, readDrafting, type DraftingMarker,
 } from '../prefs';
 import type { Catalogs, EnforcementView, FieldError, PolicyState, Result, RulePatch, RuleView, SentenceView, StageResult } from '../types';
-import { sentencesWithEdit } from '../draftDiff';
+import { sentencesWithEdit, type QuotedSentence } from '../draftDiff';
 import { useMediaQuery } from '../useMediaQuery';
 import { stagedFlag, stagedMessage } from '../stageCopy';
 import { coverageLead, versionMeta } from '../editorCopy';
@@ -314,6 +314,7 @@ export function Editor({ host }: { host: Host }) {
   }
   const needsHumanFor = (sentence: SentenceView) => {
     const head = sentence.text.trim().replace(/[.!?]+$/, '').slice(0, 60);
+    if (!head) return false; // a sentence the staged change removes (its text is empty)
     return s.needsHuman.some((n) => n.startsWith(`"${head}`));
   };
   // The rule in force a waiting draft replaces (they share a sentence): its card shows what changed.
@@ -443,7 +444,7 @@ export function Editor({ host }: { host: Host }) {
     />
   );
 
-  const itemOf = (sentence: SentenceView, withCoach: boolean) =>
+  const itemOf = (sentence: QuotedSentence, withCoach: boolean) =>
     sentenceItem(sentence, {
       ruleCount: counts.get(sentence.id) ?? 0,
       needsHuman: needsHumanFor(sentence),
@@ -456,7 +457,7 @@ export function Editor({ host }: { host: Host }) {
   /** Narrow layout: each rule of the reviewed version under the sentences it cites (quotes shown once, not per group). */
   const paired = (r: RuleView, withQuote: boolean) => {
     const ids = withQuote ? ruleSentenceIds(r, s.sentences) : [];
-    const items = ids.map((id) => quoted.find((x) => x.id === id)).filter((x): x is SentenceView => !!x).map((x) => itemOf(x, false));
+    const items = ids.map((id) => quoted.find((x) => x.id === id)).filter((x): x is QuotedSentence => !!x).map((x) => itemOf(x, false));
     // narrow: the first-run coach mark sits above the quote, never over the rule card and its Approve (UI gate 2 C-m)
     const coachHere = coachTarget !== undefined && ids.includes(coachTarget);
     return (
@@ -503,9 +504,24 @@ export function Editor({ host }: { host: Host }) {
     </button>
   );
 
-  const sentenceList = (list: SentenceView[], withCoach: boolean, withRemoved = true) => {
+  const sentenceList = (list: QuotedSentence[], withCoach: boolean, withRemoved = true) => {
     const items: QuoteItem[] = list.map((x) => itemOf(x, withCoach));
-    if (withRemoved) {
+    if (withRemoved && s.stagedChange) {
+      // Task 16q: while a staged change waits, a sentence of the staged version missing from the page is one it adds
+      for (const r of s.removedSentences) {
+        items.push({
+          key: `added-${r.id}`,
+          n: null,
+          text: (
+            <ins className="rb-ins">
+              <span className="rb-visually-hidden">added: </span>
+              {r.text}
+            </ins>
+          ),
+          note: r.n !== undefined ? `Added in the staged change (§${r.n} in v${s.policy?.latestVersion ?? ''})` : 'Added in the staged change',
+        });
+      }
+    } else if (withRemoved) {
       for (const r of s.removedSentences) {
         items.push({
           key: `removed-${r.id}`,
