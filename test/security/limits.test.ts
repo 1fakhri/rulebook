@@ -87,6 +87,15 @@ describe('limiter', () => {
     expect(10 * heavyHour).toBeLessThanOrEqual(LIMITS.browse.buckets[1].limit);
   });
 
+  it('check (check-policy, Rovo and MCP) is 60/user/hour, then 1,000/install/hour, apart from read (Run 8 L3)', async () => {
+    expect(await userThenInstall('check')).toEqual({ user: 60, install: 1000 });
+    // a full check bucket leaves the shared read bucket untouched
+    const { guarded } = setup();
+    for (let i = 0; i < 60; i++) await guarded(k('u1'), 'check', ok);
+    await expect(guarded(k('u1'), 'check', ok)).rejects.toThrow(LimitError);
+    expect(await guarded(k('u1'), 'read', ok)).toBe('done');
+  });
+
   it('panel is 240/user/hour, then 5,000/install/hour (security gate 2 L1)', async () => {
     expect(await userThenInstall('panel')).toEqual({ user: 240, install: 5000 });
   });

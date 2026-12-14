@@ -16,7 +16,9 @@ import { windowStartIso, type Clock, type Repo } from '../store/repo';
  *
  * Limits (the user bucket is always reserved before the install bucket):
  * - replay 6/user/hour AND 20/install/hour; draft 30/user/hour AND 300/install/hour; sample 1/install/10 minutes;
- * - read (check-policy, read-policy-page and other work as the app) 60/user/hour AND 600/install/hour;
+ * - read (read-policy-page and other work as the app) 60/user/hour AND 600/install/hour;
+ * - check (check-policy, the Rovo and MCP tool; security re-check Run 8 L3) 60/user/hour AND 1,000/install/hour: its own
+ *   kind, so outside MCP clients can't drain the shared `read` install bucket;
  * - feedback (the preview prompt) 5/user/hour AND 200/install/hour;
  * - browse (listPolicies, listDecisions, getDraftStatus, getPolicyState: store reads) 240/user/hour AND
  *   3,000/install/hour. Asked for 120/2,000; raised so that an hour of heavy normal use (two Rovo drafts and a staged
@@ -37,7 +39,7 @@ export class LimitError extends Error {
   }
 }
 
-export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'feedback' | 'browse' | 'panel' | 'userRead' | 'workflow';
+export type LimitKind = 'replay' | 'draft' | 'sample' | 'read' | 'check' | 'feedback' | 'browse' | 'panel' | 'userRead' | 'workflow';
 /**
  * Forge SQL is per installation, so the installation bucket key is the constant INSTALL_KEY: every context shape
  * (resolver, Rovo action, ...) lands in the same bucket whatever install id fields it carries.
@@ -58,6 +60,7 @@ export const LIMITS: Record<LimitKind, Spec> = {
   draft: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 30 }, { scope: 'install', limit: 300 }] },
   sample: { windowSeconds: 600, buckets: [{ scope: 'install', limit: 1 }] },
   read: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }, { scope: 'install', limit: 600 }] },
+  check: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 60 }, { scope: 'install', limit: 1000 }] },
   feedback: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 5 }, { scope: 'install', limit: 200 }] },
   browse: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 3000 }] },
   panel: { windowSeconds: 3600, buckets: [{ scope: 'user', limit: 240 }, { scope: 'install', limit: 5000 }] },
