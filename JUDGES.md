@@ -51,8 +51,8 @@ Step 1 takes about 4 minutes. Everything after it takes about 2.
 Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code, Claude, Cursor, any MCP client) can ask whether an issue is allowed under policy. It runs as you: it reads Jira and Confluence with your permissions. For a policy whose page you can't view, it says only whether that policy would refuse the move: no title, section, group, transition or field. When your permissions hide something the check needs (a request's approvals, a field a rule checks, or the request type), it says it couldn't confirm rather than "yes". This feature is in Preview on Atlassian's side.
 
 1. **Switch the tool on (site or org admin, once per site).**
-   - Go to **admin.atlassian.com → Apps → Sites →** your site **→ Connected apps**.
-   - Open **Rulebook**. Under **Tools**, switch on **Check policy** (`check-policy`). It is off by default.
+   - Go to **admin.atlassian.com → Apps → Sites →** your site **→ Connected apps → rulebook**.
+   - On the **Details** tab, scroll to **Tools**. Under **Expose tools to MCP-compatible apps** (it reads *Disabled* by default), choose **Enable tools**, then confirm. Until this is on, the sign-in screen shows no site to pick.
 2. **Open Rulebook in Jira once and choose Allow access** if it asks. The setup in step 1 of the 2-minute path already does this. The tool acts as you, and Atlassian needs that consent first.
 3. **Connect your MCP client.** The endpoint is `https://mcp.atlassian.com/forge/35c913d0-fae3-4e8c-a7f0-4f8bd57251ae`. In Claude Code:
    ```
@@ -79,6 +79,6 @@ Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code,
   - The panel says why. Choose **Continue setup** and it picks up where it stopped.
   - Setup runs once per 10 minutes per site.
 - **No Preview impact in the byline:** the page has no unpublished change. Edit the page and close it without publishing (step 6). Or open the editor, choose Preview impact, edit a sentence there, and choose **Preview this edit**.
-- **The MCP client lists no Rulebook tool:** a site admin has to switch it on in Connected apps (see "Ask from any AI agent"), and you have to pick that site when you sign in.
+- **The sign-in screen shows no site, or the MCP client lists no Rulebook tool:** a site admin has to choose **Enable tools** under Connected apps → rulebook → Details → Tools (see "Ask from any AI agent"), and you have to pick that site when you sign in.
 - **The MCP tool says "Rulebook needs your permission first":** open **Apps → Rulebook** in Jira once, choose **Allow access**, then ask again.
 - **No Rulebook panel on a request:** open the request's full view. The **Rulebook** button sits with the other apps under the summary, and it opens the panel.
