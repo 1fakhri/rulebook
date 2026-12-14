@@ -1720,6 +1720,12 @@ html[data-color-mode='dark'] .rb-activity-legend {
   --rb-o-allowed: #4688ec;
   --rb-o-not-checked: #c29502;
 }
+/* Day mode's title (taste-5 ruling 7): a small label over the per-day marks */
+.rb-strip-mode {
+  margin: 0 0 var(--ds-space-075);
+  font: var(--ds-font-heading-xxsmall);
+  color: var(--ds-text-subtle);
+}
 .rb-strip-plot {
   position: relative;
   width: 100%;

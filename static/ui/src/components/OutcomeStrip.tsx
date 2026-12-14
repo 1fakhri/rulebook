@@ -12,7 +12,8 @@ import type { ReplayRowView, ReplayVerdict } from '../types';
  * THE chart of the impact preview (design direction, "The outcome strip"): one tick per past request at its request
  * date, coloured by the validated data palette (styles.css .rb-tick--*), heights 24 / 36 / 48 px from a 900px strip and
  * 12 / 18 / 24 px below (still passes / already blocked / newly blocked, with a caret above), newly allowed drawn
- * with a hollow top. Below 600px one stacked mark per day, always one row (UI gate 2 C-M2). A partial result draws a
+ * with a hollow top. Below 600px one stacked mark per day, always one row (UI gate 2 C-M2), titled "Requests per day"
+ * (taste-5 ruling 7). A partial result draws a
  * hatched "not read" band (C-M3). Week labels only,
  * no y-axis. A legend is always shown. Hover or keyboard focus shows a tooltip per tick; the hit target is the whole
  * column. The strip is one focusable group: Left/Right move between requests, Home/End jump, Esc closes. Its
@@ -31,6 +32,8 @@ const DAY_STACK = 40;
 const DAY_CARET_GAP = 4;
 
 const verdictWord = (v: ReplayVerdict) => RESULT_LABEL[v];
+/** Day mode's visible title (below 600px). */
+export const DAY_MODE_TITLE = 'Requests per day';
 
 export { rowOutcome };
 
@@ -341,6 +344,9 @@ export function OutcomeStrip({ rows, windowStart, windowEnd, label, notRead = 0,
   if (dayMode) {
     return (
       <div className="rb-strip" ref={root}>
+        {/* the per-day marks are a different chart from the desktop's per-request strip: titled, so the change reads as
+            intended (taste-5 ruling 7) */}
+        <p className="rb-strip-mode">{DAY_MODE_TITLE}</p>
         <div>
           <DayStrip rows={rows} windowStart={windowStart} windowEnd={windowEnd} width={width} label={label} notRead={notRead} hintId={hintId} />
         </div>
