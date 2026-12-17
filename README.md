@@ -2,6 +2,8 @@
 
 Rulebook is an Atlassian Forge app (Codegeist 2026). It turns a Confluence policy page into rules that Jira checks at the transitions the policy names. Every rule cites the sentences it comes from. Every decision records the policy version that made it.
 
+**Demo video (1:18):** https://youtu.be/SMQnKrU4usI
+
 - **Turn into rules:** the Rovo agent reads the page and drafts one rule per sentence it can check. It uses only the project's own fields, groups and transitions. Without Rovo, Rulebook drafts the rules with its own strict parser.
 - **Approve:** a person reviews each draft beside its sentence in the rule editor. Nothing is enforced until then.
 - **Enforce:** a Jira workflow validator checks the transition. It refuses with the policy, version and sentence ("Refund policy v1 §2 requires 1 Finance approval before Pay refund when Amount is over $500"). Approvals come from real JSM approval records and the transition history.
