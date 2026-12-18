@@ -10,7 +10,8 @@ import { PAGE_TITLE, SAMPLE_PAGE_ID, type Responder, type Scenario } from './fix
 import { SAMPLE_GROUP, SAMPLE_PROJECT_NAME, SAMPLE_SEED, SAMPLE_SPACE_NAME, generateSample } from '../../../src/sample/data';
 import { POLICY_SENTENCES } from '../../../src/sample/policy';
 import { TRY_EXAMPLE, policyTitle } from '../../../src/domain/trySentence';
-import { NOT_CHECKED_INTERNAL, notCheckedField } from '../../../src/domain/ruleWords';
+import { NOT_CHECKED_INTERNAL, notCheckedField, ruleSentence } from '../../../src/domain/ruleWords';
+import { parseSentence } from '../../../src/domain/parseFallback';
 import { REQUESTER_ONLY } from '../../../src/domain/outcome';
 
 /** The limiter's refusal copy (src/security/limits.ts LIMIT_MESSAGE). */
@@ -316,6 +317,19 @@ const TRANSITION_NAMES: Record<string, string> = { '31': 'Pay refund', '21': 'Ap
 const draftBy: Responder = (p) => {
   const text = String(p.text ?? '').replace(/\s+/g, ' ').trim();
   const step = TRANSITION_NAMES[String(p.transitionId)] ?? 'Pay refund';
+  if (/\bpriority\b/i.test(text)) {
+    // a rule on a field value (post-submit task B): Rulebook's own strict reader, on the sample project's catalog
+    const parsed = parseSentence(
+      { id: 'try-sentence', index: 0, text },
+      [{ id: 'customfield_10050', name: 'Amount', type: 'number' }, { id: 'customfield_10051', name: 'Customer plan', type: 'option' }, { id: 'priority', name: 'Priority', type: 'option' }],
+      TRY_TRANSITIONS.transitions.map((t) => ({ ...t, toStatusId: `s${t.id}` })),
+      { groups: [G, 'Support leads'], projectKey: 'RFS' },
+    );
+    if (!parsed.rule) return ok<TryDraft>({ needsHuman: parsed.needsHuman ?? 'it could not be read', sentence: text });
+    const r = parsed.rule;
+    const rule: RuleWordsView = { conditions: r.conditions, exceptions: r.exceptions, requirement: { group: r.requirement.group, minCount: r.requirement.minCount }, scope: { transitionName: r.scope.transitionName } };
+    return ok<TryDraft>({ rule, ruleText: ruleSentence(rule), sentence: text, completed: false });
+  }
   if (/\b(should|usually|may|judg)/i.test(text)) {
     return ok<TryDraft>({ needsHuman: 'is phrased as a suggestion ("may", "should", "usually" or similar), not a firm requirement', sentence: text });
   }
@@ -584,6 +598,10 @@ export const JIRA_SCENARIOS: Scenario[] = [
   {
     ...base, view: 'home', name: 'try-rule', title: 'Try your own: the rule', note: 'The sentence, the rule (THE rule sentence), and Create policy page with the space picker.',
     extension: home(), responses: tryResponses(), after: tryDraft('Refunds over $2,000 require Finance approval before Pay refund.'),
+  },
+  {
+    ...base, view: 'home', name: 'try-priority', title: 'Try your own: a rule on Priority', note: 'Post-submit task B: "High priority requests require Finance approval before Pay refund." drafted as a rule on a field value.',
+    extension: home(), responses: tryResponses(), after: tryDraft('High priority requests require Finance approval before Pay refund.'),
   },
   {
     ...base, view: 'home', name: 'try-completed', title: 'Try your own: no step named', note: 'A sentence naming no step: the picked transition is added, and the card says so.',

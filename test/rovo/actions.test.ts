@@ -1054,3 +1054,44 @@ describe('Task 16d: selection-channel cuts (security gate 2 re-check 3, Run 6 re
     expect((await storedRules(repo)).at(-1)!.exceptions[0].value).toBe(REFUND.text.slice(REFUND.text.indexOf('Finance approval'), REFUND.text.indexOf('Finance approval') + 'Finance approval'.length));
   });
 });
+
+// Post-submit task B5: the agent drafts against the same catalog, which now has Jira's Priority; an option condition
+// on it passes save-draft-rules (its value from the cited sentence) and is enforced on { name: "High" }.
+describe('Rovo path: a rule on Priority', () => {
+  const PRIORITY_FIELD = { id: 'priority', name: 'Priority', type: 'option' as const };
+  const XHTML = '<p>High priority refunds require Finance approval before the refund is paid.</p>';
+  const S = splitSentences(XHTML)[0];
+
+  it('read-policy-page lists Priority among the fields the agent may use', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, PRIORITY_FIELD];
+    const out = await readPolicyPage({ pageId: PAGE_ID, projectKey: 'PAY' }, CONTEXT, deps);
+    expect(out.fields).toContainEqual(PRIORITY_FIELD);
+  });
+
+  it('save-draft-rules accepts an option condition on Priority, and the saved rule blocks a High request', async () => {
+    const { repo, deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, PRIORITY_FIELD];
+    const out = await save(deps, [
+      candidate({
+        sentenceIds: [S.id],
+        conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'high' }],
+        exceptions: [],
+      }),
+    ]);
+    expect(out.saved).toBe(1);
+    const [stored] = await storedRules(repo);
+    // stored canonically: the exact slice of the page sentence
+    expect(stored.conditions).toEqual([{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'High' }]);
+    const ev = (priority: unknown) => ({ fields: { priority }, approvals: [], requesterAccountId: REQUESTER, transitionAt: NOW });
+    expect(evaluateRule(stored, ev({ name: 'High', id: '2' })).result).toBe('block');
+    expect(evaluateRule(stored, ev({ name: 'Low', id: '4' })).result).toBe('not_applicable');
+  });
+
+  it('a value that is not in the sentence is refused, as for any option field', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, PRIORITY_FIELD];
+    const out = await save(deps, [candidate({ sentenceIds: [S.id], conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'Highest' }], exceptions: [] })]);
+    expect(out.saved).toBe(0);
+  });
+});

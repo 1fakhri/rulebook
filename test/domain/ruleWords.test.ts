@@ -82,3 +82,26 @@ describe('activation notice wording (Task 14)', () => {
     );
   });
 });
+
+// Post-submit task B3: a rule on a field value (Priority) reads naturally on every surface.
+describe('ruleWords: a rule on Priority', () => {
+  const PRIO: RuleShape = {
+    conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'High' }],
+    exceptions: [],
+    requirement: { group: 'Finance', minCount: 1 },
+    scope: { transitionName: 'Done' },
+  };
+  it('the rule sentence (editor card, byline, Try your own)', () => {
+    expect(ruleSentence(PRIO)).toBe('When Priority is High, require 1 Finance approval before Done.');
+    const value = ruleParts(PRIO).find((p) => p.kind === 'token' && p.slot.area === 'conditions' && p.slot.part === 'value');
+    expect(value).toMatchObject({ text: 'High' });
+    expect(value).not.toHaveProperty('numeric');
+  });
+  it("the refusal's condition and the needs-action comment's nowWhat", () => {
+    expect(conditionsWords(PRIO.conditions)).toBe('Priority is High');
+    expect(nowPhrase(PRIO.conditions)).toBe('Priority is High');
+    expect(needsActionNotice(2, 3, PRIO)).toBe(
+      `${HOST_PREFIX} ${NEUTRAL_POLICY} changed to v2 (§3 now Priority is High): this request needs Finance approval before Done.`,
+    );
+  });
+});

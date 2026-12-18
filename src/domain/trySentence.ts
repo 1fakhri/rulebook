@@ -17,6 +17,8 @@ export const tryManyMessage = (n: number) => `This text reads as ${n} sentences.
 /** The sentence the first-run hint offers (click to fill), and the phrasing tip under a needs-a-human result. */
 export const TRY_EXAMPLE = 'Refunds over $500 require Finance approval before Pay refund.';
 export const TRY_TIP = `Try: ${TRY_EXAMPLE}`;
+/** A rule on a field value rather than an amount (post-submit task B): Jira's Priority, on the sample's own step. */
+export const TRY_PRIORITY_EXAMPLE = 'High priority requests require Finance approval before Pay refund.';
 
 /** "Policy: <project name> (Rulebook)", then " 2", " 3" when that title is taken in the space. */
 export const policyTitle = (projectName: string, n = 1) => `Policy: ${projectName} (Rulebook)${n > 1 ? ` ${n}` : ''}`;

@@ -328,6 +328,20 @@ describe('catalogs (Task 8)', () => {
     expect(await getFieldCatalog('user')).toHaveLength(MAX_FIELDS);
   });
 
+  it("getFieldCatalog includes Jira's system Priority as an option field (post-submit task B1), and only that one", async () => {
+    requestJira.mockResolvedValueOnce(ok([
+      { id: 'priority', name: 'Priority', custom: false, schema: { type: 'priority', system: 'priority' } },
+      { id: 'customfield_1', name: 'Refund amount', custom: true, schema: { type: 'number' } },
+      // another field of schema type "priority" (not the system one) stays out: only the known id is read
+      { id: 'customfield_9', name: 'Odd priority', custom: true, schema: { type: 'priority' } },
+      { id: 'status', name: 'Status', custom: false, schema: { type: 'status' } },
+    ]));
+    expect(await getFieldCatalog('user')).toEqual([
+      { id: 'customfield_1', name: 'Refund amount', type: 'number' },
+      { id: 'priority', name: 'Priority', type: 'option' },
+    ]);
+  });
+
   const project = { id: '10042', key: 'RFS', issueTypes: [{ id: '1', name: 'Task' }, { id: '2', name: 'Refund' }] };
   const bodyOf = (n: number) => JSON.parse(String((requestJira.mock.calls[n][1] as { body: string }).body));
 

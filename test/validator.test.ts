@@ -476,6 +476,24 @@ describe('validator on the governed transition', () => {
     for (const r of [RULE, legal, two]) expect(askApproverTail(r)).not.toMatch(/\byou\b|yourself|\n|https?:|\//i);
   });
 
+  it('a rule on Priority (post-submit task B): blocks a High request without Finance, passes with it, skips Medium; the refusal reads naturally', async () => {
+    const prio: Rule = { ...RULE, conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'High' }], exceptions: [] };
+    const high = issue({ priority: { name: 'High', id: '2', self: 'https://x/priority/2' } });
+    const blocked = await setup({ rules: [prio], issue: high });
+    const out = await validateTransition(payload(), blocked.deps);
+    expect(out.result).toBe(false);
+    expect(out.errorMessage).toBe(
+      `${head} requires 1 ${RULE.requirement.group} approval before ${RULE.scope.transitionName} when Priority is High. ` +
+        `No ${RULE.requirement.group} approval before ${RULE.scope.transitionName}. ${askApproverTail(prio)}`,
+    );
+    const [d] = await blocked.decisions();
+    expect(d).toMatchObject({ result: 'block' });
+    const passed = await setup({ rules: [prio], issue: high, jsm: approved });
+    expect(await validateTransition(payload(), passed.deps)).toEqual({ result: true });
+    const medium = await setup({ rules: [prio], issue: issue({ priority: { name: 'Medium', id: '3' } }) });
+    expect(await validateTransition(payload(), medium.deps)).toEqual({ result: true });
+  });
+
   it('modifiedFields cannot change project, issue type or reporter (scope and identity come from the stored issue)', async () => {
     const typed: Rule = { ...RULE, scope: { ...RULE.scope, issueTypeOrRequestType: 'Refund' } };
     const a = await setup({ rules: [typed], jsm: approved });

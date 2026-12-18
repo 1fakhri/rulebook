@@ -7,6 +7,8 @@ export type TransitionCatalog = { id: string; name: string; toStatusId: string }
 export type ParsedRule = Omit<Rule, 'id' | 'policyId' | 'version' | 'status'>;
 export type ParseResult = { rule?: ParsedRule; needsHuman?: string };
 export type ParseOptions = { groups?: string[]; projectKey?: string };
+/** The reason when a sentence has neither an amount threshold nor one option-field value (needsHuman.ts: not a requirement). */
+export const NO_CONDITION_REASON = 'no amount threshold (e.g. "over $500") or field value (e.g. "with High priority") found';
 /** The reason when a sentence names no step ("before <transition>"); Try your own then adds the picked transition. */
 export const NO_TRANSITION_REASON = 'no "before <transition>" found, so the step this applies to is unclear';
 
@@ -14,6 +16,9 @@ export const NO_TRANSITION_REASON = 'no "before <transition>" found, so the step
  * STRICT WHITELIST TEMPLATE. A sentence becomes a rule only when, after removing the recognised pieces
  * (one threshold, one approval clause, one "before <transition>", one simple "unless" exception), nothing
  * but a short subject noun phrase and allowed filler remains. Everything else fails closed to needsHuman.
+ * A sentence with no amount threshold may name one option-field value in its place (post-submit task B2), in exactly
+ * these shapes: "<subject> with <Value> <Field> require(s) …", "<Value> <Field> <subject> require(s) …",
+ * "<subject> where <Field> is <Value> require(s) …" and "When <Field> is <Value>, <subject> require(s) …".
  */
 
 const JUDGMENT =
@@ -29,6 +34,24 @@ const MULT: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, million: 1
 const FILLER = new Set(['a', 'an', 'the', 'all', 'any', 'must', 'will', 'first', 'of']);
 const SUBJECT_GENERIC = new Set(['all', 'any', 'every', 'a', 'an', 'the', 'that', 'requests', 'claims']);
 const REQUEST_NOUNS = new Set(['refund', 'request', 'expense', 'invoice', 'payment', 'claim', 'reimbursement']);
+/** Generic work nouns an option-condition subject may use ("Work items", "Tickets"), besides the request nouns. */
+const WORK_NOUNS = new Set(['work', 'item', 'issue', 'ticket', 'request']);
+/** Words that are structure, never part of an option value ("<Value> <Field>" at the start of a sentence). */
+const NOT_VALUE = new Set(['with', 'where', 'when', 'if', 'is', 'are', 'and', 'or', 'need', 'needs', 'require', 'requires', 'before', 'unless', 'over', 'under', 'above', 'below']);
+const VALUE_WORD = /^[\p{L}\p{N}][\p{L}\p{N}'’-]*$/u;
+/** Leading words that are never the value ("All High priority requests", "with a High priority"). */
+const DETERMINERS = new Set(['a', 'an', 'the', 'all', 'any', 'every', 'each', 'some', 'this', 'that', 'these', 'those']);
+const valueWordsOf = (text: string): string[] => {
+  const ws = text.trim().split(/\s+/).filter(Boolean);
+  while (ws.length && DETERMINERS.has(lc(ws[0]))) ws.shift();
+  return ws;
+};
+/** A work or request noun is what the rule applies to, never a field value ("Refund priority requests"). */
+const isWorkNoun = (w: string): boolean => {
+  const x = lc(w).replace(/s$/, '');
+  return WORK_NOUNS.has(x) || REQUEST_NOUNS.has(x);
+};
+const MAX_VALUE_WORDS = 3;
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, both: 2 };
 const STOP = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and']);
 const SYNONYMS: Record<string, string> = {
@@ -110,6 +133,54 @@ function parseException(clause: string, fields: FieldCatalog): { cond?: Conditio
   return { cond: { fieldId: field.id, fieldName: field.name, op: '=', value } };
 }
 
+type OptionHit = Span & { field: FieldCatalog[number]; value: string; shape: 'with' | 'prefix' | 'where' | 'when' };
+
+/**
+ * The one option-field condition of a sentence without an amount threshold, searched in `head` (the sentence before
+ * any "unless"): null when there is none; a reason when one is there but can't be read safely (two of them, a value
+ * longer than three words, a value that isn't one of the field's options).
+ */
+function findOptionCondition(head: string, fields: FieldCatalog): { cond: Condition; span: Span } | { reason: string } | null {
+  const hits: OptionHit[] = [];
+  for (const f of fields) {
+    if (f.type !== 'option') continue;
+    const fw = words(f.name);
+    if (!fw.length) continue;
+    const name = fw.map(escapeRe).join('\\s+');
+    const own: OptionHit[] = [];
+    const add = (m: RegExpExecArray | null, shape: OptionHit['shape'], end: (m: RegExpExecArray) => number) => {
+      if (m) own.push({ start: m.index, end: end(m), field: f, value: m[1], shape });
+    };
+    add(new RegExp(`\\bwith\\s+(.+?)\\s+${name}\\b`, 'i').exec(head), 'with', (m) => m.index + m[0].length);
+    add(new RegExp(`\\bwhere\\s+(?:the\\s+)?${name}\\s+(?:is|are)\\s+(.+?)(?=\\s+(?:needs?|requires?)\\b)`, 'i').exec(head), 'where', (m) => m.index + m[0].length);
+    add(new RegExp(`^when\\s+(?:the\\s+)?${name}\\s+(?:is|are)\\s+(.+?)\\s*,`, 'i').exec(head), 'when', (m) => m.index + m[0].length);
+    if (!own.length) {
+      // "<Value> <Field> <subject>": the value is the sentence's first one to three words, none of them structure
+      const m = new RegExp(`^((?:[^\\s,]+\\s+){0,2}[^\\s,]+)\\s+${name}\\b`, 'i').exec(head);
+      const lead = m ? valueWordsOf(m[1]) : [];
+      if (m && lead.length && !lead.some((w) => NOT_VALUE.has(lc(w)))) add(m, 'prefix', (x) => x.index + x[0].length);
+    }
+    hits.push(...own);
+  }
+  if (hits.length === 0) return null;
+  const distinct = new Set(hits.map((h) => `${h.start}:${h.end}`));
+  if (distinct.size > 1) return { reason: 'more than one field condition in one sentence' };
+  const hit = hits[0];
+  const valueWords = valueWordsOf(hit.value);
+  if (valueWords.length === 0) return { reason: `could not read a value of ${hit.field.name}` };
+  if (valueWords.length > MAX_VALUE_WORDS) return { reason: `the value of ${hit.field.name} has more than three words, so it needs a human to read it` };
+  if (!valueWords.every((w) => VALUE_WORD.test(w)) || valueWords.some((w) => NOT_VALUE.has(lc(w)) || isWorkNoun(w))) {
+    return { reason: `could not read a single value of ${hit.field.name}` };
+  }
+  let value = valueWords.join(' ');
+  if (hit.field.options?.length) {
+    const option = hit.field.options.find((o) => lc(o) === lc(value));
+    if (option === undefined) return { reason: `"${value}" isn't a value of ${hit.field.name}` };
+    value = option;
+  }
+  return { cond: { fieldId: hit.field.id, fieldName: hit.field.name, op: '=', value }, span: { start: hit.start, end: hit.end } };
+}
+
 function transitionKey(w: string): string {
   return SYNONYMS[w] ?? w;
 }
@@ -164,15 +235,24 @@ export function parseSentence(
   // 1. Thresholds: exactly one.
   const thresholds = findThresholds(raw);
   if (/\bor\b/i.test(maskSpans(raw, thresholds))) return human("multiple conditions joined by 'or'");
-  if (thresholds.length === 0) return human('no amount threshold (e.g. "over $500") found');
   if (thresholds.length > 1) return human('more than one amount threshold in one sentence');
-  const th = thresholds[0];
+  // No amount threshold: one option-field value may take its place (post-submit task B2); else, as before, not a rule.
+  let optionCond: Condition | undefined;
+  let th: Span;
+  if (thresholds.length === 0) {
+    const firstUnless = raw.search(/\bunless\b/i);
+    const found = findOptionCondition(firstUnless >= 0 ? raw.slice(0, firstUnless) : raw, fields);
+    if (!found) return human(NO_CONDITION_REASON);
+    if ('reason' in found) return human(found.reason);
+    optionCond = found.cond;
+    th = found.span;
+  } else th = thresholds[0];
 
   // 2. Unless clause: at most one, simple, last.
   const unlessAt = [...raw.matchAll(/\bunless\b/gi)].map((m) => m.index!);
   if (unlessAt.length > 1) return human('more than one "unless" in one sentence');
   const unlessStart = unlessAt.length ? unlessAt[0] : raw.length;
-  if (th.start >= unlessStart) return human('the amount threshold sits inside the "unless" part');
+  if (th.start >= unlessStart) return human(`the ${optionCond ? 'field value' : 'amount threshold'} sits inside the "unless" part`);
   const head = raw.slice(0, unlessStart);
   const spans: Span[] = [th];
   let exception: Condition | undefined;
@@ -229,6 +309,8 @@ export function parseSentence(
   }
   if (!transition) return human(NO_TRANSITION_REASON);
 
+  if (optionCond) return optionRule(s, raw, spans, am.index!, optionCond, exception, transition, group, minCount, opts);
+
   // 5. Leftovers: subject noun phrase before the first piece, filler only anywhere else.
   spans.sort((a, b) => a.start - b.start);
   const subjectText = raw.slice(0, spans[0].start);
@@ -266,7 +348,44 @@ export function parseSentence(
     rule: {
       sentenceIds: [s.id],
       scope: { projectKey: opts.projectKey ?? '', transitionId: transition.id, transitionName: transition.name, toStatusId: transition.toStatusId },
-      conditions: [{ fieldId: field.id, fieldName: field.name, op: th.op, value: th.value }],
+      conditions: [{ fieldId: field.id, fieldName: field.name, op: thresholds[0].op, value: thresholds[0].value }],
+      exceptions: exception ? [exception] : [],
+      requirement: { type: 'approval', group, minCount: minCount ?? 1, timing: 'before_transition' },
+    },
+  };
+}
+
+/**
+ * Steps 5 to 7 for a rule on an option-field value: the subject is every word before the approval clause outside the
+ * recognised pieces ("Work items" before "with High priority", "requests" after "High priority"); it must name work
+ * (work item, issue, ticket, request or a request noun) with nothing narrowing it. Filler only after the approval clause.
+ */
+function optionRule(
+  s: Sentence, raw: string, spans: Span[], approvalStart: number, cond: Condition, exception: Condition | undefined,
+  transition: TransitionCatalog[number], group: string, minCount: number | undefined, opts: ParseOptions,
+): ParseResult {
+  const human = (needsHuman: string): ParseResult => ({ needsHuman });
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  const subject: string[] = [];
+  const stray: string[] = [];
+  let cursor = 0;
+  for (const sp of sorted) {
+    if (sp.start < cursor) return human('pieces of the sentence overlap in a way that is not understood');
+    const seg = words(raw.slice(cursor, sp.start)).filter((w) => !FILLER.has(w));
+    (sp.start <= approvalStart ? subject : stray).push(...seg);
+    cursor = sp.end;
+  }
+  stray.push(...words(raw.slice(cursor)).filter((w) => !FILLER.has(w)));
+  if (stray.length) return human(`unrecognized words: ${quoteList(stray)}`);
+  const noun = (w: string) => WORK_NOUNS.has(w.replace(/s$/, '')) || REQUEST_NOUNS.has(w.replace(/s$/, '')) || w === 'requests' || w === 'claims';
+  const modifiers = subject.filter((w) => !SUBJECT_GENERIC.has(w) && !noun(w));
+  if (modifiers.length) return human(`the subject narrows the rule with words that are not understood: ${quoteList(modifiers)}`);
+  if (!subject.some(noun)) return human('no subject (such as "Work items" or "Refunds") names what the rule applies to');
+  return {
+    rule: {
+      sentenceIds: [s.id],
+      scope: { projectKey: opts.projectKey ?? '', transitionId: transition.id, transitionName: transition.name, toStatusId: transition.toStatusId },
+      conditions: [cond],
       exceptions: exception ? [exception] : [],
       requirement: { type: 'approval', group, minCount: minCount ?? 1, timing: 'before_transition' },
     },

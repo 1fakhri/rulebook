@@ -81,19 +81,22 @@ describe('Try your own (UI gate 2 J-M4, J-M7, J-M13)', () => {
 describe('sentences to try', async () => {
   const { TRY_SENTENCES, exampleTransition } = await import('./tryModel');
   const { draftSentence } = await import('../../../src/resolvers/tryOwn');
-  const { TRY_EXAMPLE: EXAMPLE } = await import('../../../src/domain/trySentence');
+  const { TRY_EXAMPLE: EXAMPLE, TRY_PRIORITY_EXAMPLE } = await import('../../../src/domain/trySentence');
   const ts = [{ id: '31', name: 'Pay refund' }, { id: '21', name: 'Approve refund' }, { id: '41', name: 'Close request' }];
 
-  it('3 to 4 one-click sentences: the sample domain first, then other domains', () => {
+  it('3 to 5 one-click sentences: the sample domain first (an amount, then a field value), then other domains', () => {
     expect(TRY_SENTENCES.length).toBeGreaterThanOrEqual(3);
-    expect(TRY_SENTENCES.length).toBeLessThanOrEqual(4);
+    expect(TRY_SENTENCES.length).toBeLessThanOrEqual(5);
     expect(TRY_SENTENCES[0].text).toBe(EXAMPLE);
-    expect(TRY_SENTENCES.slice(1).every((x) => !/refund/i.test(x.text))).toBe(true);
+    expect(TRY_SENTENCES[1].text).toBe('High priority requests require Finance approval before Pay refund.');
+    expect(TRY_SENTENCES[1].text).toBe(TRY_PRIORITY_EXAMPLE);
+    expect(TRY_SENTENCES.slice(2).every((x) => !/refund/i.test(x.text))).toBe(true);
   });
 
   it('picks a transition only when the project has one whose name fits; otherwise none', () => {
     expect(exampleTransition(TRY_SENTENCES[0], ts)).toBe('31');
-    for (const ex of TRY_SENTENCES.slice(1)) expect(exampleTransition(ex, ts), ex.text).toBeNull();
+    expect(exampleTransition(TRY_SENTENCES[1], ts)).toBe('31');
+    for (const ex of TRY_SENTENCES.slice(2)) expect(exampleTransition(ex, ts), ex.text).toBeNull();
     const invoices = TRY_SENTENCES.find((x) => x.steps.includes('Pay vendor'))!;
     expect(exampleTransition(invoices, [...ts, { id: '77', name: 'pay  vendor' }])).toBe('77');
     // two transitions of the same name: ambiguous, left for the person
@@ -101,7 +104,7 @@ describe('sentences to try', async () => {
   });
 
   it("each draft on a project without its step once a transition is picked (Rulebook's strict reader)", () => {
-    const fields = [{ id: 'amount', name: 'Amount', type: 'number' as const }];
+    const fields = [{ id: 'amount', name: 'Amount', type: 'number' as const }, { id: 'priority', name: 'Priority', type: 'option' as const }];
     const transitions = ts.map((t) => ({ ...t, toStatusId: `s${t.id}` }));
     for (const ex of TRY_SENTENCES) {
       const d = draftSentence({ id: 'x', index: 0, text: ex.text } as never, { fields, transitions, groups: ['Finance'] } as never, 'RFS', '31');

@@ -23,6 +23,8 @@ function fieldType(f: JiraField): FieldCatalog[number]['type'] | undefined {
   if (t === 'number') return 'number';
   if (t === 'option' || (t === 'array' && f.schema?.items === 'option')) return 'option';
   if (t === 'string') return 'text';
+  // Jira's system Priority (`{ name: "High" }`, read as "High" by evaluate.ts): an option field (post-submit task B1)
+  if (t === 'priority' && f.id === 'priority') return 'option';
   return undefined;
 }
 

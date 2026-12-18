@@ -429,3 +429,46 @@ describe('createPolicyFromSentence', () => {
     );
   });
 });
+
+// Post-submit task B4: a rule on a field value, end to end (Jira's Priority in the project's field catalog).
+describe('Try your own: a rule on Priority', () => {
+  const PRIORITY_SENTENCE = 'High priority requests require Finance approval before Pay refund.';
+  const withPriority = () => {
+    const s = setup();
+    s.deps.getFields = async () => [...FIELDS, { id: 'priority', name: 'Priority', type: 'option' }];
+    return s;
+  };
+
+  it('drafts "When Priority is High, …" through the shared builder', async () => {
+    const { deps } = withPriority();
+    expect(await draftFromSentence(input(PRIORITY_SENTENCE), CONTEXT, deps)).toEqual({
+      rule: {
+        conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'High' }],
+        exceptions: [],
+        requirement: { group: 'Finance', minCount: 1 },
+        scope: { transitionName: 'Pay refund' },
+      },
+      ruleText: 'When Priority is High, require 1 Finance approval before Pay refund.',
+      sentence: PRIORITY_SENTENCE,
+      completed: false,
+    });
+  });
+
+  it('without Priority in the catalog it needs a human, with the new reason', async () => {
+    const { deps } = setup();
+    expect(await draftFromSentence(input(PRIORITY_SENTENCE), CONTEXT, deps)).toEqual({
+      needsHuman: 'no amount threshold (e.g. "over $500") or field value (e.g. "with High priority") found',
+      sentence: PRIORITY_SENTENCE,
+    });
+  });
+
+  it('creates the policy page and saves the rule as a draft', async () => {
+    const { deps, repo } = withPriority();
+    const out = await createPolicyFromSentence(input(PRIORITY_SENTENCE, { spaceId: '200' }), CONTEXT, deps);
+    expect(out).toMatchObject({ saved: 1, policyVersion: 1 });
+    const policy = await repo.getPolicyByPage(out.pageId);
+    const rules = await repo.listRules(policy!.id);
+    expect(rules).toHaveLength(1);
+    expect(rules[0].conditions).toEqual([{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'High' }]);
+  });
+});
