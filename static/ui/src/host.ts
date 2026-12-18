@@ -168,10 +168,19 @@ export function rovoPrompt(pageId: string, projectKey: string, title?: string): 
 }
 
 /**
- * Hands the page to the Rulebook agent in Rovo chat. 'unavailable' when Rovo is off for the site, the host
- * doesn't support Rovo chat here, or the bridge call fails: the caller then offers "Draft without Rovo".
+ * The bridge's refusal when Rovo chat can't open here (@forge/bridge's OPEN_ROVO_BRIDGE_ERROR_MESSAGE, "Unable to open
+ * Rovo Chat due to usage in an unsupported product…", thrown when the host answers false). Not exported by the bridge.
  */
-export async function openRovo(pageId: string, projectKey: string, title?: string): Promise<'opened' | 'unavailable'> {
+const ROVO_NOT_HERE = /^Unable to open Rovo Chat\b/;
+
+/**
+ * What opening Rovo chat did: 'opened'; 'unavailable' when Rovo isn't on the site (isEnabled false) or the host says
+ * Rovo chat can't open here; 'error' for any other bridge failure (the caller keeps the warning and its "Draft without
+ * Rovo" button, since Rovo may well be there).
+ */
+export type RovoOpen = 'opened' | 'unavailable' | 'error';
+
+async function tryOpenRovo(prompt: string): Promise<RovoOpen> {
   let enabled = true;
   try {
     enabled = await rovo.isEnabled();
@@ -180,32 +189,29 @@ export async function openRovo(pageId: string, projectKey: string, title?: strin
   }
   if (!enabled) return 'unavailable';
   try {
-    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt: rovoPrompt(pageId, projectKey, title) });
+    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt });
     return 'opened';
-  } catch {
-    return 'unavailable';
+  } catch (e) {
+    const message = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+    return ROVO_NOT_HERE.test(message) ? 'unavailable' : 'error';
   }
+}
+
+/**
+ * Hands the page to the Rulebook agent in Rovo chat. 'unavailable' (Rovo isn't on this site): the caller drafts
+ * without Rovo at once; 'error': the caller offers "Draft without Rovo" (rovoFallback.ts).
+ */
+export function openRovo(pageId: string, projectKey: string, title?: string): Promise<RovoOpen> {
+  return tryOpenRovo(rovoPrompt(pageId, projectKey, title));
 }
 
 export const rovoSentencePrompt = (sentence: string, projectKey: string, transitionName?: string) =>
   `Explain the Rulebook rule this policy sentence would become in project ${projectKey}` +
   `${transitionName ? `, at the "${transitionName}" transition` : ''} (there is no policy page yet): "${sentence}"`;
 
-/** Try your own: hands one sentence and the project to the Rulebook agent. 'unavailable' as for openRovo. */
+/** Try your own: hands one sentence and the project to the Rulebook agent. 'unavailable' when it didn't open, for any reason. */
 export async function openRovoSentence(sentence: string, projectKey: string, transitionName?: string): Promise<'opened' | 'unavailable'> {
-  let enabled = true;
-  try {
-    enabled = await rovo.isEnabled();
-  } catch {
-    enabled = true;
-  }
-  if (!enabled) return 'unavailable';
-  try {
-    await rovo.open({ type: 'forge', agentKey: ROVO_AGENT.key, agentName: ROVO_AGENT.name, prompt: rovoSentencePrompt(sentence, projectKey, transitionName) });
-    return 'opened';
-  } catch {
-    return 'unavailable';
-  }
+  return (await tryOpenRovo(rovoSentencePrompt(sentence, projectKey, transitionName))) === 'opened' ? 'opened' : 'unavailable';
 }
 
 /** Opens a Confluence page in a new tab from Jira (the policy page link on the home and issue panel). */

@@ -317,14 +317,12 @@ body {
   margin: 0;
 }
 
-/* Coach mark on the first sentence chip */
+/* The first-run coach mark sits in the flow under its sentence (post-submit fix A2): it moves the sentences below it
+   down instead of covering them, and never reaches the rules pane. */
 .rb-coach {
-  position: absolute;
-  top: calc(100% + var(--ds-space-100));
-  left: 0;
-  z-index: 5;
-  width: 300px;
-  max-width: calc(100vw - var(--ds-space-400));
+  position: relative;
+  margin: var(--ds-space-150) 0 var(--ds-space-100);
+  max-width: 360px;
   background: var(--ds-surface-overlay);
   box-shadow: var(--ds-shadow-overlay);
   border-radius: var(--ds-radius-medium);
@@ -2224,9 +2222,7 @@ html[data-color-mode='dark'] .rb-activity-legend {
 
 /* Narrow editor: the first-run coach mark sits in the flow above its quote, pointing down at it (UI gate 2 C-m) */
 .rb-pair > .rb-coach {
-  position: relative;
-  top: auto;
-  width: auto;
+  margin-top: 0;
   max-width: none;
   margin-bottom: var(--ds-space-150);
 }

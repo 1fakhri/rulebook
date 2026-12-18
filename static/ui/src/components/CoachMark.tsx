@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import Button from '@atlaskit/button/new';
 import { Lozenge } from './Lozenge';
 
-/** First-run coach mark under the chip of the first sentence that became a rule. Escape or "Got it" dismisses it (remembered per viewer). */
+/** First-run coach mark in the flow under the first sentence that became a rule (never over the policy text or the rules). Escape or "Got it" dismisses it (remembered per viewer). */
 export function CoachMark({ onDismiss }: { onDismiss: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

@@ -87,10 +87,14 @@ export const RETRY_TAIL = "can't be checked right now. Retry in a minute.";
 /** The refusal when Rulebook can't read its own rules (no rule known yet, so no policy to name). */
 export const STORE_RETRY_MESSAGE = `${HOST_PREFIX} This transition can't be checked right now. Try again in a moment.`;
 /**
- * Where a refused user finds the rule. Jira shows validator messages as plain text, so a link or a relative path is
- * noise there: plain directions to the Jira global page's Policies view instead (Task 16g).
+ * How a refused user gets past the block (post-submit fix A4, replacing "See Apps → Rulebook → Policies."): who can
+ * approve, from the rule's own requirement group, and where to ask. Plain text (Jira shows validator messages as plain
+ * text: no link, no path). It never implies the requester can approve: their own approval never counts.
  */
-export const FIND_RULE = 'See Apps → Rulebook → Policies.';
+export function askApproverTail(rule: Pick<Rule, 'requirement'>): string {
+  const who = rule.requirement.minCount > 1 ? 'people' : 'someone';
+  return `Ask ${who} in ${rule.requirement.group} to approve it; the Rulebook panel on this issue can request it.`;
+}
 
 export class ValidatorTimeoutError extends Error {
   constructor() {
@@ -234,7 +238,7 @@ function messageFor(o: Outcome, head: string, more: number): string {
     default: {
       const cond = describeConditions(rule);
       const missing = (o.missing ?? o.reason).replace(/\.$/, '');
-      return `${head} requires ${requirementWords(rule)}${cond ? ` when ${cond}` : ''}. ${missing}.${tail} ${FIND_RULE}`;
+      return `${head} requires ${requirementWords(rule)}${cond ? ` when ${cond}` : ''}. ${missing}.${tail} ${askApproverTail(rule)}`;
     }
   }
 }

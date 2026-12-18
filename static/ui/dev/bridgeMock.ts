@@ -66,7 +66,8 @@ export const rovo = {
   isEnabled: async () => scenario?.rovo !== 'disabled',
   open: async (payload: unknown) => {
     log.push({ name: 'rovo.open', payload });
-    if (scenario?.rovo === 'unavailable') throw new Error('Unable to open Rovo Chat (sample harness)');
+    if (scenario?.rovo === 'unavailable') throw new Error('Unable to open Rovo Chat due to usage in an unsupported product (sample harness)');
+    if (scenario?.rovo === 'error') throw new Error('Bridge timed out (sample harness)');
   },
 };
 

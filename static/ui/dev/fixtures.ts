@@ -19,7 +19,8 @@ export type Scenario = {
   note: string;
   extension: Record<string, any>;
   responses: Record<string, Responder>;
-  rovo?: 'ok' | 'unavailable' | 'disabled';
+  /** unavailable: the host says Rovo chat can't open here; disabled: Rovo is off for the site; error: another bridge failure. */
+  rovo?: 'ok' | 'unavailable' | 'disabled' | 'error';
   /** localStorage entries set before render (null removes). */
   storage?: Record<string, string | null>;
   /** Interactions run after the first render (to reach a state such as the success Flag). */
@@ -217,6 +218,16 @@ const changedSentences = [
 /** The real demo path: v1 in force, the page's unpublished draft says $300 (previewed at once). */
 const pageDraft = (): PolicyState => ({ ...S.active, pageDraftDiffers: true, draftSentences: TEXT.map((t) => t.replace('$500', '$300')) });
 
+/** What the strict parser drafts from the sample page ("Drafted without Rovo"). */
+const fallbackState = (): PolicyState => state({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: TEXT.length, needsHuman: 2, text: `1 of ${TEXT.length} sentences mapped · 2 need a human` } });
+/** The no-Rovo draft's answer, in the server's words (src/rovo/actions.ts). */
+const NO_ROVO_DRAFT = ok({ saved: 1, needsHuman: 2, policyVersion: 1, message: `Saved 1 draft rule for ${PROJECT}; 2 items need a human. Drafts are not enforced until a person approves them in Rulebook.` });
+/** Post-submit fix A1: Rovo isn't on the site, so Turn into rules drafts without Rovo at once. */
+const noRovoResponses = (): Record<string, Responder> => ({
+  getPolicyState: (_p, n) => ok(n === 0 ? S.emptyLinked : fallbackState()),
+  draftWithoutRovo: NO_ROVO_DRAFT,
+});
+
 export const SCENARIOS: Scenario[] = [
   // ---------------- byline
   { view: 'byline', name: 'loading', title: 'Loading', note: '3-line skeleton while the state loads.', extension: byline(), responses: { getPolicyState: 'pending' } },
@@ -241,8 +252,13 @@ export const SCENARIOS: Scenario[] = [
     extension: byline(), responses: { getPolicyState: 'consent' },
   },
   {
-    view: 'byline', name: 'rovo-unavailable', title: 'Rovo unavailable', note: '"Rovo unavailable: drafting without Rovo" note after Turn into rules.',
-    extension: byline(), rovo: 'unavailable', responses: { getPolicyState: ok(S.emptyLinked) },
+    view: 'byline', name: 'rovo-unavailable', title: 'No Rovo: drafted in one click', note: 'Rovo is not on the site: Turn into rules drafts without Rovo at once, with a quiet note.',
+    extension: byline(), rovo: 'disabled', responses: noRovoResponses(),
+    after: (root) => click(root, 'Turn into rules'),
+  },
+  {
+    view: 'byline', name: 'rovo-error', title: 'Rovo error (bridge failure)', note: 'Another bridge failure: the warning and "Draft without Rovo", as before.',
+    extension: byline(), rovo: 'error', responses: { getPolicyState: ok(S.emptyLinked) },
     after: (root) => click(root, 'Turn into rules'),
   },
   {
@@ -308,8 +324,13 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    view: 'editor', name: 'rovo-unavailable', title: 'Rovo unavailable', note: 'After Turn into rules when Rovo is unavailable.',
-    extension: editor(), rovo: 'unavailable', storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.emptyLinked) },
+    view: 'editor', name: 'rovo-unavailable', title: 'No Rovo: drafted in one click', note: 'Rovo chat cannot open here: Turn into rules drafts without Rovo at once, with a quiet note.',
+    extension: editor(), rovo: 'unavailable', storage: COACH_DISMISSED, responses: noRovoResponses(),
+    after: (root) => click(root, 'Turn into rules'),
+  },
+  {
+    view: 'editor', name: 'rovo-error', title: 'Rovo error (bridge failure)', note: 'Another bridge failure: the warning and "Draft without Rovo", as before.',
+    extension: editor(), rovo: 'error', storage: COACH_DISMISSED, responses: { getPolicyState: ok(S.emptyLinked) },
     after: (root) => click(root, 'Turn into rules'),
   },
   {
@@ -421,7 +442,7 @@ export const SCENARIOS: Scenario[] = [
   {
     view: 'editor', name: 'fallback', title: 'Drafted without Rovo', note: 'Version drafted by the strict parser, labelled.',
     extension: editor(), storage: COACH_DISMISSED,
-    responses: { getPolicyState: ok(state({ ...S.drafts, needsHuman: NEEDS_HUMAN_FALLBACK, policy: linked({ source: 'fallback' }), rules: { ...S.drafts.rules, draft: S.drafts.rules.draft.slice(0, 1) }, coverage: { version: 1, mapped: 1, total: TEXT.length, needsHuman: 2, text: `1 of ${TEXT.length} sentences mapped · 2 need a human` } })) },
+    responses: { getPolicyState: ok(fallbackState()) },
   },
   ...previewScenarios(),
   ...stagingScenarios(),

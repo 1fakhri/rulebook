@@ -27,6 +27,7 @@ import { enforcementSummary, runsText } from '../enforcementCopy';
 import { Preview } from './Preview';
 import { plural, shortDate } from '../format';
 import { editorLink, openPage, openRovo, setEditorView, type Host } from '../host';
+import { NO_ROVO_NOTE, turnIntoRulesFlow } from '../rovoFallback';
 import { HAND_OFF_ACTION, copyText, handOffText, handsOffApproval } from '../handOff';
 import TextField from '@atlaskit/textfield';
 import {
@@ -88,6 +89,8 @@ export function Editor({ host }: { host: Host }) {
   const [flags, setFlags] = useState<FlagItem[]>([]);
   const [project, setProject] = useState<string | null>(null);
   const [rovoNote, setRovoNote] = useState<'opened' | 'unavailable' | null>(null);
+  /** The one-click no-Rovo draft's result message (Rovo isn't on this site: post-submit fix A1). */
+  const [noRovoDrafted, setNoRovoDrafted] = useState<string | null>(null);
   const [busy, setBusy] = useState<'rovo' | 'fallback' | 'approve' | null>(null);
   /** The hand-off link couldn't be copied (no clipboard in this frame): it is shown to copy by hand. */
   const [copyFailed, setCopyFailed] = useState(false);
@@ -377,15 +380,26 @@ export function Editor({ host }: { host: Host }) {
     if (!chosenProject) return;
     setBusy('rovo');
     setActionError(null);
-    // no title from here (review fix S2): the editor is a global page, so Rovo has no page context to check it against
-    const opened = await openRovo(pageId, chosenProject);
+    setNoRovoDrafted(null);
+    // no title from here (review fix S2): the editor is a global page, so Rovo has no page context to check it against.
+    // No Rovo on this site: the no-Rovo draft runs at once (post-submit fix A1); a real bridge error keeps the warning.
+    const out = await turnIntoRulesFlow(
+      () => openRovo(pageId, chosenProject),
+      () => safe(api.draftWithoutRovo(pageId, chosenProject)),
+    );
     setBusy(null);
-    if (opened === 'opened') {
+    if (out.kind === 'opened') {
       const fromVersion = s.policy?.latestVersion ?? 0;
       markDrafting(pageId, fromVersion);
       setRovoNote('opened');
       setDrafting({ at: Date.now(), fromVersion });
-    } else setRovoNote('unavailable');
+    } else if (out.kind === 'rovo-error') setRovoNote('unavailable');
+    else if (out.kind === 'draft-failed') setActionError(out.error);
+    else {
+      setRovoNote(null);
+      setNoRovoDrafted(out.data.message);
+      await load(true);
+    }
   };
   const draftWithoutRovo = async () => {
     if (!chosenProject) return;
@@ -395,6 +409,7 @@ export function Editor({ host }: { host: Host }) {
     setBusy(null);
     if (!res.ok) return setActionError(res.error);
     setRovoNote(null);
+    setNoRovoDrafted(null);
     pushFlag('Drafted without Rovo', res.data.message);
     await load(true);
   };
@@ -834,6 +849,11 @@ export function Editor({ host }: { host: Host }) {
                 Rulebook can draft the rules itself. Its reader is stricter: it maps sentences shaped like “Refunds over $500 require Finance
                 approval before Pay refund” and lists the rest for a human.
               </p>
+            </SectionMessage>
+          )}
+          {noRovoDrafted !== null && (
+            <SectionMessage appearance="information" title="Drafted without Rovo">
+              <p className="rb-p">{`${NO_ROVO_NOTE} ${noRovoDrafted}`}</p>
             </SectionMessage>
           )}
           {drafting && ruleCount > 0 && mode === 'rules' && (

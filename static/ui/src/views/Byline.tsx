@@ -16,9 +16,11 @@ import { LinesSkeleton } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
 import { FirstLoadLatch, firstLoadWithBackoff, retryKindOf } from '../firstLoad';
 import { StagingStatus } from '../components/StagingStatus';
-import { STATUS_APPEARANCE, STATUS_LABEL, plural, shortDate } from '../format';
+import { STATUS_APPEARANCE, STATUS_LABEL, plural } from '../format';
+import { UNPUBLISHED_EDIT_LINE, bylineMeta } from '../bylineCopy';
 import { openEditor, openRovo, type Host } from '../host';
 import { markDrafting } from '../prefs';
+import { NO_ROVO_NOTE, turnIntoRulesFlow } from '../rovoFallback';
 import { bylineWatches, newWatchBudget, perStaging, stagingKey, watchStaging, type WatchBudget } from '../stagingWatch';
 import type { PolicyState, RuleView } from '../types';
 
@@ -34,26 +36,9 @@ const brand = (
 type Note =
   | { kind: 'rovo-opened' }
   | { kind: 'rovo-unavailable' }
-  | { kind: 'drafted'; message: string }
+  /** noRovo: drafted at once because Rovo isn't on this site (the quiet note, post-submit fix A1). */
+  | { kind: 'drafted'; message: string; noRovo?: boolean }
   | { kind: 'error'; message: string };
-
-/**
- * The status line: the status lozenge, then "v1 since Nov 24 · Project RFS" (taste-1 ruling 8: the lozenge moved here
- * from beside each truncated sentence). The status is the listed rules': Active when any are in force, else Draft.
- */
-function metaLine(s: PolicyState): string {
-  const p = s.policy;
-  const parts: string[] = [];
-  if (p?.activeVersion) parts.push(`v${p.activeVersion} since ${shortDate(p.activeSince)}`);
-  // A staged change says so on its own line (StagingStatus); a waiting draft is summarised here.
-  if (s.staging?.state !== 'staged' && p && p.latestVersion && p.latestVersion !== p.activeVersion && (s.rules.draft.length || s.rules.staged.length)) {
-    const waiting = s.rules.draft.length + s.rules.staged.length;
-    parts.push(p.activeVersion ? `v${p.latestVersion} draft: ${plural(waiting, 'rule')} to review` : `v${p.latestVersion}, not in force yet`);
-  }
-  if (s.pageDraftDiffers) parts.push('Unpublished edit');
-  if (p?.projectKey) parts.push(`Project ${p.projectKey}`);
-  return parts.join(' · ');
-}
 
 export function Byline({ host }: { host: Host }) {
   const pageId = host.pageId;
@@ -195,12 +180,23 @@ export function Byline({ host }: { host: Host }) {
   const turnIntoRules = async () => {
     if (!projectKey) return toEditor(); // pick the project first
     setBusy('primary');
-    const opened = await openRovo(pageId, projectKey, state.title);
+    setNote(null);
+    // no Rovo on this site: the no-Rovo draft runs at once (post-submit fix A1); a real bridge error keeps the warning
+    const out = await turnIntoRulesFlow(
+      () => openRovo(pageId, projectKey, state.title),
+      () => safe(api.draftWithoutRovo(pageId, projectKey)),
+    );
     setBusy(null);
-    if (opened === 'opened') {
+    if (out.kind === 'opened') {
       markDrafting(pageId, state.policy?.latestVersion ?? 0);
       setNote({ kind: 'rovo-opened' });
-    } else setNote({ kind: 'rovo-unavailable' });
+    } else if (out.kind === 'rovo-error') setNote({ kind: 'rovo-unavailable' });
+    else if (out.kind === 'draft-failed') setNote({ kind: 'error', message: out.error });
+    else {
+      setNote({ kind: 'drafted', message: out.data.message, noRovo: true });
+      const next = await safe(api.getPolicyState(pageId));
+      if (next.ok) setState(next.data);
+    }
   };
   const draftWithoutRovo = async () => {
     if (!projectKey) return;
@@ -235,7 +231,8 @@ export function Byline({ host }: { host: Host }) {
       : drafts > 0 && state.canEdit
         ? { label: `Review ${plural(drafts, 'draft rule')}`, run: () => toEditor(), busy: 'open' as const }
         : null;
-  const meta = metaLine(state);
+  const meta = bylineMeta(state);
+  const unpublishedEdit = !!state.pageDraftDiffers && !staged;
   // the list's status, said once on the status line; a row in another state (a staged change) says so under its rule
   const listStatus: RuleView['status'] | null = hasRules ? (state.rules.active.length ? 'active' : rules[0].status) : null;
 
@@ -304,8 +301,8 @@ export function Byline({ host }: { host: Host }) {
         </SectionMessage>
       )}
       {note?.kind === 'drafted' && (
-        <SectionMessage appearance="success" title="Drafted without Rovo">
-          <p className="rb-p">{note.message}</p>
+        <SectionMessage appearance={note.noRovo ? 'information' : 'success'} title="Drafted without Rovo">
+          <p className="rb-p">{note.noRovo ? `${NO_ROVO_NOTE} ${note.message}` : note.message}</p>
         </SectionMessage>
       )}
       {note?.kind === 'error' && (
@@ -313,6 +310,9 @@ export function Byline({ host }: { host: Host }) {
           <p className="rb-p">{note.message}</p>
         </SectionMessage>
       )}
+
+      {/* the edit is said apart from what is in force, next to the action that previews it (post-submit fix A3) */}
+      {unpublishedEdit && <p className="rb-p">{UNPUBLISHED_EDIT_LINE}</p>}
 
       <div className="rb-row">
         {primary && (

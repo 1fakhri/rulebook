@@ -9,7 +9,7 @@ import { PlatformError } from '../src/platform/http';
 import { MemoryRepo } from '../src/store/memoryRepo';
 import { createSchemaSetup } from '../src/store/schema';
 import type { Policy, StoredDecision } from '../src/store/repo';
-import { FIND_RULE, HIDDEN_POLICY, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
+import { HIDDEN_POLICY, askApproverTail, STORE_RETRY_MESSAGE, validateTransition, type ValidatorDeps, type ValidatorPayload } from '../src/validator/governedTransition';
 import { AMOUNT_RULE, POLICY_XHTML } from './fixtures/policies';
 
 const NOW = '2026-07-10T12:00:00.000Z';
@@ -27,8 +27,8 @@ const RULE: Rule = { ...AMOUNT_RULE, version: VERSION, status: 'active', sentenc
 const SECTION = SENTENCES.findIndex((s) => s.id === SENTENCE.id) + 1;
 
 const head = `${HOST_PREFIX} ${POLICY.title} v${VERSION} §${SECTION}`;
-/** The plain directions that end a block refusal (Jira shows validator messages as plain text: no path, no link). */
-const link = (_r: Rule) => ` ${FIND_RULE}`;
+/** The plain next step that ends a block refusal: who can approve (Jira shows validator messages as plain text: no path, no link). */
+const link = (r: Rule) => ` ${askApproverTail(r)}`;
 const blockMessage = (r: Rule) =>
   `${head} requires ${requirementWords(r)} when ${describeConditions(r)}. ` +
   `No ${r.requirement.group} approval before ${r.scope.transitionName}.${link(r)}`;
@@ -461,9 +461,19 @@ describe('validator on the governed transition', () => {
     const out = await validateTransition(payload(), deps);
     expect(out.errorMessage).toBe(blockMessage(RULE));
     expect(out.errorMessage!.startsWith('§ Rulebook: ')).toBe(true);
-    expect(out.errorMessage!.endsWith(' See Apps → Rulebook → Policies.')).toBe(true);
+    expect(out.errorMessage!.endsWith(` Ask someone in ${RULE.requirement.group} to approve it; the Rulebook panel on this issue can request it.`)).toBe(true);
+    expect(out.errorMessage).not.toContain('See Apps');
     expect(out.errorMessage).not.toMatch(/\/jira\/|#rule=|View rule/);
     expect(STORE_RETRY_MESSAGE.startsWith('§ Rulebook: ')).toBe(true);
+  });
+
+  it("the refusal's tail names who can approve, from the rule's own group, and where to ask (post-submit fix A4)", () => {
+    const legal: Rule = { ...RULE, requirement: { ...RULE.requirement, group: 'Legal (sample)' } };
+    expect(askApproverTail(legal)).toBe('Ask someone in Legal (sample) to approve it; the Rulebook panel on this issue can request it.');
+    const two: Rule = { ...RULE, requirement: { ...RULE.requirement, minCount: 2 } };
+    expect(askApproverTail(two)).toBe(`Ask people in ${RULE.requirement.group} to approve it; the Rulebook panel on this issue can request it.`);
+    // the requester's own approval never counts: the tail never tells them to approve it themselves
+    for (const r of [RULE, legal, two]) expect(askApproverTail(r)).not.toMatch(/\byou\b|yourself|\n|https?:|\//i);
   });
 
   it('modifiedFields cannot change project, issue type or reporter (scope and identity come from the stored issue)', async () => {
