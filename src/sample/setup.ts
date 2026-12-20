@@ -1057,14 +1057,14 @@ export async function sampleStart(_input: unknown, context: unknown, deps: Sampl
 }
 
 /**
- * Before a setup creates anything: does Confluence answer the app at all (task C2)? The cheapest call the setup already
+ * Before a setup creates anything: does Confluence answer the caller, as every setup step does (task C2)? The cheapest call the setup already
  * makes, a space lookup. 401, 403 or 404, or a "not installed" refusal, means it isn't connected: don't start. Any
  * other answer (Confluence works, or a passing fault the steps pause on and resume from) changes nothing.
  */
 async function confluencePreflight(deps: SampleDeps): Promise<void> {
   let status: number;
   try {
-    status = (await deps.call('app', 'confluence', 'GET', route`/wiki/api/v2/spaces?limit=1`)).status;
+    status = (await deps.call('user', 'confluence', 'GET', route`/wiki/api/v2/spaces?limit=1`)).status;
   } catch (e) {
     if (isConsentError(e)) throw e;
     if (e instanceof Error && /not installed|not.?connected|no.?installation/i.test(e.message)) throw new SampleError(CONFLUENCE_NOT_CONNECTED);

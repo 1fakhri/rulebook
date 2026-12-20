@@ -16,7 +16,7 @@ import { ctx, harness } from './harness';
 
 // Task C2 (outside tester, fresh trial site): the app was installed with Jira only, so every Confluence call failed.
 const preflight = (c: { as: string; product: string; method: string; path: string }) =>
-  c.as === 'app' && c.product === 'confluence' && c.method === 'GET' && c.path === '/wiki/api/v2/spaces?limit=1';
+  c.as === 'user' && c.product === 'confluence' && c.method === 'GET' && c.path === '/wiki/api/v2/spaces?limit=1';
 
 describe('Confluence preflight before the sample starts', () => {
   it.each([401, 403, 404])('Confluence answers the app %i: nothing is created, the limiter is not charged, and the message says how to connect it', async (status) => {
@@ -62,8 +62,9 @@ describe('a step that meets an unconnected Confluence pauses with the same advic
   it("the tester's case: the space lookup answers 403 as the user; connecting Confluence then finishing the setup", async () => {
     const h = harness();
     const userWiki = (c: { as: string; product: string }) => c.as === 'user' && c.product === 'confluence';
-    h.site.failures.push({ match: userWiki, status: 403, left: 1_000 });
+    // the preflight (as the caller) passes; Confluence then refuses mid-setup, as it did on the tester's site
     let v = await sampleStart({}, ctx(), h.deps);
+    h.site.failures.push({ match: userWiki, status: 403, left: 1_000 });
     for (let i = 0; i < 50 && v.status === 'running' && !v.error; i++) v = await sampleStep({ setupId: v.setupId }, ctx(), h.deps);
     expect(v.status).toBe('running');
     expect(v.error).toBe(CONFLUENCE_NOT_CONNECTED_PAUSED);
