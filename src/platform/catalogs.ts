@@ -200,13 +200,24 @@ export async function getWorkflowTransitions(projectKey: string): Promise<Workfl
   return out;
 }
 
-/** JSM request type names of the project's service desk; [] when the project isn't a service desk (404). */
+/**
+ * The service-desk API's answers on its first page that mean "no request types here": not a service desk (404), no
+ * Jira Service Management on the site or no service-desk access (400, 401, 403). Request types only add names to the
+ * issue-type list (a rule can't name one that isn't there), so their absence never loosens anything (task C3: a likely
+ * cause of the outside tester's Try your own failure on a Jira Software site).
+ */
+const NO_REQUEST_TYPES = new Set([400, 401, 403, 404]);
+
+/** JSM request type names of the project's service desk; [] when there is none (NO_REQUEST_TYPES on the first page). */
 export async function getRequestTypeNames(projectKey: string): Promise<string[]> {
   const out: string[] = [];
   let start = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await jira('user', route`/rest/servicedeskapi/servicedesk/projectKey:${projectKey}/requesttype?start=${start}&limit=50`);
-    if (res.status === 404 && page === 0) return [];
+    if (page === 0 && NO_REQUEST_TYPES.has(res.status)) {
+      if (res.status !== 404) console.warn(`getRequestTypeNames: service desk answered ${res.status}, no request types`);
+      return [];
+    }
     const body = await okJson<{ values?: { name?: unknown }[]; isLastPage?: boolean }>(res, 'getRequestTypeNames');
     const values = body.values ?? [];
     for (const v of values) if (typeof v.name === 'string' && v.name !== '') out.push(v.name);

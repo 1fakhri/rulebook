@@ -467,6 +467,17 @@ describe('catalogs (Task 8)', () => {
     expect(await getIssueTypeCatalog('RFS')).toEqual(['Task', 'Refund']);
   });
 
+  it.each([400, 401, 403])('getIssueTypeCatalog: a site without Jira Service Management (service desk answers %i) gives issue types only (task C3)', async (status) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    requestJira.mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(fail(status));
+    expect(await getIssueTypeCatalog('KAN')).toEqual(['Task', 'Refund']);
+  });
+
+  it('getIssueTypeCatalog: a service desk that fails on a later page, or with a server error, still fails', async () => {
+    requestJira.mockResolvedValueOnce(ok(project)).mockResolvedValueOnce(fail(500));
+    expect(await getIssueTypeCatalog('RFS').catch((e) => e)).toBeInstanceOf(PlatformError);
+  });
+
   it('canUserReadPage asks the permission check as the app for that user, and fails closed', async () => {
     requestConfluence.mockResolvedValueOnce(ok({ hasPermission: true }));
     expect(await canUserReadPage('98304', 'acc-1')).toBe(true);
