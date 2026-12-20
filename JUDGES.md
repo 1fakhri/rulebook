@@ -65,6 +65,13 @@ Rulebook's `check-policy` is also an MCP tool, so an outside agent (Claude Code,
    - If you can't view the policy page, the answer says only "No: a Rulebook policy whose page you can't view would refuse this move."
    - Checks from MCP clients and the Rovo agent share one limit: 60 per person per hour (1,000 per site), apart from Rulebook's other limits.
 
+## If something stops
+- **Check that Rulebook is connected to both products.** In admin.atlassian.com → **Apps** → **Sites** → your site → **Connected apps**, Rulebook must be listed for **Jira and Confluence**.
+  - If Confluence is missing, open **rulebook** → **Connections** and connect Confluence.
+  - Then go back to **Apps → Rulebook** and choose **Continue setup** (or **Set up the sample** if the setup hadn't started). The setup tells you this itself when it can't reach Confluence.
+- **A paused setup resumes.** **Continue setup** is on **Apps → Rulebook** and under **Settings → Sample data**. It picks up at the step that stopped.
+- **Try your own works on team-managed projects too.** If a draft fails, the message names the read that failed and Jira's answer, for example "Rulebook couldn't read KAN's workflow (Jira answered 403)". Your sentence is kept, so you can choose **Try again**.
+
 ## Troubleshooting
 - **"Allow Rulebook to work as you":**
   - Atlassian is asking for consent. Choose **Allow access** in the prompt, then **Try again**.
