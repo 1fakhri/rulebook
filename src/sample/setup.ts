@@ -1,6 +1,6 @@
 import { route } from '@forge/api';
 import { FORGE_VALIDATOR_RULE, RULEBOOK_CHECK_MODULE, isRulebookCheck } from '../domain/enforcement';
-import { PlatformError, type As, type Method, type Product, type RawRes, type Route } from '../platform/http';
+import { PlatformError, errorTag, type As, type Method, type Product, type RawRes, type Route } from '../platform/http';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LIMITS, LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type Repo, type SampleSetup } from '../store/repo';
@@ -1212,7 +1212,7 @@ export function sampleResolver<T>(
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
       const warming = storeWarmingRefusal(e, deps?.storeWarming, 'sample resolver');
       if (warming) return warming;
-      console.error(`sample resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      console.error(`sample resolver failed (${errorTag(e)})`);
       return { ok: false, error: SAMPLE_GENERIC };
     }
   };

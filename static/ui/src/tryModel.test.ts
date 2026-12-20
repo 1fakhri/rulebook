@@ -75,6 +75,25 @@ describe('Try your own (UI gate 2 J-M4, J-M7, J-M13)', () => {
     expect(tryErrorCopy("You don't have permission for this.", 'RFS')).toMatchObject({ retry: false, tone: 'warning' });
     expect(tryErrorCopy('No group named Legal.', 'RFS').body).toBe('No group named Legal. Your sentence is kept.');
   });
+  it('task C3: names the read that failed when the server says which', async () => {
+    const { failedReadText } = await import('./tryModel');
+    const generic = "Rulebook couldn't do that right now. Try again in a moment.";
+    expect(tryErrorCopy(generic, 'KAN', { what: 'getTransitionCatalog', status: 403 }).body).toBe(
+      "Rulebook couldn't read KAN's workflow (Jira answered 403). Your sentence is kept.",
+    );
+    expect(failedReadText({ what: 'getGroupNames', status: 403 }, 'KAN')).toBe("Rulebook couldn't read Jira's groups (Jira answered 403).");
+    expect(failedReadText({ what: 'getRequestTypeNames', status: 500 }, 'KAN')).toBe("Rulebook couldn't read KAN's request types (Jira answered 500).");
+    expect(failedReadText({ what: 'getFieldCatalog', status: 0 }, 'KAN')).toBe("Rulebook couldn't read Jira's field list (Jira gave an unexpected answer).");
+    expect(failedReadText({ what: 'listSpaces', status: 401 }, 'KAN')).toBe("Rulebook couldn't read your Confluence spaces (Confluence answered 401).");
+    // an unknown call is named as it is, and nothing that isn't a plain call name reaches the screen
+    expect(failedReadText({ what: 'getSomethingNew', status: 502 }, 'KAN')).toBe("Rulebook couldn't finish a read (getSomethingNew: the site answered 502).");
+    expect(failedReadText({ what: '/rest/api/3/x?token=1', status: 502 }, 'KAN')).toBeNull();
+    expect(failedReadText(undefined, 'KAN')).toBeNull();
+    // without it, the copy is as before
+    expect(tryErrorCopy(generic, 'KAN').body).toBe("Jira didn't answer while Rulebook read KAN's fields, groups and transitions. Your sentence is kept.");
+    // a permission refusal stays a permission refusal
+    expect(tryErrorCopy("You don't have permission for this.", 'KAN', { what: 'getProject', status: 403 }).tone).toBe('warning');
+  });
 });
 
 // taste-4 ruling 7: "Sentences to try".

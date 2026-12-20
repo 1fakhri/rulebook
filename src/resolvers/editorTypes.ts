@@ -155,7 +155,11 @@ export type RulePatch = {
 export type FieldError = { path: string; message: string };
 /** Refusals the UI acts on, by code (the message is for people and may change). */
 export type RefusalCode = 'NARROW_WINDOW' | 'TOO_MANY_OPEN' | 'PREVIEW_EXPIRED' | 'PREVIEW_NOT_DONE' | 'PREVIEW_AGAIN' | 'STORE_WARMING';
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode };
+/** A platform read that failed (task C3): its call name ("getGroupNames") and HTTP status, nothing else. */
+export type FailedCall = { what: string; status: number };
+export type Result<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; fieldErrors?: FieldError[]; code?: RefusalCode; failed?: FailedCall };
 
 /**
  * Does the project's workflow run "Rulebook policy check" on the transition (UI gate 2 J-B1)? Only sent to admins of

@@ -97,12 +97,43 @@ export function addedStep(written: string, sentence: string): { written: string;
 const PERMISSION = "You don't have permission for this.";
 const GENERIC = /couldn't do that right now/i;
 
-/** A failed draft names what failed and says the sentence is kept (UI gate 2 J-M13). */
-export function tryErrorCopy(error: string, projectKey: string | null) {
+/** A read the server says failed (task C3): its call name and HTTP status (src/platform/http.ts failedCallOf). */
+export type FailedRead = { what: string; status: number };
+
+/** Known reads, in plain words, and the product that answered. */
+const READS: Record<string, (key: string) => [string, 'Jira' | 'Confluence']> = {
+  getFieldCatalog: () => ["Jira's field list", 'Jira'],
+  getProject: (k) => [`the project ${k}`, 'Jira'],
+  getTransitionCatalog: (k) => [`${k}'s workflow`, 'Jira'],
+  getWorkflowProjectUsages: (k) => [`${k}'s workflow`, 'Jira'],
+  getRequestTypeNames: (k) => [`${k}'s request types`, 'Jira'],
+  getGroupNames: () => ["Jira's groups", 'Jira'],
+  getAdminProjects: () => ['the projects you administer', 'Jira'],
+  listSpaces: () => ['your Confluence spaces', 'Confluence'],
+  findPageByTitle: () => ['the Confluence space’s pages', 'Confluence'],
+  createPage: () => ['the new Confluence page', 'Confluence'],
+};
+
+/**
+ * "Rulebook couldn't read KAN's workflow (Jira answered 403)." when the server named the failed read; null otherwise.
+ * Only the call name and the status ever reach the screen (an unknown call is named as it is).
+ */
+export function failedReadText(failed: FailedRead | undefined, projectKey: string | null): string | null {
+  if (!failed || !/^[A-Za-z]{1,40}$/.test(failed.what)) return null;
+  const known = READS[failed.what]?.(projectKey ?? 'the project');
+  const answer = (who: string) => (failed.status > 0 ? `${who} answered ${failed.status}` : `${who} gave an unexpected answer`);
+  if (known) return `Rulebook couldn't read ${known[0]} (${answer(known[1])}).`;
+  return `Rulebook couldn't finish a read (${failed.what}: ${answer('the site')}).`;
+}
+
+/** A failed draft names what failed and says the sentence is kept (UI gate 2 J-M13; task C3: which read, when known). */
+export function tryErrorCopy(error: string, projectKey: string | null, failed?: FailedRead) {
   const title = "Rulebook couldn't draft this sentence";
   if (error.trim() === PERMISSION) {
     return { title, body: `You need Administer projects on ${projectKey ?? 'the project'} to draft against it. Your sentence is kept.`, retry: false, tone: 'warning' as const };
   }
+  const read = failedReadText(failed, projectKey);
+  if (read) return { title, body: `${read} Your sentence is kept.`, retry: true, tone: 'error' as const };
   if (GENERIC.test(error)) {
     return { title, body: `Jira didn't answer while Rulebook read ${projectKey ? `${projectKey}'s` : 'the project’s'} fields, groups and transitions. Your sentence is kept.`, retry: true, tone: 'error' as const };
   }

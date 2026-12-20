@@ -52,6 +52,20 @@ export function confluence(as: As, path: Route): Promise<Res> {
   return (as === 'user' ? api.asUser() : api.asApp()).requestConfluence(path) as Promise<Res>;
 }
 
+/**
+ * How an error is named in a log line (task C3): a PlatformError gives its call name and HTTP status ("PlatformError
+ * getGroupNames 403"), both fixed code values, never an id, a path or a body; anything else only its class name.
+ */
+export function errorTag(e: unknown): string {
+  if (e instanceof PlatformError) return `PlatformError ${e.what} ${e.code === 'TRUNCATED' ? 'truncated' : e.status}`;
+  return e instanceof Error ? e.name : 'UnknownError';
+}
+
+/** What a failed call reports to the UI (task C3): the call name and status only, so it can say which read failed. */
+export function failedCallOf(e: unknown): { what: string; status: number } | undefined {
+  return e instanceof PlatformError && /^[A-Za-z]{1,40}$/.test(e.what) ? { what: e.what, status: e.status } : undefined;
+}
+
 export async function okJson<T>(res: Res, what: string): Promise<T> {
   if (!res.ok) throw new PlatformError(res.status, what);
   return (await res.json()) as T;

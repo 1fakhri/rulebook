@@ -4,7 +4,7 @@ import { UNKNOWN_SENTENCE_MESSAGE, buildRule, type Catalogs } from '../rules/bui
 import { ALWAYS_ENFORCED_SELF_APPROVAL, REASON_CODES, isReasonCode, needsHumanItem, orderNeedsHuman, splitNeedsHuman, statesSelfApproval } from '../domain/needsHuman';
 import { PolicyTooLargeError, normalizeText, splitSentences, type Sentence } from '../domain/sentences';
 import type { PageStorage } from '../platform/confluence';
-import { PlatformError } from '../platform/http';
+import { PlatformError, errorTag } from '../platform/http';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError, REFUSED, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { StoreError, newId, type DecisionResult, type Policy, type Repo, type StoredRule } from '../store/repo';
@@ -895,7 +895,7 @@ export function rovoAction<T>(
       if (isConsentError(e)) return { error: CONSENT_MESSAGE };
       if (SAFE_ERRORS.some((E) => e instanceof E)) return { error: (e as Error).message };
       if (e instanceof StoreError && e.code === 'RULE_CAP') return { error: e.message };
-      console.error(`rovo action failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      console.error(`rovo action failed (${errorTag(e)})`);
       return { error: GENERIC_MESSAGE };
     }
   };

@@ -10,7 +10,7 @@ import {
 } from '../rovo/actions';
 import { AuthzError, callerFrom, isConsentError, type Caller } from '../security/authz';
 import { LimitError, REFUSED, charged } from '../security/limits';
-import { PlatformError } from '../platform/http';
+import { PlatformError, errorTag, failedCallOf } from '../platform/http';
 import { storeWarmingRefusal } from '../store/warming';
 import type { PageStorage } from '../platform/confluence';
 import { StoreError, flaggingPending, stagingExpired, versionExpired, type Policy, type Staging, type StoredRule } from '../store/repo';
@@ -596,8 +596,9 @@ export function editorResolver<T, D extends EditorDeps = EditorDeps>(
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
       const warming = storeWarmingRefusal(e, deps?.storeWarming, 'editor resolver');
       if (warming) return warming;
-      console.error(`editor resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
-      return { ok: false, error: EDITOR_GENERIC };
+      console.error(`editor resolver failed (${errorTag(e)})`);
+      const failed = failedCallOf(e);
+      return { ok: false, error: EDITOR_GENERIC, ...(failed ? { failed } : {}) };
     }
   };
 }

@@ -13,7 +13,7 @@ import { Enforcement } from '../components/Enforcement';
 import { QuoteToRule } from '../components/QuoteToRule';
 import { CardSkeleton, SkeletonLine } from '../components/Skeleton';
 import { openEditorFromJira, openRovoSentence, type Host } from '../host';
-import { TRY_SENTENCES, addedStep, canDraft, counterState, draftHint, exampleTransition, namedTransition, needsHumanText, tryErrorCopy, type TrySentence } from '../tryModel';
+import { TRY_SENTENCES, addedStep, canDraft, counterState, draftHint, exampleTransition, failedReadText, namedTransition, needsHumanText, tryErrorCopy, type FailedRead, type TrySentence } from '../tryModel';
 import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces, TryTransitions } from '../types';
 
 /**
@@ -27,9 +27,9 @@ import type { AdminProject, SampleStatusResult, TryCreated, TryDraft, TrySpaces,
  */
 
 type Option = { label: string; value: string };
-type Load<T> = { state: 'loading' } | { state: 'error'; error: string } | { state: 'ready'; data: T };
-type Result = { state: 'idle' } | { state: 'loading' } | { state: 'error'; error: string } | { state: 'done'; draft: TryDraft };
-type Created = { state: 'idle' } | { state: 'busy' } | { state: 'error'; error: string } | { state: 'done'; page: TryCreated };
+type Load<T> = { state: 'loading' } | { state: 'error'; error: string; failed?: FailedRead } | { state: 'ready'; data: T };
+type Result = { state: 'idle' } | { state: 'loading' } | { state: 'error'; error: string; failed?: FailedRead } | { state: 'done'; draft: TryDraft };
+type Created = { state: 'idle' } | { state: 'busy' } | { state: 'error'; error: string; failed?: FailedRead } | { state: 'done'; page: TryCreated };
 type RovoNote = 'opened' | 'unavailable' | null;
 
 const EXAMPLE_RULE = {
@@ -104,7 +104,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
     setPickedByHand(false);
     void safe(api.listTryTransitions(projectKey)).then((res) => {
       if (!live) return;
-      setTransitions(res.ok ? { state: 'ready', data: res.data } : { state: 'error', error: res.error });
+      setTransitions(res.ok ? { state: 'ready', data: res.data } : { state: 'error', error: res.error, failed: res.failed });
     });
     return () => {
       live = false;
@@ -140,7 +140,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
     if (!projectKey || !transitionId) return;
     setResult({ state: 'loading' });
     const res = await safe(api.draftFromSentence({ text, projectKey, transitionId }));
-    setResult(res.ok ? { state: 'done', draft: res.data } : { state: 'error', error: res.error });
+    setResult(res.ok ? { state: 'done', draft: res.data } : { state: 'error', error: res.error, failed: res.failed });
   }, [safe, text, projectKey, transitionId]);
 
   const draftWithRovo = async () => {
@@ -277,7 +277,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
                 />
               )}
               {transitions?.state === 'error' && (
-                <p className="rb-field-error">{transitions.error}</p>
+                <p className="rb-field-error">{failedReadText(transitions.failed, projectKey) ?? transitions.error}</p>
               )}
             </div>
           </div>
@@ -319,7 +319,7 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
 
         <div aria-live="polite" className="rb-try-result">
           {result.state === 'loading' && <CardSkeleton label="Drafting the rule" />}
-          {result.state === 'error' && <TryError error={result.error} projectKey={projectKey} onRetry={() => void draft()} />}
+          {result.state === 'error' && <TryError error={result.error} failed={result.failed} projectKey={projectKey} onRetry={() => void draft()} />}
           {result.state === 'done' && result.draft.rule && project && transitionId && (
             <RuleResult
               host={host}
@@ -361,8 +361,8 @@ export function TryYourOwn({ host, sample, onConsent, onBack }: {
   );
 }
 
-function TryError({ error, projectKey, onRetry }: { error: string; projectKey: string | null; onRetry: () => void }) {
-  const c = tryErrorCopy(error, projectKey);
+function TryError({ error, failed, projectKey, onRetry }: { error: string; failed?: FailedRead; projectKey: string | null; onRetry: () => void }) {
+  const c = tryErrorCopy(error, projectKey, failed);
   return (
     <SectionMessage
       appearance={c.tone}
@@ -441,7 +441,7 @@ function RuleResult(props: {
     const res = await safe(api.createPolicyFromSentence({ text, projectKey: project.key, transitionId, spaceId }));
     // Kept even if this card was replaced while the page was being made, so the next draft shows it.
     if (res.ok) createdPages.set(createdKey, res.data);
-    setCreated(res.ok ? { state: 'done', page: res.data } : { state: 'error', error: res.error });
+    setCreated(res.ok ? { state: 'done', page: res.data } : { state: 'error', error: res.error, failed: res.failed });
   };
   const open = (pageId: string) => {
     void openEditorFromJira(host, pageId).catch(() => {});
@@ -547,7 +547,7 @@ function RuleResult(props: {
         )}
         {created.state === 'error' && (
           <SectionMessage appearance="error" title="Rulebook couldn't create the policy page">
-            <p className="rb-p">{created.error}</p>
+            <p className="rb-p">{failedReadText(created.failed, project.key) ?? created.error}</p>
           </SectionMessage>
         )}
       </section>

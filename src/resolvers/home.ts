@@ -1,5 +1,5 @@
 import type { Condition, Rule } from '../domain/rules';
-import { PlatformError } from '../platform/http';
+import { PlatformError, errorTag } from '../platform/http';
 import type { ApprovalRequestMark, IssueTypeInfo, UserInfo } from '../platform/jira';
 import type { Outcome } from '../validator/governedTransition';
 import {
@@ -723,7 +723,7 @@ export function homeResolver<T>(
       // a brand-new installation's database still being set up (Task 16n): a code the UI waits on, logged as info
       const warming = storeWarmingRefusal(e, deps?.storeWarming, 'home resolver');
       if (warming) return warming;
-      console.error(`home resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      console.error(`home resolver failed (${errorTag(e)})`);
       return { ok: false, error: HOME_GENERIC };
     }
   };

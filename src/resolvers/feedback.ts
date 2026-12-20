@@ -2,6 +2,7 @@ import { AuthzError, callerFrom, isConsentError } from '../security/authz';
 import { LimitError, type GuardResult, type LimitKey, type LimitKind } from '../security/limits';
 import { newId, type FeedbackAnswer, type Repo } from '../store/repo';
 import { storeWarmingRefusal } from '../store/warming';
+import { errorTag } from '../platform/http';
 import type { Result } from './editorTypes';
 import type { FeedbackPromptView, FeedbackSavedView } from './feedbackTypes';
 
@@ -88,7 +89,7 @@ export function feedbackResolver<T>(
       if (SAFE.some((E) => e instanceof E)) return { ok: false, error: (e as Error).message };
       const warming = storeWarmingRefusal(e, deps?.storeWarming, 'feedback resolver');
       if (warming) return warming;
-      console.error(`feedback resolver failed (${e instanceof Error ? e.name : 'UnknownError'})`);
+      console.error(`feedback resolver failed (${errorTag(e)})`);
       return { ok: false, error: FEEDBACK_GENERIC };
     }
   };
