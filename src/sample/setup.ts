@@ -145,6 +145,18 @@ export class SampleError extends Error {
 
 export const SAMPLE_GENERIC = "Rulebook couldn't set up the sample right now. Try again in a moment.";
 export const OTHER_ADMIN = 'Another admin is setting up the sample. They can finish it from this page.';
+/**
+ * Task C2: Confluence isn't connected for the app on this site (a fresh install can connect Jira only). Said before a
+ * setup starts, and instead of "Confluence answered HTTP 403" when a step meets it (the setup stays resumable).
+ */
+export const CONFLUENCE_HOW =
+  "Rulebook isn't connected to Confluence on this site yet. In admin.atlassian.com → Apps → Sites → your site → Connected apps → rulebook → Connections, connect Confluence";
+export const CONFLUENCE_NOT_CONNECTED = `${CONFLUENCE_HOW}, then click Set up the sample again.`;
+export const CONFLUENCE_NOT_CONNECTED_PAUSED = `${CONFLUENCE_HOW}, then click Continue setup.`;
+/** Statuses that mean "Rulebook can't reach Confluence here", not a passing fault. */
+const NOT_CONNECTED = new Set([401, 403, 404]);
+/** The setup's Confluence calls (their `what` names a space or a page; no Jira call's does). */
+const isConfluenceCall = (what: string) => /space|page/i.test(what);
 
 type Ctx = {
   deps: SampleDeps;
@@ -1018,6 +1030,7 @@ export async function sampleStart(_input: unknown, context: unknown, deps: Sampl
     if (st === 'running' && d.startedBy !== caller.accountId) throw new SampleError(OTHER_ADMIN);
     return viewOf(latest, deps.now());
   }
+  await confluencePreflight(deps);
   const res = await deps.guarded({ user: caller.accountId }, 'sample', async () => {
     const projectKey = await pickKey(deps);
     const earlier = await deps.repo.listSamples();
@@ -1043,10 +1056,31 @@ export async function sampleStart(_input: unknown, context: unknown, deps: Sampl
   return viewOf(res as SampleSetup, deps.now());
 }
 
+/**
+ * Before a setup creates anything: does Confluence answer the app at all (task C2)? The cheapest call the setup already
+ * makes, a space lookup. 401, 403 or 404, or a "not installed" refusal, means it isn't connected: don't start. Any
+ * other answer (Confluence works, or a passing fault the steps pause on and resume from) changes nothing.
+ */
+async function confluencePreflight(deps: SampleDeps): Promise<void> {
+  let status: number;
+  try {
+    status = (await deps.call('app', 'confluence', 'GET', route`/wiki/api/v2/spaces?limit=1`)).status;
+  } catch (e) {
+    if (isConsentError(e)) throw e;
+    if (e instanceof Error && /not installed|not.?connected|no.?installation/i.test(e.message)) throw new SampleError(CONFLUENCE_NOT_CONNECTED);
+    return;
+  }
+  if (NOT_CONNECTED.has(status)) {
+    console.warn(`sample start refused: Confluence preflight ${status}`);
+    throw new SampleError(CONFLUENCE_NOT_CONNECTED);
+  }
+}
+
 function messageOf(e: unknown, label: string): string {
   if (e instanceof SampleError) return e.message;
   if (e instanceof PlatformError) {
-    const who = /Space|Page/.test(e.what) ? 'Confluence' : 'Jira';
+    if (isConfluenceCall(e.what) && NOT_CONNECTED.has(e.status)) return CONFLUENCE_NOT_CONNECTED_PAUSED;
+    const who = isConfluenceCall(e.what) ? 'Confluence' : 'Jira';
     return e.status
       ? `Setup paused at "${label}": ${who} answered HTTP ${e.status}. Click "Continue setup" to resume.`
       : `Setup paused at "${label}": ${who} gave an unexpected answer. Click "Continue setup" to resume.`;
