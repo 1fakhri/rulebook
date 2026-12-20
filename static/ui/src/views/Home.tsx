@@ -10,6 +10,7 @@ import { SkeletonLine } from '../components/Skeleton';
 import { StoreWarming } from '../components/StoreWarming';
 import type { Host } from '../host';
 import type { PolicyList, SampleStatusResult } from '../types';
+import { showsFirstRun } from '../sampleResume';
 import { Decisions } from './home/Decisions';
 import { Onboarding } from './home/Onboarding';
 import { Policies } from './home/Policies';
@@ -106,9 +107,10 @@ export function Home({ host }: { host: Host }) {
   }, [load, latch]);
 
   const current = NAV.find((n) => n.id === view)!;
-  // First run only on an empty site: no policy at all (viewable or not) and no sample. Otherwise the nav stays, so a
-  // caller who can't view any policy still reaches Decisions.
-  const firstRun = list !== null && !list.anyPolicies && !list.truncated && (sample === null || sample.state === 'not_set_up');
+  // First run only on an empty site: no policy at all (viewable or not) and no sample ready. A paused, stopped or stale
+  // setup keeps the onboarding card, so "Continue setup" is always reachable (task C1). The nav stays, so a caller who
+  // can't view any policy still reaches Decisions.
+  const firstRun = showsFirstRun(list, sample);
 
   /** The view's title, the page's H1: in every state, errors and needs-access included (UI gate 2 J-m2). */
   const viewHeader = (

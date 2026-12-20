@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@atlaskit/button/new';
 import { Lozenge } from '../../components/Lozenge';
 import { router } from '@forge/bridge';
@@ -8,6 +8,9 @@ import { plural, type LozengeAppearance } from '../../format';
 import { LoadError } from '../../components/LoadError';
 import type { Host } from '../../host';
 import type { HomeHealth, SampleStatusResult } from '../../types';
+import { sampleNeedsAction } from '../../sampleResume';
+
+const SampleSetup = lazy(() => import('../../components/SampleSetup').then((m) => ({ default: m.SampleSetup })));
 
 const SAMPLE_TEXT: Record<SampleStatusResult['state'], { label: string; appearance: LozengeAppearance }> = {
   ready: { label: 'Ready', appearance: 'success' },
@@ -17,7 +20,10 @@ const SAMPLE_TEXT: Record<SampleStatusResult['state'], { label: string; appearan
   not_set_up: { label: 'Not set up', appearance: 'neutral' },
 };
 
-/** Read-only: health, sample status, app version. Nothing here changes anything. */
+/**
+ * Health, sample status, app version. Read-only, except that a paused, stopped or stale sample setup offers its own
+ * action here too (Continue setup, or set it up again: task C1), so it can always be resumed.
+ */
 export function Settings({ host, sample, onConsent }: { host: Host; sample: SampleStatusResult | null; onConsent: () => void }) {
   const [health, setHealth] = useState<HomeHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +84,12 @@ export function Settings({ host, sample, onConsent }: { host: Host; sample: Samp
                 <Lozenge appearance={s.appearance}>{s.label}</Lozenge>
                 {sample?.view?.projectKey && <span className="rb-meta-inline">Project {sample.view.projectKey}</span>}
               </span>
-              {sample?.view?.links && (
+              {sampleNeedsAction(sample) && (
+                <Suspense fallback={<LinesSkeleton lines={2} label="Loading the sample setup" />}>
+                  <SampleSetup siteUrl={host.siteUrl} embedded initial={sample} />
+                </Suspense>
+              )}
+              {!sampleNeedsAction(sample) && sample?.view?.links && (
                 <span className="rb-row">
                   {sample.view.links.page && <Button spacing="compact" onClick={() => open(sample.view?.links?.page)}>Open the policy page</Button>}
                   {sample.view.links.project && <Button spacing="compact" onClick={() => open(sample.view?.links?.project)}>Open {sample.view.projectKey}</Button>}
