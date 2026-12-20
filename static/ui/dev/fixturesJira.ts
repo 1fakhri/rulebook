@@ -321,7 +321,7 @@ const draftBy: Responder = (p) => {
     // a rule on a field value (post-submit task B): Rulebook's own strict reader, on the sample project's catalog
     const parsed = parseSentence(
       { id: 'try-sentence', index: 0, text },
-      [{ id: 'customfield_10050', name: 'Amount', type: 'number' }, { id: 'customfield_10051', name: 'Customer plan', type: 'option' }, { id: 'priority', name: 'Priority', type: 'option' }],
+      [{ id: 'customfield_10050', name: 'Amount', type: 'number' }, { id: 'customfield_10051', name: 'Customer plan', type: 'option' }, { id: 'priority', name: 'Priority', type: 'option', options: ['Highest', 'High', 'Medium', 'Low', 'Lowest'] }],
       TRY_TRANSITIONS.transitions.map((t) => ({ ...t, toStatusId: `s${t.id}` })),
       { groups: [G, 'Support leads'], projectKey: 'RFS' },
     );

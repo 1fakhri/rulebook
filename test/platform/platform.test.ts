@@ -328,14 +328,35 @@ describe('catalogs (Task 8)', () => {
     expect(await getFieldCatalog('user')).toHaveLength(MAX_FIELDS);
   });
 
-  it("getFieldCatalog includes Jira's system Priority as an option field (post-submit task B1), and only that one", async () => {
-    requestJira.mockResolvedValueOnce(ok([
-      { id: 'priority', name: 'Priority', custom: false, schema: { type: 'priority', system: 'priority' } },
-      { id: 'customfield_1', name: 'Refund amount', custom: true, schema: { type: 'number' } },
-      // another field of schema type "priority" (not the system one) stays out: only the known id is read
-      { id: 'customfield_9', name: 'Odd priority', custom: true, schema: { type: 'priority' } },
-      { id: 'status', name: 'Status', custom: false, schema: { type: 'status' } },
-    ]));
+  const PRIO_FIELDS = [
+    { id: 'priority', name: 'Priority', custom: false, schema: { type: 'priority', system: 'priority' } },
+    { id: 'customfield_1', name: 'Refund amount', custom: true, schema: { type: 'number' } },
+    // another field of schema type "priority" (not the system one) stays out: only the known id is read
+    { id: 'customfield_9', name: 'Odd priority', custom: true, schema: { type: 'priority' } },
+    { id: 'status', name: 'Status', custom: false, schema: { type: 'status' } },
+  ];
+
+  it("getFieldCatalog includes Jira's system Priority as an option field, with the site's priority names (post-submit B1, review I1)", async () => {
+    requestJira
+      .mockResolvedValueOnce(ok(PRIO_FIELDS))
+      .mockResolvedValueOnce(ok({ values: [{ name: 'Highest', id: '1' }, { name: 'High', id: '2' }, { name: 'Medium', id: '3' }], isLast: true, total: 3 }));
+    expect(await getFieldCatalog('user')).toEqual([
+      { id: 'customfield_1', name: 'Refund amount', type: 'number' },
+      { id: 'priority', name: 'Priority', type: 'option', options: ['Highest', 'High', 'Medium'] },
+    ]);
+    expect(urlOf(requestJira, 1)).toBe('/rest/api/3/priority/search?startAt=0&maxResults=50');
+  });
+
+  it('the priority list is read page by page, to its last page', async () => {
+    const page = (from: number, n: number, isLast: boolean) => ok({ values: Array.from({ length: n }, (_, i) => ({ name: `P${from + i}` })), isLast, total: 60 });
+    requestJira.mockResolvedValueOnce(ok(PRIO_FIELDS)).mockResolvedValueOnce(page(0, 50, false)).mockResolvedValueOnce(page(50, 10, true));
+    const prio = (await getFieldCatalog('user')).find((f) => f.id === 'priority')!;
+    expect(prio.options).toHaveLength(60);
+    expect(urlOf(requestJira, 2)).toBe('/rest/api/3/priority/search?startAt=50&maxResults=50');
+  });
+
+  it("the priority list can't be read: Priority stays, with no options (the reader then fails closed)", async () => {
+    requestJira.mockResolvedValueOnce(ok(PRIO_FIELDS)).mockResolvedValueOnce(fail(403));
     expect(await getFieldCatalog('user')).toEqual([
       { id: 'customfield_1', name: 'Refund amount', type: 'number' },
       { id: 'priority', name: 'Priority', type: 'option' },

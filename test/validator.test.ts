@@ -461,7 +461,7 @@ describe('validator on the governed transition', () => {
     const out = await validateTransition(payload(), deps);
     expect(out.errorMessage).toBe(blockMessage(RULE));
     expect(out.errorMessage!.startsWith('§ Rulebook: ')).toBe(true);
-    expect(out.errorMessage!.endsWith(` Ask someone in ${RULE.requirement.group} to approve it; the Rulebook panel on this issue can request it.`)).toBe(true);
+    expect(out.errorMessage!.endsWith(` Ask someone else in the "${RULE.requirement.group}" group to approve it; the Rulebook panel on this issue can request it.`)).toBe(true);
     expect(out.errorMessage).not.toContain('See Apps');
     expect(out.errorMessage).not.toMatch(/\/jira\/|#rule=|View rule/);
     expect(STORE_RETRY_MESSAGE.startsWith('§ Rulebook: ')).toBe(true);
@@ -469,9 +469,9 @@ describe('validator on the governed transition', () => {
 
   it("the refusal's tail names who can approve, from the rule's own group, and where to ask (post-submit fix A4)", () => {
     const legal: Rule = { ...RULE, requirement: { ...RULE.requirement, group: 'Legal (sample)' } };
-    expect(askApproverTail(legal)).toBe('Ask someone in Legal (sample) to approve it; the Rulebook panel on this issue can request it.');
+    expect(askApproverTail(legal)).toBe('Ask someone else in the "Legal (sample)" group to approve it; the Rulebook panel on this issue can request it.');
     const two: Rule = { ...RULE, requirement: { ...RULE.requirement, minCount: 2 } };
-    expect(askApproverTail(two)).toBe(`Ask people in ${RULE.requirement.group} to approve it; the Rulebook panel on this issue can request it.`);
+    expect(askApproverTail(two)).toBe(`Ask someone else in the "${RULE.requirement.group}" group to approve it; the Rulebook panel on this issue can request it.`);
     // the requester's own approval never counts: the tail never tells them to approve it themselves
     for (const r of [RULE, legal, two]) expect(askApproverTail(r)).not.toMatch(/\byou\b|yourself|\n|https?:|\//i);
   });

@@ -92,8 +92,7 @@ export const STORE_RETRY_MESSAGE = `${HOST_PREFIX} This transition can't be chec
  * text: no link, no path). It never implies the requester can approve: their own approval never counts.
  */
 export function askApproverTail(rule: Pick<Rule, 'requirement'>): string {
-  const who = rule.requirement.minCount > 1 ? 'people' : 'someone';
-  return `Ask ${who} in ${rule.requirement.group} to approve it; the Rulebook panel on this issue can request it.`;
+  return `Ask someone else in the "${rule.requirement.group}" group to approve it; the Rulebook panel on this issue can request it.`;
 }
 
 export class ValidatorTimeoutError extends Error {

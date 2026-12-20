@@ -10,8 +10,11 @@ const fields: FieldCatalog = [
   { id: 'customfield_1', name: 'Amount', type: 'number' },
   { id: 'customfield_2', name: 'Customer plan', type: 'option' },
   { id: 'customfield_3', name: 'Notes', type: 'text' },
-  { id: 'priority', name: 'Priority', type: 'option' },
+  // the site's priority names, as getFieldCatalog loads them (review I1)
+  { id: 'priority', name: 'Priority', type: 'option', options: ['Highest', 'High', 'Medium', 'Low', 'Lowest'] },
 ];
+/** The same catalog when the priority list couldn't be read: Priority has no options. */
+const noOptions: FieldCatalog = fields.map((f) => (f.id === 'priority' ? { id: f.id, name: f.name, type: f.type } : f));
 const transitions: TransitionCatalog = [
   { id: '31', name: 'Pay refund', toStatusId: '10003' },
   { id: '51', name: 'Done', toStatusId: '10005' },
@@ -61,15 +64,17 @@ describe('option-field condition (no amount threshold)', () => {
     ]);
   });
 
-  it('a value of up to three words, taken as written when the catalog has no options', () => {
-    expect(ok('Requests with Very High Urgent priority require Finance approval before Done.').conditions[0].value).toBe('Very High Urgent');
-    expect(ok('Work items where Priority is Highest require Finance approval before Done.').conditions[0].value).toBe('Highest');
+  it('a real priority name, matched case-insensitively and stored in its own spelling', () => {
+    expect(ok('Work items with high priority require Finance approval before Done.').conditions).toEqual([HIGH]);
+    expect(ok('Work items where Priority is highest require Finance approval before Done.').conditions[0].value).toBe('Highest');
+    expect(ok('Work items where Priority is High require Finance approval before Done.').conditions).toEqual([HIGH]);
+    expect(human('Work items with Urgent priority require Finance approval before Done.')).toMatch(/"Urgent" isn't a value of Priority/);
   });
 
-  it('matched case-insensitively against the catalog options, stored in their spelling', () => {
-    const withOptions: FieldCatalog = fields.map((f) => (f.id === 'priority' ? { ...f, options: ['Highest', 'High', 'Medium', 'Low'] } : f));
-    expect(ok('Work items with high priority require Finance approval before Done.', withOptions).conditions).toEqual([HIGH]);
-    expect(human('Work items with Urgent priority require Finance approval before Done.', withOptions)).toMatch(/"Urgent" isn't a value of Priority/);
+  it("without the priority list: one plain word, taken as written; anything longer needs a human", () => {
+    expect(ok('Work items with High priority require Finance approval before Done.', noOptions).conditions).toEqual([HIGH]);
+    expect(ok('Work items where Priority is Highest require Finance approval before Done.', noOptions).conditions[0].value).toBe('Highest');
+    expect(human('Requests with Very High priority require Finance approval before Done.', noOptions)).toMatch(/reads only a one-word value/);
   });
 
   it('keeps an "unless <field> is <value>" exception', () => {
@@ -93,6 +98,51 @@ describe('option-field condition (no amount threshold)', () => {
     expect(evaluateRule(rule, ev({ name: 'High' }, [{ groups: ['Finance'] }])).result).toBe('pass');
     expect(evaluateRule(rule, ev({ name: 'Medium', id: '3' })).result).toBe('not_applicable');
     expect(evaluateRule(rule, ev(null)).result).toBe('indeterminate');
+  });
+});
+
+// Review I1: each of the reviewer's probes would have drafted a rule that never blocks. Now each needs a human, with or
+// without the priority list (a typo needs the list).
+describe('values that are not a plain priority', () => {
+  const probes: [string, RegExp][] = [
+    ['Only High priority requests require Finance approval before Pay refund.', /"Only High" is not a plain value of Priority/],
+    ['Urgent High priority tickets require Finance approval before Done.', /Urgent High/],
+    ['Work items where Priority is at least High require Finance approval before Done.', /"at least High" is not a plain value/],
+    ['Work items where Priority is higher than Medium require Finance approval before Done.', /"higher than Medium" is not a plain value/],
+    ['Work items with no priority require Finance approval before Done.', /"no" is not a plain value/],
+    ['Work items with non-High priority require Finance approval before Done.', /"non-High" is not a plain value/],
+    ['Any High priority requests require Finance approval before Pay refund.', /"Any High" is not a plain value/],
+  ];
+  it.each(probes)('%s', (text, reason) => {
+    expect(human(text)).toMatch(reason);
+    expect(human(text, noOptions)).toBeTruthy();
+  });
+  it('a typo is not a priority', () => {
+    expect(human('Work items with Hgih priority require Finance approval before Done.')).toBe(`"Hgih" isn't a value of Priority`);
+  });
+  it('the stop list applies to "unless" exception values too, and the options when the catalog has them', () => {
+    const P = 'Refunds over $500 need Finance approval before payment';
+    expect(human(`${P} unless the customer is on no plan.`)).toMatch(/not a plain value of Customer plan/);
+    expect(human(`${P} unless the customer is on a non-Enterprise plan.`)).toMatch(/not a plain value of Customer plan/);
+    expect(human(`${P} unless Priority is Hgih.`)).toBe(`"Hgih" isn't a value of Priority`);
+    expect(ok(`${P} unless Priority is low.`).exceptions).toEqual([{ fieldId: 'priority', fieldName: 'Priority', op: '=', value: 'Low' }]);
+    expect(ok(`${P} unless the customer is on an Enterprise plan.`).exceptions[0].value).toBe('Enterprise');
+  });
+});
+
+// Review M2: the condition comes before the approval clause, with no stray comma between them.
+describe('the condition before "require"', () => {
+  it('a field value after the approval clause needs a human', () => {
+    expect(human('Tickets require Finance approval before Done with High priority.')).toMatch(/must come before "require"/);
+  });
+  it('a comma between the condition and "require(s)" needs a human', () => {
+    expect(human('Work items with High priority, require Finance approval before Done.')).toMatch(/a comma between the field value/);
+    expect(human('High priority requests, require Finance approval before Pay refund.')).toMatch(/a comma between the field value/);
+    expect(human('Work items where Priority is High, require Finance approval before Done.')).toBeTruthy();
+    expect(human('When Priority is High, work items, require Finance approval before Done.')).toMatch(/a comma between the field value/);
+  });
+  it('the "When <Field> is <Value>," shape keeps its own comma', () => {
+    expect(ok('When Priority is High, work items require Finance approval before Done.').conditions).toEqual([HIGH]);
   });
 });
 

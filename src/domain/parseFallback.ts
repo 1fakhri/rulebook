@@ -46,6 +46,18 @@ const valueWordsOf = (text: string): string[] => {
   while (ws.length && DETERMINERS.has(lc(ws[0]))) ws.shift();
   return ws;
 };
+/**
+ * Words that make an option value a comparison, a negation or a hedge, never a value Rulebook can check with "is"
+ * ("Only High", "at least High", "higher than Medium", "no", "non-High"): such a value would never match, so the
+ * sentence needs a human (review I1). Applied to every option-field value, conditions and "unless" exceptions alike.
+ */
+const VALUE_STOP = new Set(['only', 'at', 'least', 'most', 'than', 'higher', 'lower', 'no', 'none', 'any']);
+const isValueStop = (w: string): boolean => {
+  const x = lc(w);
+  return VALUE_STOP.has(x) || /^non(?:[-‐‑]|$)/.test(x);
+};
+/** The field option a value names (case-insensitively, in the option's own spelling), when the catalog lists them. */
+const optionOf = (field: FieldCatalog[number], value: string): string | undefined => field.options?.find((o) => lc(o) === lc(value));
 /** A work or request noun is what the rule applies to, never a field value ("Refund priority requests"). */
 const isWorkNoun = (w: string): boolean => {
   const x = lc(w).replace(/s$/, '');
@@ -130,6 +142,12 @@ function parseException(clause: string, fields: FieldCatalog): { cond?: Conditio
     .replace(/^["']|["']$/g, '')
     .trim();
   if (!value || value.split(' ').length > 3) return { reason: `could not read a single value in the exception "unless ${c}"` };
+  if (value.split(' ').some(isValueStop)) return { reason: `the exception "unless ${c}" is not a plain value of ${field.name}, so it needs a human to read it` };
+  if (field.options?.length) {
+    const option = optionOf(field, value);
+    if (option === undefined) return { reason: `"${value}" isn't a value of ${field.name}` };
+    return { cond: { fieldId: field.id, fieldName: field.name, op: '=', value: option } };
+  }
   return { cond: { fieldId: field.id, fieldName: field.name, op: '=', value } };
 }
 
@@ -166,6 +184,9 @@ function findOptionCondition(head: string, fields: FieldCatalog): { cond: Condit
   const distinct = new Set(hits.map((h) => `${h.start}:${h.end}`));
   if (distinct.size > 1) return { reason: 'more than one field condition in one sentence' };
   const hit = hits[0];
+  if (hit.value.trim().split(/\s+/).some(isValueStop)) {
+    return { reason: `"${hit.value.trim()}" is not a plain value of ${hit.field.name} (a comparison, a negation or "only"), so it needs a human to read it` };
+  }
   const valueWords = valueWordsOf(hit.value);
   if (valueWords.length === 0) return { reason: `could not read a value of ${hit.field.name}` };
   if (valueWords.length > MAX_VALUE_WORDS) return { reason: `the value of ${hit.field.name} has more than three words, so it needs a human to read it` };
@@ -174,9 +195,12 @@ function findOptionCondition(head: string, fields: FieldCatalog): { cond: Condit
   }
   let value = valueWords.join(' ');
   if (hit.field.options?.length) {
-    const option = hit.field.options.find((o) => lc(o) === lc(value));
+    const option = optionOf(hit.field, value);
     if (option === undefined) return { reason: `"${value}" isn't a value of ${hit.field.name}` };
     value = option;
+  } else if (valueWords.length > 1) {
+    // no list of values to check against (e.g. the priority list couldn't be read): one plain word only (review I1)
+    return { reason: `Rulebook can't check "${value}" against the values of ${hit.field.name}, so it reads only a one-word value` };
   }
   return { cond: { fieldId: hit.field.id, fieldName: hit.field.name, op: '=', value }, span: { start: hit.start, end: hit.end } };
 }
@@ -309,7 +333,7 @@ export function parseSentence(
   }
   if (!transition) return human(NO_TRANSITION_REASON);
 
-  if (optionCond) return optionRule(s, raw, spans, am.index!, optionCond, exception, transition, group, minCount, opts);
+  if (optionCond) return optionRule(s, raw, spans, th, am.index!, optionCond, exception, transition, group, minCount, opts);
 
   // 5. Leftovers: subject noun phrase before the first piece, filler only anywhere else.
   spans.sort((a, b) => a.start - b.start);
@@ -361,10 +385,15 @@ export function parseSentence(
  * (work item, issue, ticket, request or a request noun) with nothing narrowing it. Filler only after the approval clause.
  */
 function optionRule(
-  s: Sentence, raw: string, spans: Span[], approvalStart: number, cond: Condition, exception: Condition | undefined,
+  s: Sentence, raw: string, spans: Span[], condSpan: Span, approvalStart: number, cond: Condition, exception: Condition | undefined,
   transition: TransitionCatalog[number], group: string, minCount: number | undefined, opts: ParseOptions,
 ): ParseResult {
   const human = (needsHuman: string): ParseResult => ({ needsHuman });
+  // The condition comes first, then the approval clause, with nothing but the subject between them (review M2).
+  if (condSpan.end > approvalStart) return human(`the field value (${cond.fieldName}) must come before "require" or "need"`);
+  if (raw.slice(condSpan.end, approvalStart).includes(',')) {
+    return human(`a comma between the field value (${cond.fieldName}) and "require" or "need" is not understood`);
+  }
   const sorted = [...spans].sort((a, b) => a.start - b.start);
   const subject: string[] = [];
   const stray: string[] = [];

@@ -28,7 +28,34 @@ function fieldType(f: JiraField): FieldCatalog[number]['type'] | undefined {
   return undefined;
 }
 
-/** Number, option (single or multi select) and text fields; custom fields first; at most 200. */
+export const MAX_PRIORITY_PAGES = 5;
+const PRIORITY_PAGE_SIZE = 50;
+
+/**
+ * The site's priority names (`GET /rest/api/3/priority/search`, read:jira-work, paginated), at most 250. The reader
+ * accepts only these as a Priority value (review I1: a value that isn't a real priority would never block).
+ */
+export async function getPriorityNames(as: As = 'user'): Promise<string[]> {
+  const names: string[] = [];
+  for (let page = 0; page < MAX_PRIORITY_PAGES; page++) {
+    const startAt = String(page * PRIORITY_PAGE_SIZE);
+    const body = await okJson<{ values?: { name?: unknown }[]; isLast?: boolean; total?: number }>(
+      await jira(as, route`/rest/api/3/priority/search?startAt=${startAt}&maxResults=${String(PRIORITY_PAGE_SIZE)}`),
+      'getPriorityNames',
+    );
+    const values = Array.isArray(body.values) ? body.values : [];
+    for (const v of values) if (typeof v.name === 'string' && v.name.trim() !== '' && !names.includes(v.name)) names.push(v.name);
+    const done = body.isLast === true || values.length < PRIORITY_PAGE_SIZE || (typeof body.total === 'number' && (page + 1) * PRIORITY_PAGE_SIZE >= body.total);
+    if (done) return names;
+  }
+  throw truncated('getPriorityNames');
+}
+
+/**
+ * Number, option (single or multi select, and the system Priority with the site's priority names as its options) and
+ * text fields; custom fields first; at most 200. When the priority list can't be read, Priority has no options and the
+ * reader then accepts only a single plain word for it (fail closed, parseFallback.ts).
+ */
 export async function getFieldCatalog(as: As = 'user'): Promise<FieldCatalog> {
   const body = await okJson<JiraField[]>(await jira(as, route`/rest/api/3/field`), 'getFieldCatalog');
   const seen = new Set<string>();
@@ -40,7 +67,13 @@ export async function getFieldCatalog(as: As = 'user'): Promise<FieldCatalog> {
     out.push({ id: f.id, name: f.name, type, custom: f.custom === true });
   }
   out.sort((a, b) => Number(b.custom) - Number(a.custom));
-  return out.slice(0, MAX_FIELDS).map(({ id, name, type }) => ({ id, name, type }));
+  const kept = out.slice(0, MAX_FIELDS).map(({ id, name, type }): FieldCatalog[number] => ({ id, name, type }));
+  const priority = kept.find((f) => f.id === 'priority');
+  if (priority) {
+    const options = await getPriorityNames(as).catch(() => [] as string[]);
+    if (options.length) priority.options = options;
+  }
+  return kept;
 }
 
 /** The project lookup returned no usable project id: nothing project-scoped can be read safely. */
