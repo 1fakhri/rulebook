@@ -16,6 +16,8 @@ export const MAX_APPROVER_COUNT = 20;
 /** Sentences that read like a requirement: the only unmapped ones listed as needing a human (draft without Rovo, replay). */
 export const NORMATIVE = /\b(must|shall|requires?|required|needs?|approv\w*|only|before|after|never|prohibited|may not)\b/i;
 const NUMERIC_OPS = ['>', '>=', '<', '<='];
+/** Jira's system Priority field: its options are the site's priority names when the catalog could read them. */
+const PRIORITY_FIELD_ID = 'priority';
 
 export type Catalogs = {
   sentences: Map<string, Sentence>;
@@ -81,7 +83,7 @@ export function sentenceNumbers(text: string): Set<number> {
 type ValueCheck = { value: unknown } | { problem: string };
 /** One condition value checked and made canonical (see BuildOptions). */
 function checkValue(
-  value: unknown, numeric: boolean, field: { options?: string[] }, mode: 'agent' | 'editor', cited: string[], numbers: Set<number>,
+  value: unknown, numeric: boolean, field: { id?: string; name?: string; options?: string[] }, mode: 'agent' | 'editor' | undefined, cited: string[], numbers: Set<number>,
 ): ValueCheck {
   const inList = Array.isArray(value);
   const one = (v: unknown): ValueCheck => {
@@ -98,6 +100,9 @@ function checkValue(
     const folded = normalizeText(v);
     const option = (field.options ?? []).find((o) => normalizeText(o) === folded);
     if (option !== undefined) return { value: option };
+    // Jira's Priority with the site's priority list (task C4): only a real priority, in every mode. Anything else
+    // ("Only High", a typo) would be a rule that never blocks.
+    if (field.id === PRIORITY_FIELD_ID && field.options?.length) return { problem: `${quote(v.trim())} isn't one of this site's priorities` };
     const plain = v.replace(/\s+/g, ' ').trim();
     if (mode === 'editor') return plain ? { value: plain } : { problem: 'a value is empty' };
     // A run of whole tokens of a cited sentence: starts and ends on a letter or digit, word-bounded on both sides.
@@ -205,6 +210,16 @@ export function buildRule(c: unknown, n: number, cat: Catalogs, base: BuildBase,
           return;
         }
         value = r.value;
+      } else if (field.id === PRIORITY_FIELD_ID && field.options?.length) {
+        // without a value mode (the no-Rovo reader, Try your own): still only real priorities (task C4)
+        const list = Array.isArray(raw.value) ? raw.value : [raw.value];
+        const canon = list.map((v: unknown) => (typeof v === 'string' ? field.options!.find((o) => normalizeText(o) === normalizeText(v)) : undefined));
+        const badAt = canon.findIndex((x: string | undefined) => x === undefined);
+        if (badAt >= 0) {
+          problem(`${what}.${i}.value`, `${quote(String(list[badAt]).trim())} isn't one of this site's priorities`);
+          return;
+        }
+        value = Array.isArray(raw.value) ? canon : canon[0];
       }
       out.push({ fieldId: field.id, fieldName: field.name, op: raw.op, value } as Condition);
     });

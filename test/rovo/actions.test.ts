@@ -1095,3 +1095,55 @@ describe('Rovo path: a rule on Priority', () => {
     expect(out.saved).toBe(0);
   });
 });
+
+// Task C4: with the site's priority list known, save-draft-rules takes only a real priority, even one quoted from the
+// sentence ("Only High" is in the sentence but is no priority: such a rule would never block).
+describe('Rovo path: Priority values must be real priorities when the list is known', () => {
+  const PRIORITY_WITH_LIST = { id: 'priority', name: 'Priority', type: 'option' as const, options: ['Highest', 'High', 'Medium', 'Low'] };
+  const XHTML = '<p>Only High priority refunds require Finance approval before the refund is paid.</p>';
+  const S = splitSentences(XHTML)[0];
+  const prio = (value: unknown) => candidate({ sentenceIds: [S.id], conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value }], exceptions: [] });
+
+  it('a value from the sentence that is no priority, or a typo, is refused', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, PRIORITY_WITH_LIST];
+    const out = await save(deps, [prio('Only High'), prio('Hgih')]);
+    expect(out.saved).toBe(0);
+    expect(out.needsHuman).toEqual([needsHumanItem(S, 'value_not_in_sentence')]);
+  });
+
+  it('a real priority is stored in its own spelling; an in list is checked value by value', async () => {
+    const { repo, deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, PRIORITY_WITH_LIST];
+    expect((await save(deps, [prio('high')])).saved).toBe(1);
+    expect((await storedRules(repo))[0].conditions[0].value).toBe('High');
+    const { deps: d2 } = setup({ page: page(XHTML) });
+    d2.getFields = async () => [...FIELDS, PRIORITY_WITH_LIST];
+    expect((await save(d2, [candidate({ sentenceIds: [S.id], conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: 'in', value: ['High', 'Only High'] }], exceptions: [] })])).saved).toBe(0);
+  });
+
+  it('without the list (it could not be read), the value check is as before', async () => {
+    const { deps } = setup({ page: page(XHTML) });
+    deps.getFields = async () => [...FIELDS, { id: 'priority', name: 'Priority', type: 'option' as const }];
+    expect((await save(deps, [prio('High')])).saved).toBe(1);
+  });
+});
+
+describe('task C4: the editor and the no-Rovo paths check Priority the same way', () => {
+  it('buildRule in every mode', async () => {
+    const { buildRule } = await import('../../src/rules/builder');
+    const S = splitSentences('<p>High priority refunds require Finance approval before the refund is paid.</p>')[0];
+    const cat = {
+      sentences: new Map([[S.id, S]]), transitions: TRANSITIONS, issueTypes: ISSUE_TYPES, groups: GROUPS,
+      fields: [...FIELDS, { id: 'priority', name: 'Priority', type: 'option' as const, options: ['High', 'Low'] }],
+    };
+    const base = { policyId: 'p', version: 1, projectKey: 'PAY' };
+    const c = (value: string) => candidate({ sentenceIds: [S.id], conditions: [{ fieldId: 'priority', fieldName: 'Priority', op: '=', value }], exceptions: [] });
+    for (const opts of [{}, { values: 'editor' as const }, { values: 'agent' as const }]) {
+      expect(buildRule(c('HIGH'), 1, cat, base, opts).rule?.conditions[0].value).toBe('High');
+      const bad = buildRule(c('Urgent'), 1, cat, base, opts);
+      expect(bad.rule).toBeUndefined();
+      expect(bad.problems?.[0]).toEqual({ path: 'conditions.0.value', message: expect.stringContaining("isn't one of this site's priorities") });
+    }
+  });
+});
